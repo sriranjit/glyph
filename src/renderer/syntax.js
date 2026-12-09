@@ -1,0 +1,793 @@
+'use strict';
+
+(function (global) {
+  const Glyph = (global.Glyph = global.Glyph || {});
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  const kwRe = (words) =>
+    '\\b(?:' +
+    words
+      .trim()
+      .split(/\s+/)
+      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|') +
+    ')\\b';
+
+  /* ---------- Language Definitions (Plain Text first at top of menu!) ---------- */
+  const LANGUAGES = {
+    plain:    { label: 'Plain Text',badge: 'TXT',  ext: 'txt',  comment: '# ',    badgeColor: 'var(--badge-plain)' },
+    text:     { label: 'Rich Text', badge: 'DOC',  ext: 'html', comment: null,    badgeColor: 'var(--badge-text)' },
+    md:       { label: 'Markdown',  badge: 'MD',   ext: 'md',   comment: '<!-- -->', badgeColor: 'var(--badge-md)' },
+    tracker:  { label: 'Tracker',   badge: 'TRK',  ext: 'tracker', comment: null, badgeColor: 'var(--badge-tracker)' },
+    sql:      { label: 'SQL',       badge: 'SQL',  ext: 'sql',  comment: '-- ',   badgeColor: 'var(--badge-sql)' },
+    java:     { label: 'Java',      badge: 'JAVA', ext: 'java', comment: '// ',   badgeColor: 'var(--badge-java)' },
+    terminal: { label: 'Terminal',  badge: 'SH',   ext: 'sh',   comment: '# ',    badgeColor: 'var(--badge-terminal)' },
+    json:     { label: 'JSON',      badge: 'JSON', ext: 'json', comment: null,    badgeColor: 'var(--badge-json)' },
+    js:       { label: 'JS / TS',   badge: 'JS',   ext: 'js',   comment: '// ',   badgeColor: 'var(--badge-js)' },
+    py:       { label: 'Python',    badge: 'PY',   ext: 'py',   comment: '# ',    badgeColor: 'var(--badge-py)' },
+    html:     { label: 'HTML / XML',badge: 'HTML', ext: 'html', comment: '<!-- -->', badgeColor: 'var(--badge-html)' },
+    css:      { label: 'CSS',       badge: 'CSS',  ext: 'css',  comment: '/* */', badgeColor: 'var(--badge-css)' },
+    yaml:     { label: 'YAML',      badge: 'YAML', ext: 'yaml', comment: '# ',    badgeColor: 'var(--badge-yaml)' }
+  };
+
+  const EXT_TO_LANG = {
+    md: 'md', markdown: 'md', mdx: 'md',
+    tracker: 'tracker',
+    sql: 'sql', ddl: 'sql', dml: 'sql',
+    java: 'java',
+    sh: 'terminal', bash: 'terminal', zsh: 'terminal', fish: 'terminal', ps1: 'terminal', bat: 'terminal', cmd: 'terminal',
+    json: 'json', jsonc: 'json',
+    js: 'js', mjs: 'js', cjs: 'js', ts: 'js', jsx: 'js', tsx: 'js',
+    py: 'py', pyw: 'py',
+    xml: 'html', svg: 'html',
+    css: 'css', scss: 'css', less: 'css',
+    yml: 'yaml', yaml: 'yaml',
+    html: 'text', htm: 'text',
+    txt: 'plain', log: 'plain', csv: 'plain', ini: 'plain', conf: 'plain', env: 'terminal'
+  };
+
+  const FENCE_ALIAS = {
+    sql: 'sql', mysql: 'sql', postgres: 'sql', postgresql: 'sql', pgsql: 'sql', sqlite: 'sql', tsql: 'sql', plsql: 'sql',
+    java: 'java',
+    sh: 'terminal', bash: 'terminal', shell: 'terminal', zsh: 'terminal', terminal: 'terminal', console: 'terminal', cmd: 'terminal', powershell: 'terminal', ps1: 'terminal',
+    json: 'json', jsonc: 'json',
+    js: 'js', javascript: 'js', ts: 'js', typescript: 'js', jsx: 'js', tsx: 'js',
+    py: 'py', python: 'py',
+    html: 'html', xml: 'html', svg: 'html',
+    css: 'css', scss: 'css',
+    yaml: 'yaml', yml: 'yaml',
+    md: 'md', markdown: 'md'
+  };
+
+  /* ---------- Scanner Rules (run on RAW text, never on HTML-escaped text!) ---------- */
+  const RULES = {
+    sql: {
+      flags: 'gi',
+      rules: [
+        ['com', '--[^\\n]*|/\\*[\\s\\S]*?\\*/'],
+        ['str', "'(?:''|[^'])*'"],
+        ['attr', '`[^`]*`|"(?:""|[^"])*"'],
+        ['var', '(?::|@)[a-zA-Z_]\\w*|\\$\\d+'],
+        ['kw', kwRe(`
+          select from where and or not insert into values update set delete merge
+          create alter drop truncate table view index trigger procedure function database schema sequence
+          constraint primary foreign key references unique check default auto_increment identity
+          join inner left right outer full cross natural on using
+          group by order having limit offset fetch next rows only top
+          as distinct all union intersect except with recursive
+          null is in like ilike similar to between exists any some
+          case when then else end cast convert
+          over partition window range preceding following unbounded current row
+          begin commit rollback savepoint transaction start grant revoke
+          explain analyze verbose returning conflict do nothing
+          asc desc nulls first last true false if cascade restrict temporary temp replace
+        `)],
+        ['type', kwRe(`
+          int integer bigint smallint tinyint numeric decimal float double real
+          varchar nvarchar char nchar text clob blob bytea
+          boolean bool bit date time timestamp timestamptz interval
+          json jsonb uuid serial bigserial xml money
+        `)],
+        ['fn', kwRe(`
+          count sum avg min max coalesce nullif nvl ifnull decode
+          now current_timestamp current_date current_time
+          lower upper trim ltrim rtrim substring substr concat concat_ws length char_length replace reverse
+          round floor ceil ceiling abs mod power sqrt
+          row_number rank dense_rank ntile lag lead first_value last_value
+          string_agg group_concat array_agg json_agg jsonb_build_object
+          date_trunc date_part extract to_char to_date to_number
+        `) + '(?=\\s*\\()'],
+        ['num', '\\b0x[0-9a-f]+\\b|\\b\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?\\b'],
+        ['op', '<>|!=|<=|>=|\\|\\||::|->>|->|[=<>+\\-*/%]']
+      ]
+    },
+
+    java: {
+      flags: 'g',
+      rules: [
+        ['com', '//[^\\n]*|/\\*[\\s\\S]*?\\*/'],
+        ['str', '"""[\\s\\S]*?"""|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\''],
+        ['ann', '@[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*'],
+        ['kw', kwRe(`
+          public private protected class interface enum record sealed non-sealed permits
+          extends implements static final abstract synchronized volatile transient native strictfp
+          void boolean byte short int long char float double var
+          new return if else for while do switch case default yield break continue
+          try catch finally throw throws import package this super instanceof assert
+          true false null module requires exports opens uses provides
+        `)],
+        ['fn', '\\b[a-z_]\\w*(?=\\s*\\()'],
+        ['type', '\\b[A-Z][A-Za-z0-9_]*\\b'],
+        ['num', '\\b0[xX][0-9a-fA-F_]+[lL]?\\b|\\b0[bB][01_]+[lL]?\\b|\\b\\d[\\d_]*(?:\\.[\\d_]+)?(?:[eE][+-]?\\d+)?[fFdDlL]?\\b'],
+        ['op', '->|::|&&|\\|\\||==|!=|<=|>=|<<|>>>|>>|\\+\\+|--|[+\\-*/%&|^~!?:=<>]']
+      ]
+    },
+
+    terminal: {
+      flags: 'gm',
+      rules: [
+        ['ann', '^#![^\\n]*'],
+        ['com', '(?:^|(?<=\\s))#[^\\n]*'],
+        ['str', '"(?:\\\\.|[^"\\\\])*"|\'[^\']*\'|`[^`]*`'],
+        ['var', '\\$\\{[^}\\n]+\\}|\\$[A-Za-z_]\\w*|\\$[0-9?@$#*!\\-]'],
+        ['flag', '(?<=\\s)--?[A-Za-z0-9][A-Za-z0-9_-]*(?:=)?'],
+        ['op', '2>&1|>>|<<|&&|\\|\\||[|><;&]'],
+        ['kw', kwRe(`
+          sudo su doas cd pwd ls ll la dir cat head tail less more bat
+          grep egrep fgrep rg ag echo printf export unset source alias unalias env printenv set
+          git gh svn npm npx yarn pnpm bun deno node nvm
+          docker docker-compose podman kubectl helm minikube terraform ansible vagrant
+          aws gcloud az flyctl vercel netlify heroku
+          curl wget http httpie nc netcat telnet
+          mkdir rmdir rm cp mv ln touch chmod chown chgrp stat file tree
+          ssh scp rsync sftp tar gzip gunzip zip unzip 7z
+          find fd locate xargs sed awk cut sort uniq wc tr tee diff patch comm
+          ps top htop btop kill pkill killall jobs bg fg nohup screen tmux
+          systemctl journalctl service crontab at df du free lsblk mount umount
+          uname whoami id groups useradd passwd su hostname uptime dmesg
+          ping traceroute mtr netstat ss lsof dig nslookup host ip ifconfig ufw iptables
+          psql mysql mysqldump sqlite3 redis-cli mongosh
+          java javac jar jshell mvn mvnw gradle gradlew
+          python python3 pip pip3 uv poetry pytest virtualenv conda
+          go cargo rustc gcc clang make cmake ninja
+          vi vim nvim nano code subl jq yq base64 openssl sha256sum md5sum
+          apt apt-get dpkg yum dnf pacman brew snap flatpak choco winget
+          if then else elif fi for in do done while until case esac function return exit local readonly shift trap eval exec test true false
+        `)],
+        ['type', '(?:~|\\.{1,2})?/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]*'],
+        ['num', '\\b\\d+(?:\\.\\d+)?\\b']
+      ]
+    },
+
+    json: {
+      flags: 'g',
+      rules: [
+        ['attr', '"(?:\\\\.|[^"\\\\\\n])*"(?=\\s*:)'],
+        ['str', '"(?:\\\\.|[^"\\\\\\n])*"'],
+        ['kw', '\\b(?:true|false|null)\\b'],
+        ['num', '-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b'],
+        ['op', '[\\{\\}\\[\\]:,]']
+      ]
+    },
+
+    js: {
+      flags: 'g',
+      rules: [
+        ['com', '//[^\\n]*|/\\*[\\s\\S]*?\\*/'],
+        ['str', '`(?:\\\\.|[^`\\\\])*`|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\''],
+        ['kw', kwRe(`
+          const let var function return if else for while do switch case default break continue
+          try catch finally throw new class extends super this import export from as async await
+          typeof instanceof in of delete void yield static get set interface type enum implements
+          public private protected readonly abstract true false null undefined
+        `)],
+        ['fn', '\\b[a-zA-Z_$][\\w$]*(?=\\s*\\()'],
+        ['type', '\\b[A-Z][A-Za-z0-9_]*\\b'],
+        ['num', '\\b0x[0-9a-fA-F_]+\\b|\\b\\d[\\d_]*(?:\\.[\\d_]+)?(?:e[+-]?\\d+)?n?\\b'],
+        ['op', '=>|===|!==|==|!=|<=|>=|&&|\\|\\||\\?\\?|\\.\\.\\.|[+\\-*/%&|^~!?:=<>]']
+      ]
+    },
+
+    py: {
+      flags: 'g',
+      rules: [
+        ['com', '#[^\\n]*'],
+        ['str', '[fFrRbBuU]{0,2}(?:"""[\\s\\S]*?"""|\'\'\'[\\s\\S]*?\'\'\'|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\')'],
+        ['ann', '@[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*'],
+        ['kw', kwRe(`
+          def class return if elif else for while break continue pass try except finally raise
+          with as import from yield lambda async await global nonlocal del assert match case
+          and or not in is True False None
+        `)],
+        ['fn', '\\b[a-zA-Z_]\\w*(?=\\s*\\()'],
+        ['type', '\\b(?:int|str|float|bool|list|dict|set|tuple|bytes|object|Exception|Any|Optional|Union|List|Dict|Tuple|Set)\\b|\\b[A-Z][A-Za-z0-9_]*\\b'],
+        ['num', '\\b0x[0-9a-fA-F_]+\\b|\\b\\d[\\d_]*(?:\\.[\\d_]+)?(?:e[+-]?\\d+)?j?\\b'],
+        ['op', '==|!=|<=|>=|:=|->|\\*\\*|//|[+\\-*/%@&|^~=<>]']
+      ]
+    },
+
+    html: {
+      flags: 'g',
+      rules: [
+        ['com', '<!--[\\s\\S]*?-->'],
+        ['str', '"[^"]*"|\'[^\']*\''],
+        ['tag', '</?[A-Za-z][A-Za-z0-9:-]*|/?>'],
+        ['attr', '\\b[A-Za-z_:][A-Za-z0-9_.:-]*(?=\\s*=)'],
+        ['var', '&[a-zA-Z0-9#]+;']
+      ]
+    },
+
+    css: {
+      flags: 'g',
+      rules: [
+        ['com', '/\\*[\\s\\S]*?\\*/'],
+        ['str', '"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\''],
+        ['ann', '@[a-zA-Z-]+'],
+        ['var', '--[a-zA-Z0-9-]+'],
+        ['attr', '[a-zA-Z-]+(?=\\s*:)'],
+        ['num', '#[0-9a-fA-F]{3,8}\\b|-?\\b\\d+(?:\\.\\d+)?(?:px|em|rem|%|vh|vw|s|ms|deg|fr)?\\b'],
+        ['kw', '!important\\b'],
+        ['fn', '\\b[a-zA-Z-]+(?=\\()']
+      ]
+    },
+
+    yaml: {
+      flags: 'gm',
+      rules: [
+        ['com', '(?:^|(?<=\\s))#[^\\n]*'],
+        ['str', '"(?:\\\\.|[^"\\\\\\n])*"|\'[^\']*\''],
+        ['attr', '^[ \\t-]*[A-Za-z0-9_.-]+(?=\\s*:)'],
+        ['kw', '\\b(?:true|false|null|yes|no|on|off)\\b'],
+        ['num', '\\b\\d+(?:\\.\\d+)?\\b'],
+        ['op', '^---|^\\.\\.\\.|[:\\-\\[\\]\\{\\}]']
+      ]
+    }
+  };
+
+  // Precompile combined RegExps
+  for (const lang of Object.values(RULES)) {
+    lang.re = new RegExp(lang.rules.map((r) => '(' + r[1] + ')').join('|'), lang.flags);
+  }
+
+  /* ---------- Tokenize plain code into flat [{start, end, cls}] segments ---------- */
+  function tokenizeCode(src, langKey) {
+    const def = RULES[langKey];
+    if (!def || !src) return src ? [{ start: 0, end: src.length, cls: null }] : [];
+    const segs = [];
+    const re = new RegExp(def.re.source, def.re.flags);
+    let pos = 0;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      if (m[0].length === 0) {
+        re.lastIndex++;
+        continue;
+      }
+      if (m.index > pos) {
+        segs.push({ start: pos, end: m.index, cls: null });
+      }
+      let ruleIdx = 0;
+      for (let i = 1; i <= def.rules.length; i++) {
+        if (m[i] !== undefined) {
+          ruleIdx = i - 1;
+          break;
+        }
+      }
+      const tokenType = def.rules[ruleIdx][0];
+      const tokStart = m.index;
+      const tokEnd = m.index + m[0].length;
+
+      // Special polish: highlight $VARS inside double-quoted terminal strings
+      if (langKey === 'terminal' && tokenType === 'str' && m[0].startsWith('"')) {
+        const varRe = /\$\{[^}\n]+\}|\$[A-Za-z_]\w*|\$[0-9?@$#*!-]/g;
+        let sp = 0;
+        let vm;
+        while ((vm = varRe.exec(m[0])) !== null) {
+          if (vm.index > sp) segs.push({ start: tokStart + sp, end: tokStart + vm.index, cls: 'tok-str' });
+          segs.push({ start: tokStart + vm.index, end: tokStart + vm.index + vm[0].length, cls: 'tok-var' });
+          sp = vm.index + vm[0].length;
+        }
+        if (sp < m[0].length) segs.push({ start: tokStart + sp, end: tokEnd, cls: 'tok-str' });
+      } else {
+        segs.push({ start: tokStart, end: tokEnd, cls: 'tok-' + tokenType });
+      }
+      pos = tokEnd;
+    }
+    if (pos < src.length) {
+      segs.push({ start: pos, end: src.length, cls: null });
+    }
+    return segs;
+  }
+
+  /* ---------- Markdown Source Tokenizer (with embedded fenced code highlighting!) ---------- */
+  const MD_INLINE_RE = new RegExp([
+    '(`[^`\\n]+`)',
+    '(!?\\[[^\\]\\n]*\\]\\([^)\\n]*\\))',
+    '(\\*{2}[^*\\n]+\\*{2}|__[^_\\n]+__)',
+    '(~~[^~\\n]+~~)',
+    '(?<![*\\w])(\\*[^*\\n]+\\*|_[^_\\n]+_)(?![*\\w])',
+    '(</?[A-Za-z][^>\\n]*>)'
+  ].join('|'), 'g');
+
+  const MD_INLINE_CLS = ['tok-code', 'tok-link', 'tok-bold', 'tok-strike', 'tok-italic', 'tok-tag'];
+
+  function tokenizeMarkdownInline(line, offset, out) {
+    const re = new RegExp(MD_INLINE_RE.source, 'g');
+    let pos = 0;
+    let m;
+    while ((m = re.exec(line)) !== null) {
+      if (m[0].length === 0) { re.lastIndex++; continue; }
+      if (m.index > pos) out.push({ start: offset + pos, end: offset + m.index, cls: null });
+      let idx = 0;
+      for (let i = 1; i <= MD_INLINE_CLS.length; i++) {
+        if (m[i] !== undefined) { idx = i - 1; break; }
+      }
+      out.push({ start: offset + m.index, end: offset + m.index + m[0].length, cls: MD_INLINE_CLS[idx] });
+      pos = m.index + m[0].length;
+    }
+    if (pos < line.length) out.push({ start: offset + pos, end: offset + line.length, cls: null });
+  }
+
+  function tokenizeMarkdown(src) {
+    if (!src) return [];
+    const segs = [];
+    const lines = src.split('\n');
+    let offset = 0;
+    let inFence = false;
+    let fenceMarker = '';
+    let fenceLang = null;
+    let codeStart = 0;
+    let codeLines = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const lineEnd = offset + line.length;
+      const hasNl = i < lines.length - 1;
+
+      if (!inFence) {
+        const openMatch = line.match(/^(\s*)(`{3,}|~{3,})([^\n]*)$/);
+        if (openMatch) {
+          segs.push({ start: offset, end: lineEnd + (hasNl ? 1 : 0), cls: 'tok-com' });
+          inFence = true;
+          fenceMarker = openMatch[2][0];
+          const rawLang = (openMatch[3] || '').trim().split(/\s+/)[0].toLowerCase();
+          fenceLang = FENCE_ALIAS[rawLang] || null;
+          codeStart = lineEnd + (hasNl ? 1 : 0);
+          codeLines = [];
+          offset = lineEnd + (hasNl ? 1 : 0);
+          continue;
+        }
+
+        if (/^\s*#{1,6}\s/.test(line)) {
+          segs.push({ start: offset, end: lineEnd, cls: 'tok-heading' });
+        } else if (/^\s*(?:[-*_]\s*){3,}$/.test(line)) {
+          segs.push({ start: offset, end: lineEnd, cls: 'tok-com' });
+        } else if (/^\s*>/.test(line)) {
+          segs.push({ start: offset, end: lineEnd, cls: 'tok-quote' });
+        } else {
+          const listM = line.match(/^(\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)/);
+          if (listM) {
+            segs.push({ start: offset, end: offset + listM[1].length, cls: 'tok-list' });
+            tokenizeMarkdownInline(line.slice(listM[1].length), offset + listM[1].length, segs);
+          } else {
+            tokenizeMarkdownInline(line, offset, segs);
+          }
+        }
+        if (hasNl) segs.push({ start: lineEnd, end: lineEnd + 1, cls: null });
+      } else {
+        const closeRe = new RegExp('^\\s*' + fenceMarker + '{3,}\\s*$');
+        if (closeRe.test(line)) {
+          // Flush accumulated fenced code block with embedded language highlighting
+          const blockText = codeLines.join('\n');
+          if (blockText.length) {
+            const subSegs = fenceLang ? tokenizeCode(blockText, fenceLang) : [{ start: 0, end: blockText.length, cls: 'tok-str' }];
+            for (const s of subSegs) {
+              segs.push({ start: codeStart + s.start, end: codeStart + s.end, cls: s.cls });
+            }
+          }
+          // Account for newline before closing fence if there were code lines
+          if (codeLines.length > 0) {
+            segs.push({ start: offset - 1, end: offset, cls: null });
+          }
+          segs.push({ start: offset, end: lineEnd + (hasNl ? 1 : 0), cls: 'tok-com' });
+          inFence = false;
+          fenceLang = null;
+          codeLines = [];
+        } else {
+          codeLines.push(line);
+        }
+      }
+      offset = lineEnd + (hasNl ? 1 : 0);
+    }
+
+    // Unclosed fence at EOF
+    if (inFence && codeLines.length) {
+      const blockText = codeLines.join('\n');
+      const subSegs = fenceLang ? tokenizeCode(blockText, fenceLang) : [{ start: 0, end: blockText.length, cls: 'tok-str' }];
+      for (const s of subSegs) {
+        segs.push({ start: codeStart + s.start, end: codeStart + s.end, cls: s.cls });
+      }
+    }
+
+    return segs;
+  }
+
+  /* ---------- Render segments + optional Find Match ranges to safe HTML ---------- */
+  function renderSegmentsHtml(src, segs, findMatches, currentIdx) {
+    if (!src) return '';
+    const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
+    if (!hasFind) {
+      let html = '';
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const txt = escHtml(src.slice(s.start, s.end));
+        html += s.cls ? `<span class="${s.cls}">${txt}</span>` : txt;
+      }
+      return html;
+    }
+
+    // Merge syntax segments with sorted non-overlapping find matches
+    let html = '';
+    let mi = 0;
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      let cur = seg.start;
+      while (mi < findMatches.length && findMatches[mi].end <= seg.start) {
+        mi++;
+      }
+      let k = mi;
+      while (cur < seg.end) {
+        if (k >= findMatches.length || findMatches[k].start >= seg.end) {
+          const piece = escHtml(src.slice(cur, seg.end));
+          html += seg.cls ? `<span class="${seg.cls}">${piece}</span>` : piece;
+          break;
+        }
+        const fm = findMatches[k];
+        if (fm.start > cur) {
+          const pre = escHtml(src.slice(cur, fm.start));
+          html += seg.cls ? `<span class="${seg.cls}">${pre}</span>` : pre;
+          cur = fm.start;
+        }
+        const hitEnd = Math.min(seg.end, fm.end);
+        const hitTxt = escHtml(src.slice(cur, hitEnd));
+        const markCls = k === currentIdx ? 'fm-cur' : 'fm-hit';
+        const inner = seg.cls ? `<span class="${seg.cls}">${hitTxt}</span>` : hitTxt;
+        html += `<mark class="${markCls}">${inner}</mark>`;
+        cur = hitEnd;
+        if (fm.end <= seg.end) k++;
+      }
+    }
+    return html;
+  }
+
+  function highlight(src, langKey, findMatches, currentIdx) {
+    if (!src) return '';
+    let segs;
+    if (langKey === 'md') {
+      segs = tokenizeMarkdown(src);
+    } else if (RULES[langKey]) {
+      segs = tokenizeCode(src, langKey);
+    } else {
+      segs = [{ start: 0, end: src.length, cls: null }];
+    }
+    return renderSegmentsHtml(src, segs, findMatches, currentIdx);
+  }
+
+  function highlightFenceCode(code, langName) {
+    const key = FENCE_ALIAS[(langName || '').trim().toLowerCase()];
+    return highlight(code, key || 'plain');
+  }
+
+  /* ---------- SQL Quick Formatter ---------- */
+  function formatSql(sql) {
+    if (!sql || !sql.trim()) return sql;
+    // Protect string literals and comments with placeholders
+    const tokens = [];
+    const protectedSql = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'/g, (m) => {
+      const idx = tokens.length;
+      tokens.push(m);
+      return `__SQLTOK_${idx}__`;
+    });
+
+    let out = protectedSql
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const upperKws = [
+      'SELECT', 'FROM', 'WHERE', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET',
+      'LEFT OUTER JOIN', 'RIGHT OUTER JOIN', 'FULL OUTER JOIN',
+      'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'OUTER JOIN', 'CROSS JOIN', 'FULL JOIN', 'JOIN',
+      'UNION ALL', 'UNION', 'INTERSECT', 'EXCEPT',
+      'INSERT INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE FROM',
+      'CREATE TABLE', 'CREATE OR REPLACE VIEW', 'CREATE VIEW', 'ALTER TABLE', 'DROP TABLE',
+      'WITH', 'ON', 'AND', 'OR', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'AS', 'DISTINCT',
+      'ASC', 'DESC', 'IN', 'IS NULL', 'IS NOT NULL', 'NOT NULL', 'BETWEEN', 'LIKE', 'ILIKE',
+      'EXISTS', 'RETURNING', 'BEGIN', 'COMMIT', 'ROLLBACK'
+    ];
+    for (const kw of upperKws) {
+      const re = new RegExp('\\b' + kw.replace(/\s+/g, '\\s+') + '\\b', 'gi');
+      out = out.replace(re, kw);
+    }
+
+    // Break before major clauses
+    const majorBreaks = [
+      'SELECT', 'FROM', 'WHERE', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET',
+      'LEFT OUTER JOIN', 'RIGHT OUTER JOIN', 'FULL OUTER JOIN',
+      'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'OUTER JOIN', 'CROSS JOIN', 'FULL JOIN', 'JOIN',
+      'UNION ALL', 'UNION', 'INTERSECT', 'EXCEPT',
+      'SET', 'VALUES', 'RETURNING'
+    ];
+    const majorRe = new RegExp('\\s+(' + majorBreaks.join('|') + ')\\b', 'g');
+    out = out.replace(majorRe, '\n$1');
+
+    // Indent AND / OR / ON nicely
+    out = out.replace(/\s+(AND|OR)\b/g, '\n  $1');
+    out = out.replace(/\s+(ON)\b/g, '\n  $1');
+
+    // Break columns in SELECT list onto indented lines if multiple columns
+    out = out.replace(/^SELECT\s+(.+)$/gm, (_m, cols) => {
+      // Split on top-level commas (outside parens)
+      const parts = [];
+      let depth = 0, buf = '';
+      for (const ch of cols) {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth = Math.max(0, depth - 1);
+        if (ch === ',' && depth === 0) {
+          parts.push(buf.trim());
+          buf = '';
+        } else {
+          buf += ch;
+        }
+      }
+      if (buf.trim()) parts.push(buf.trim());
+      if (parts.length <= 1) return 'SELECT ' + cols;
+      return 'SELECT\n  ' + parts.join(',\n  ');
+    });
+
+    // Separate multiple statements cleanly
+    out = out.replace(/;\s*/g, ';\n\n').trim();
+
+    // Restore protected tokens (ensure -- single-line comments always end with a newline!)
+    out = out.replace(/__SQLTOK_(\d+)__([ \t]*)/g, (_m, i, trail) => {
+      const tok = tokens[Number(i)];
+      if (tok.startsWith('--')) return tok + '\n';
+      return tok + trail;
+    });
+    return out.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  /* ---------- SQL Single-Line Formatter (Each SQL query on one clean line) ---------- */
+  function minifySql(sql) {
+    if (!sql || !sql.trim()) return sql;
+    const tokens = [];
+    // Protect single-quoted strings, double-quoted identifiers, backticks, block comments, and -- comments
+    const protectedSql = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`/g, (m) => {
+      const idx = tokens.length;
+      if (m.startsWith('--')) {
+        // Convert inline -- comment to safe /* ... */ so collapsing newlines never comments out SQL!
+        const body = m.slice(2).trim().replace(/\*\//g, '* /');
+        tokens.push(body ? `/* ${body} */` : '');
+      } else if (m.startsWith('/*')) {
+        tokens.push(m.replace(/\s+/g, ' ').trim());
+      } else {
+        tokens.push(m);
+      }
+      return `__SQLTOK_${idx}__`;
+    });
+
+    // Split on top-level semicolons (all strings/comments are already tokenized)
+    const rawParts = protectedSql.split(';');
+    const queries = [];
+    for (let i = 0; i < rawParts.length; i++) {
+      const collapsed = rawParts[i]
+        .replace(/\s+/g, ' ')
+        .replace(/\s*,\s*/g, ', ')
+        .replace(/\(\s+/g, '(')
+        .replace(/\s+\)/g, ')')
+        .trim();
+      if (!collapsed) continue;
+      const hadSemi = i < rawParts.length - 1;
+      let restored = collapsed.replace(/__SQLTOK_(\d+)__/g, (_m, idx) => tokens[Number(idx)]);
+      restored = restored.replace(/\s{2,}/g, ' ').trim();
+      if (restored) {
+        queries.push(hadSemi ? restored + ';' : restored);
+      }
+    }
+    return queries.join('\n');
+  }
+
+  /* ---------- JSON & XML/HTML Formatters ---------- */
+  function formatJson(src, minify = false) {
+    const raw = String(src || '').trim();
+    if (!raw) throw new Error('Nothing to format');
+    const parsed = JSON.parse(raw);
+    return minify ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2);
+  }
+
+  function formatXmlHtml(src) {
+    const raw = String(src || '').trim();
+    if (!raw) return raw;
+    const voidTags = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+    const tokens = raw.replace(/>\s+</g, '><').split(/(<[^>]+>)/g).filter(Boolean);
+    let indent = 0;
+    const lines = [];
+    for (const tok of tokens) {
+      const t = tok.trim();
+      if (!t) continue;
+      if (/^<\//.test(t)) {
+        indent = Math.max(0, indent - 1);
+        lines.push('  '.repeat(indent) + t);
+      } else if (/^<[^!?]/.test(t) && !/\/>$/.test(t)) {
+        const tagM = t.match(/^<([A-Za-z0-9:-]+)/);
+        lines.push('  '.repeat(indent) + t);
+        if (tagM && !voidTags.test(tagM[1])) indent++;
+      } else {
+        lines.push('  '.repeat(indent) + t);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  /* ---------- Document Outline Extractor ---------- */
+  function slugify(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/<[^>]+>/g, '')
+      .replace(/[^\w\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-') || 'section';
+  }
+
+  function extractOutline(type, content, richEl) {
+    const items = [];
+    if (type === 'text' && richEl) {
+      const headings = richEl.querySelectorAll('h1, h2, h3');
+      headings.forEach((el, idx) => {
+        const text = (el.textContent || '').trim();
+        if (text) {
+          items.push({
+            tag: el.tagName,
+            level: Number(el.tagName[1]),
+            text,
+            nodeIndex: idx
+          });
+        }
+      });
+      return items;
+    }
+
+    if (type === 'tracker') {
+      try {
+        const data = typeof content === 'string' ? JSON.parse(content) : content;
+        if (data && Array.isArray(data.sections)) {
+          data.sections.forEach((sec, idx) => {
+            const count = Array.isArray(sec.rows) ? sec.rows.length : 0;
+            items.push({
+              tag: String(count),
+              level: 1,
+              text: sec.name || 'Section',
+              sectionId: sec.id,
+              nodeIndex: idx
+            });
+          });
+        }
+      } catch {}
+      return items;
+    }
+
+    const lines = String(content || '').split('\n');
+    if (type === 'md') {
+      let inFence = false;
+      const seenSlugs = {};
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^\s*(`{3,}|~{3,})/.test(line)) { inFence = !inFence; continue; }
+        if (inFence) continue;
+        const m = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+        if (m) {
+          const level = m[1].length;
+          const text = m[2].replace(/[*_`~]/g, '').trim();
+          let slug = slugify(text);
+          if (seenSlugs[slug]) { seenSlugs[slug]++; slug += '-' + seenSlugs[slug]; }
+          else seenSlugs[slug] = 1;
+          items.push({ tag: 'H' + level, level, text, line: i + 1, slug });
+        }
+      }
+      return items;
+    }
+
+    if (type === 'java') {
+      for (let i = 0; i < lines.length; i++) {
+        const clsM = lines[i].match(/\b(class|interface|enum|record)\s+([A-Za-z_]\w*)/);
+        if (clsM) {
+          items.push({ tag: clsM[1].slice(0, 3).toUpperCase(), level: 1, text: clsM[2], line: i + 1 });
+          continue;
+        }
+        const methM = lines[i].match(/^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?(?:[\w<>[\], ?]+\s+)([a-z_]\w*)\s*\([^)]*\)\s*(?:throws\s+[\w,\s]+)?\{/);
+        if (methM && !['if', 'for', 'while', 'switch', 'catch'].includes(methM[1])) {
+          items.push({ tag: 'FN', level: 2, text: methM[1] + '()', line: i + 1 });
+        }
+      }
+      return items;
+    }
+
+    if (type === 'sql') {
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/^\s*(CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|FUNCTION|PROCEDURE)|ALTER\s+TABLE|SELECT|WITH|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b(.*)$/i);
+        if (m) {
+          const verb = m[1].replace(/\s+/g, ' ').toUpperCase();
+          const rest = (m[2] || '').trim().slice(0, 36);
+          items.push({ tag: verb.split(' ')[0].slice(0, 4), level: 1, text: rest ? `${verb} ${rest}` : verb, line: i + 1 });
+        }
+      }
+      return items;
+    }
+
+    if (type === 'terminal') {
+      for (let i = 0; i < lines.length; i++) {
+        const fnM = lines[i].match(/^\s*(?:function\s+)?([A-Za-z_]\w*)\s*\(\)\s*\{/);
+        if (fnM) {
+          items.push({ tag: 'FN', level: 1, text: fnM[1] + '()', line: i + 1 });
+          continue;
+        }
+        const secM = lines[i].match(/^\s*#\s*(?:===|---)\s*(.+?)\s*(?:===|---)?\s*$/);
+        if (secM) {
+          items.push({ tag: 'SEC', level: 1, text: secM[1], line: i + 1 });
+        }
+      }
+      return items;
+    }
+
+    return items;
+  }
+
+  /* ---------- Syntax Palette Presets ---------- */
+  const SYNTAX_PALETTES = [
+    { id: 'one',       name: 'Glyph One',   dots: ['#c678dd', '#98c379', '#61afef', '#d19a66'] },
+    { id: 'tokyo',     name: 'Tokyo Night', dots: ['#bb9af7', '#9ece6a', '#7aa2f7', '#ff9e64'] },
+    { id: 'dracula',   name: 'Dracula',     dots: ['#ff79c6', '#f1fa8c', '#8be9fd', '#50fa7b'] },
+    { id: 'github',    name: 'GitHub',      dots: ['#ff7b72', '#a5d6ff', '#d2a8ff', '#ffa657'] },
+    { id: 'solarized', name: 'Solarized',   dots: ['#859900', '#2aa198', '#268bd2', '#d33682'] },
+    { id: 'monokai',   name: 'Monokai',     dots: ['#f92672', '#e6db74', '#66d9ef', '#a6e22e'] }
+  ];
+
+  const CUSTOMIZABLE_TOKENS = [
+    { varName: '--syn-kw',   label: 'Keywords (SELECT, public, git)' },
+    { varName: '--syn-str',  label: 'Strings & Literals' },
+    { varName: '--syn-com',  label: 'Comments' },
+    { varName: '--syn-num',  label: 'Numbers' },
+    { varName: '--syn-type', label: 'Types & Classes' },
+    { varName: '--syn-fn',   label: 'Functions & Methods' },
+    { varName: '--syn-var',  label: 'Variables ($VAR, :param)' },
+    { varName: '--syn-flag', label: 'Terminal Flags (--opt)' }
+  ];
+
+  Glyph.Syntax = {
+    LANGUAGES,
+    EXT_TO_LANG,
+    FENCE_ALIAS,
+    SYNTAX_PALETTES,
+    CUSTOMIZABLE_TOKENS,
+    escHtml,
+    slugify,
+    highlight,
+    highlightFenceCode,
+    formatSql,
+    minifySql,
+    formatJson,
+    formatXmlHtml,
+    extractOutline,
+    detectTypeFromName(fileName) {
+      const ext = String(fileName || '').split('.').pop().toLowerCase();
+      return EXT_TO_LANG[ext] || 'plain';
+    },
+    hasHighlight(type) {
+      return type === 'md' || Boolean(RULES[type]);
+    }
+  };
+})(window);

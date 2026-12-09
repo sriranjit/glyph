@@ -1,0 +1,1283 @@
+'use strict';
+
+(function (global) {
+  const Glyph = (global.Glyph = global.Glyph || {});
+
+  const esc = (s) => Glyph.Syntax.escHtml(s);
+
+  /* ---------- Toasts (capped at 3 concurrent so rapid actions never stack vertically) ---------- */
+  function toast(message, kind = 'info', duration = 2400) {
+    const stack = document.getElementById('toast-stack');
+    if (!stack) return;
+    while (stack.children.length >= 3) {
+      stack.firstElementChild.remove();
+    }
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = message;
+    stack.appendChild(el);
+    setTimeout(() => {
+      if (!el.isConnected) return;
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(6px)';
+      el.style.transition = 'opacity 0.18s, transform 0.18s';
+      setTimeout(() => el.remove(), 200);
+    }, duration);
+  }
+
+  /* ---------- Popover Manager ---------- */
+  let activePopover = null;
+  let activePopoverAnchor = null;
+  let activePopoverOnClose = null;
+
+  function closePopover() {
+    if (activePopover) {
+      const cb = activePopoverOnClose;
+      activePopover.remove();
+      activePopover = null;
+      activePopoverAnchor = null;
+      activePopoverOnClose = null;
+      if (typeof cb === 'function') cb();
+    }
+  }
+
+  function openPopover(anchorOrPoint, html, onBind, extraClass = '', onClose = null) {
+    const isToggle = activePopover && anchorOrPoint && anchorOrPoint === activePopoverAnchor;
+    closePopover();
+    if (isToggle) return null;
+
+    const pop = document.createElement('div');
+    pop.className = 'popover' + (extraClass ? ' ' + extraClass : '');
+    pop.innerHTML = html;
+    pop.addEventListener('mousedown', (e) => {
+      // Keep editor text selection alive unless clicking an actual input
+      if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    });
+    document.body.appendChild(pop);
+
+    // Position and clamp to viewport
+    let left = 12, top = 50;
+    if (anchorOrPoint instanceof Element) {
+      const r = anchorOrPoint.getBoundingClientRect();
+      left = r.left;
+      top = r.bottom + 6;
+      activePopoverAnchor = anchorOrPoint;
+    } else if (anchorOrPoint && typeof anchorOrPoint.x === 'number') {
+      left = anchorOrPoint.x;
+      top = anchorOrPoint.y;
+    }
+
+    const pr = pop.getBoundingClientRect();
+    const maxL = window.innerWidth - pr.width - 10;
+    const maxT = window.innerHeight - pr.height - 10;
+    pop.style.left = Math.max(8, Math.min(left, maxL)) + 'px';
+    pop.style.top = Math.max(8, Math.min(top, maxT)) + 'px';
+
+    activePopover = pop;
+    activePopoverOnClose = onClose;
+    if (typeof onBind === 'function') onBind(pop, closePopover);
+    return pop;
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    if (activePopover && !activePopover.contains(e.target)) {
+      closePopover();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activePopover) {
+      closePopover();
+    }
+  });
+
+  /* ---------- Color Swatch Popover ---------- */
+  const TEXT_SWATCHES = [
+    '#ef4444', '#f97316', '#f59e0b', '#eab308', '#22c55e', '#10b981', '#06b6d4',
+    '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#ec4899', '#64748b', '#94a3b8'
+  ];
+  const HIGHLIGHT_SWATCHES = [
+    '#fef08a', '#fed7aa', '#fecaca', '#fbcfe8', '#e9d5ff', '#bfdbfe', '#a7f3d0',
+    '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#38bdf8', '#34d399'
+  ];
+
+  function openColorPopover(anchorEl, opts) {
+    const { title, swatches, currentColor, resetLabel, onPick, onReset } = opts;
+    const grid = swatches
+      .map((c) => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" title="${c}"></button>`)
+      .join('');
+    const html = `
+      <div class="popover-title">${esc(title)}</div>
+      <div class="swatch-grid">${grid}</div>
+      <div class="popover-row">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-secondary);cursor:pointer">
+          <input type="color" id="pop-custom-color" value="${currentColor || '#7c6eff'}">
+          <span>Custom</span>
+        </label>
+        <button type="button" class="btn-secondary" id="pop-reset-color" style="height:26px;padding:0 10px;font-size:11.5px">${esc(resetLabel || 'Reset')}</button>
+      </div>
+    `;
+    openPopover(anchorEl, html, (pop, close) => {
+      pop.querySelectorAll('.swatch').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          onPick(btn.dataset.color);
+          close();
+        });
+      });
+      const picker = pop.querySelector('#pop-custom-color');
+      picker.addEventListener('input', (e) => onPick(e.target.value));
+      picker.addEventListener('change', (e) => {
+        onPick(e.target.value);
+        close();
+      });
+      pop.querySelector('#pop-reset-color').addEventListener('click', () => {
+        onReset();
+        close();
+      });
+    });
+  }
+
+  /* ---------- Modal Manager ---------- */
+  let activeModal = null;
+
+  function closeModal() {
+    if (activeModal) {
+      activeModal.remove();
+      activeModal = null;
+    }
+  }
+
+  function openModal({ title, bodyHtml, footerHtml = '', cardClass = '', onBind }) {
+    closeModal();
+    closePopover();
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal-card ${cardClass}" role="dialog" aria-modal="true">
+        ${title ? `<div class="modal-header"><h3>${esc(title)}</h3><button type="button" class="icon-btn" data-modal-close title="Close (Esc)">${Glyph.Icons.closeLg}</button></div>` : ''}
+        <div class="modal-body">${bodyHtml}</div>
+        ${footerHtml ? `<div class="modal-footer">${footerHtml}</div>` : ''}
+      </div>
+    `;
+
+    backdrop.addEventListener('mousedown', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+    const closeBtn = backdrop.querySelector('[data-modal-close]');
+    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+
+    const onKey = (e) => {
+      if (e.key === 'Escape' && document.body.dataset.recordingShortcut !== '1') {
+        e.preventDefault();
+        closeModal();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    const origRemove = backdrop.remove.bind(backdrop);
+    backdrop.remove = () => {
+      document.removeEventListener('keydown', onKey);
+      origRemove();
+    };
+
+    document.body.appendChild(backdrop);
+    activeModal = backdrop;
+    if (typeof onBind === 'function') onBind(backdrop, closeModal);
+    return backdrop;
+  }
+
+  function confirmModal({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false }) {
+    return new Promise((resolve) => {
+      openModal({
+        title,
+        bodyHtml: `<p style="margin:0;color:var(--fg-secondary);line-height:1.6">${esc(message)}</p>`,
+        footerHtml: `
+          <button type="button" class="btn-secondary" data-act="cancel">${esc(cancelLabel)}</button>
+          <button type="button" class="${danger ? 'btn-danger' : 'btn-primary'}" data-act="ok">${esc(confirmLabel)}</button>
+        `,
+        onBind(el, close) {
+          let settled = false;
+          const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            close();
+            resolve(val);
+          };
+          el.querySelector('[data-act="cancel"]').addEventListener('click', () => finish(false));
+          el.querySelector('[data-act="ok"]').addEventListener('click', () => finish(true));
+          el.querySelector('[data-modal-close]')?.addEventListener('click', () => finish(false));
+          el.addEventListener('mousedown', (e) => { if (e.target === el) finish(false); });
+          el.querySelector('[data-act="ok"]').focus();
+        }
+      });
+    });
+  }
+
+  /* ---------- Command Palette ---------- */
+  function openCommandPalette(commands) {
+    closeModal();
+    closePopover();
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal-card palette-card" role="dialog" aria-modal="true">
+        <div class="palette-input-row">
+          ${Glyph.Icons.search}
+          <input type="text" class="palette-input" id="palette-q" placeholder="Type a command, switch tab, language, or theme…" autocomplete="off">
+        </div>
+        <div class="palette-list" id="palette-list"></div>
+      </div>
+    `;
+
+    const input = backdrop.querySelector('#palette-q');
+    const listEl = backdrop.querySelector('#palette-list');
+    let filtered = commands.slice();
+    let selIdx = 0;
+
+    function scoreItem(item, q) {
+      if (!q) return 1;
+      const hay = `${item.category} ${item.label} ${item.keywords || ''}`.toLowerCase();
+      if (hay.includes(q)) return 100 - hay.indexOf(q);
+      // Subsequence fuzzy match
+      let qi = 0;
+      for (let i = 0; i < hay.length && qi < q.length; i++) {
+        if (hay[i] === q[qi]) qi++;
+      }
+      return qi === q.length ? 10 : 0;
+    }
+
+    function renderList() {
+      const q = input.value.trim().toLowerCase();
+      filtered = commands
+        .map((c) => ({ c, score: scoreItem(c, q) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((x) => x.c);
+
+      if (selIdx >= filtered.length) selIdx = Math.max(0, filtered.length - 1);
+      if (!filtered.length) {
+        listEl.innerHTML = '<div class="sb-empty">No matching commands</div>';
+        return;
+      }
+      listEl.innerHTML = filtered
+        .slice(0, 50)
+        .map(
+          (item, i) => `
+          <div class="palette-item${i === selIdx ? ' selected' : ''}" data-pidx="${i}">
+            <span class="palette-item-cat">${esc(item.category)}</span>
+            <span class="palette-item-label">${esc(item.label)}</span>
+            ${item.shortcut ? `<kbd>${esc(item.shortcut)}</kbd>` : ''}
+          </div>`
+        )
+        .join('');
+    }
+
+    function runSelected() {
+      const item = filtered[selIdx];
+      closeModal();
+      if (item && typeof item.run === 'function') item.run();
+    }
+
+    input.addEventListener('input', () => {
+      selIdx = 0;
+      renderList();
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selIdx = Math.min(Math.min(filtered.length, 50) - 1, selIdx + 1);
+        renderList();
+        listEl.querySelector('.palette-item.selected')?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selIdx = Math.max(0, selIdx - 1);
+        renderList();
+        listEl.querySelector('.palette-item.selected')?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        runSelected();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal();
+      }
+    });
+
+    listEl.addEventListener('click', (e) => {
+      const itemEl = e.target.closest('.palette-item');
+      if (!itemEl) return;
+      selIdx = Number(itemEl.dataset.pidx);
+      runSelected();
+    });
+
+    backdrop.addEventListener('mousedown', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+
+    document.body.appendChild(backdrop);
+    activeModal = backdrop;
+    renderList();
+    input.focus();
+  }
+
+  /* ---------- Go to Line Modal ---------- */
+  function openGoToLineModal(currentLine, totalLines, onJump) {
+    openModal({
+      title: 'Go to Line',
+      bodyHtml: `
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <label style="font-size:12.5px;color:var(--fg-secondary)">Enter line number (1 – ${totalLines})</label>
+          <input type="number" id="gtl-input" class="find-input" style="height:36px;font-size:14px" min="1" max="${totalLines}" value="${currentLine}">
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn-secondary" data-act="cancel">Cancel</button>
+        <button type="button" class="btn-primary" data-act="go">Jump</button>
+      `,
+      onBind(el, close) {
+        const inp = el.querySelector('#gtl-input');
+        const go = () => {
+          const n = parseInt(inp.value, 10);
+          close();
+          if (!Number.isNaN(n)) onJump(n);
+        };
+        el.querySelector('[data-act="cancel"]').addEventListener('click', close);
+        el.querySelector('[data-act="go"]').addEventListener('click', go);
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+        inp.focus();
+        inp.select();
+      }
+    });
+  }
+
+  /* ---------- Settings & Syntax Color Customizer Modal ---------- */
+  function openSettingsModal(state, callbacks) {
+    const palettesHtml = Glyph.Syntax.SYNTAX_PALETTES.map(
+      (p) => `
+        <button type="button" class="palette-choice${state.syntaxTheme === p.id ? ' active' : ''}" data-pal="${p.id}">
+          <span class="palette-choice-name">${esc(p.name)}</span>
+          <span class="palette-dots">${p.dots.map((d) => `<span style="background:${d}"></span>`).join('')}</span>
+        </button>
+      `
+    ).join('');
+
+    const cs = getComputedStyle(document.documentElement);
+    const tokenRowsHtml = Glyph.Syntax.CUSTOMIZABLE_TOKENS.map((tok) => {
+      const val = (state.customSyntax && state.customSyntax[tok.varName]) || cs.getPropertyValue(tok.varName).trim() || '#8b7bff';
+      const hex = normalizeColorToHex(val);
+      return `
+        <div class="syntax-token-row">
+          <span>${esc(tok.label)}</span>
+          <input type="color" data-syn-var="${tok.varName}" value="${hex}">
+        </div>
+      `;
+    }).join('');
+
+    openModal({
+      title: 'Appearance, Syntax Colors & Editor Settings',
+      bodyHtml: `
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">App Theme</div>
+            <div class="setting-desc">Switch between crisp Light Mode and obsidian Dark Mode</div>
+          </div>
+          <div class="segmented" id="set-theme-seg">
+            <button type="button" data-th="light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
+            <button type="button" data-th="dark" class="${state.theme === 'dark' ? 'active' : ''}">Dark</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="setting-label" style="margin-bottom:8px">Syntax Color Theme (SQL, Java, Terminal, Markdown & Code)</div>
+          <div class="palette-cards" id="set-palettes">${palettesHtml}</div>
+        </div>
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div class="setting-label">Customize Individual Syntax Token Colors</div>
+            <button type="button" class="btn-secondary" id="set-reset-syn" style="height:25px;padding:0 9px;font-size:11.5px">Reset to Palette</button>
+          </div>
+          <div class="syntax-token-grid" id="set-tokens">${tokenRowsHtml}</div>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:12px">
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Word Wrap</div><div class="setting-desc">Wrap long lines in code & Markdown editors</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-wrap" ${state.wordWrap ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Line Numbers</div><div class="setting-desc">Display line numbers gutter in code & Markdown modes</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-ln" ${state.lineNumbers ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Spell Checker</div><div class="setting-desc">Underline misspelled words & show right-click suggestions in Plain Text, Rich Text, Markdown & Tracker</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-spell" ${state.spellCheck !== false ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Auto-close Brackets & Quotes</div><div class="setting-desc">Automatically close (), [], {}, "", '' and wrap selections</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-ac" ${state.autoClose ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Auto-save Linked Files to Disk</div><div class="setting-desc">Note: Session drafts are ALWAYS auto-saved even on system shutdown</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-disk" ${state.autoDisk ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Check for Updates Automatically</div><div class="setting-desc">Silently check GitHub Releases on launch when repository is configured</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-auto-upd" ${state.autoCheckUpdates !== false ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Google Gemini AI (Free API)</div>
+              <div class="setting-desc">Configure your personal free Gemini API key for Refine & Document Summary</div>
+            </div>
+            <button type="button" class="btn-secondary" id="set-open-ai">Gemini AI Setup…</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Software Updates</div>
+              <div class="setting-desc">Check GitHub Releases & install .deb / .AppImage / .exe updates</div>
+            </div>
+            <button type="button" class="btn-secondary" id="set-open-updates">Check for Updates…</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Keyboard Shortcuts</div>
+              <div class="setting-desc">Customize any shortcut key binding</div>
+            </div>
+            <button type="button" class="btn-secondary" id="set-open-shortcuts">Customize Shortcuts…</button>
+          </div>
+        </div>
+      `,
+      footerHtml: `<span style="margin-right:auto;font-size:12px;color:var(--fg-muted)">Created by Sri Ranjit M &copy; 2026</span><button type="button" class="btn-primary" data-modal-done>Done</button>`,
+      onBind(el, close) {
+        el.querySelector('[data-modal-done]').addEventListener('click', close);
+        el.querySelector('#set-open-shortcuts')?.addEventListener('click', () => {
+          close();
+          openShortcutsModal(callbacks.onShortcutsChanged);
+        });
+        el.querySelector('#set-open-ai')?.addEventListener('click', () => {
+          close();
+          if (callbacks.openAiSettings) callbacks.openAiSettings();
+        });
+        el.querySelector('#set-open-updates')?.addEventListener('click', () => {
+          close();
+          if (callbacks.openUpdates) callbacks.openUpdates();
+        });
+
+        el.querySelectorAll('#set-theme-seg button').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            el.querySelectorAll('#set-theme-seg button').forEach((b) => b.classList.toggle('active', b === btn));
+            callbacks.setTheme(btn.dataset.th);
+            refreshTokenInputs(el, state);
+          });
+        });
+
+        el.querySelectorAll('#set-palettes .palette-choice').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            el.querySelectorAll('#set-palettes .palette-choice').forEach((b) => b.classList.toggle('active', b === btn));
+            callbacks.setSyntaxTheme(btn.dataset.pal);
+            refreshTokenInputs(el, state);
+          });
+        });
+
+        el.querySelectorAll('#set-tokens input[type="color"]').forEach((inp) => {
+          inp.addEventListener('input', (e) => {
+            callbacks.setCustomSyntaxToken(inp.dataset.synVar, e.target.value);
+          });
+        });
+
+        el.querySelector('#set-reset-syn').addEventListener('click', () => {
+          callbacks.resetCustomSyntax();
+          refreshTokenInputs(el, state);
+          toast('Syntax colors reset to palette', 'info');
+        });
+
+        el.querySelector('#set-wrap').addEventListener('change', (e) => callbacks.setWordWrap(e.target.checked));
+        el.querySelector('#set-ln').addEventListener('change', (e) => callbacks.setLineNumbers(e.target.checked));
+        el.querySelector('#set-spell').addEventListener('change', (e) => callbacks.setSpellCheck && callbacks.setSpellCheck(e.target.checked));
+        el.querySelector('#set-ac').addEventListener('change', (e) => callbacks.setAutoClose(e.target.checked));
+        el.querySelector('#set-disk').addEventListener('change', (e) => callbacks.setAutoDisk(e.target.checked));
+        el.querySelector('#set-auto-upd')?.addEventListener('change', (e) => callbacks.setAutoCheckUpdates && callbacks.setAutoCheckUpdates(e.target.checked));
+      }
+    });
+  }
+
+  function refreshTokenInputs(modalEl, state) {
+    requestAnimationFrame(() => {
+      const cs = getComputedStyle(document.documentElement);
+      modalEl.querySelectorAll('#set-tokens input[type="color"]').forEach((inp) => {
+        const v = inp.dataset.synVar;
+        const val = (state.customSyntax && state.customSyntax[v]) || cs.getPropertyValue(v).trim();
+        if (val) inp.value = normalizeColorToHex(val);
+      });
+    });
+  }
+
+  function normalizeColorToHex(str) {
+    if (!str) return '#8b7bff';
+    if (/^#[0-9a-f]{6}$/i.test(str)) return str;
+    if (/^#[0-9a-f]{3}$/i.test(str)) {
+      return '#' + str[1] + str[1] + str[2] + str[2] + str[3] + str[3];
+    }
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = str;
+      if (/^#[0-9a-f]{6}$/i.test(ctx.fillStyle)) return ctx.fillStyle;
+    }
+    return '#8b7bff';
+  }
+
+  /* ---------- Customizable Keyboard Shortcuts Editor Modal ---------- */
+  function openShortcutsModal(onChanged) {
+    let recordingId = null;
+
+    openModal({
+      title: 'Keyboard Shortcuts (Click any key to customize)',
+      cardClass: 'palette-card',
+      bodyHtml: `
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="text" id="sc-filter" class="find-input" style="height:32px;flex:1" placeholder="Filter shortcuts by action or key…">
+        </div>
+        <div style="font-size:11.5px;color:var(--fg-muted)">
+          Click a shortcut button, then press your desired key combination. Press <b>Backspace</b> to unbind or <b>Esc</b> to cancel.
+        </div>
+        <div class="shortcut-list" id="sc-list"></div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn-secondary" id="sc-reset-all" style="margin-right:auto">Reset All Defaults</button>
+        <button type="button" class="btn-primary" data-modal-done>Done</button>
+      `,
+      onBind(el, close) {
+        const filterInput = el.querySelector('#sc-filter');
+        const listEl = el.querySelector('#sc-list');
+
+        function stopRecording() {
+          recordingId = null;
+          delete document.body.dataset.recordingShortcut;
+        }
+
+        function renderList() {
+          const q = (filterInput.value || '').trim().toLowerCase();
+          const defs = Glyph.Shortcuts.DEFINITIONS.filter((d) => {
+            if (!q) return true;
+            const combo = Glyph.Shortcuts.getCombo(d.id);
+            return `${d.category} ${d.label} ${combo}`.toLowerCase().includes(q);
+          });
+          if (!defs.length) {
+            listEl.innerHTML = '<div class="sb-empty">No matching shortcuts</div>';
+            return;
+          }
+          listEl.innerHTML = defs
+            .map((d) => {
+              const combo = Glyph.Shortcuts.getCombo(d.id);
+              const isRec = recordingId === d.id;
+              const isCust = Glyph.Shortcuts.isCustomized(d.id);
+              return `
+                <div class="shortcut-item${isRec ? ' recording' : ''}" data-sc-row="${d.id}">
+                  <div class="shortcut-meta">
+                    <span class="shortcut-cat">${esc(d.category)}</span>
+                    <span>${esc(d.label)}</span>
+                  </div>
+                  <div class="shortcut-controls">
+                    <button type="button" class="shortcut-key-btn${isRec ? ' recording' : ''}${isCust && !isRec ? ' custom' : ''}" data-sc-bind="${d.id}" title="Click to rebind">
+                      ${isRec ? 'Press keys…' : esc(combo || 'Unbound')}
+                    </button>
+                    ${isCust ? `<button type="button" class="shortcut-reset-btn" data-sc-reset="${d.id}" title="Reset to ${esc(d.defaultCombo)}">Reset</button>` : ''}
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+        }
+
+        const captureKeyDown = (e) => {
+          if (!recordingId) return;
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (e.key === 'Escape') {
+            stopRecording();
+            renderList();
+            return;
+          }
+          if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+            const targetId = recordingId;
+            Glyph.Shortcuts.setCustom(targetId, '');
+            stopRecording();
+            renderList();
+            if (typeof onChanged === 'function') onChanged();
+            toast('Shortcut cleared', 'info');
+            return;
+          }
+          const combo = Glyph.Shortcuts.eventToCombo(e);
+          if (!combo) return; // Ignore lone modifier presses (Shift/Ctrl/Alt)
+          const targetId = recordingId;
+          const res = Glyph.Shortcuts.setCustom(targetId, combo);
+          stopRecording();
+          renderList();
+          if (typeof onChanged === 'function') onChanged();
+          if (res.clearedConflict) {
+            toast(`Bound to ${combo} (unbound "${res.clearedConflict.label}")`, 'info');
+          } else {
+            toast(`Shortcut updated to ${combo}`, 'success');
+          }
+        };
+
+        document.addEventListener('keydown', captureKeyDown, true);
+        const origRemove = el.remove.bind(el);
+        el.remove = () => {
+          stopRecording();
+          document.removeEventListener('keydown', captureKeyDown, true);
+          origRemove();
+        };
+
+        listEl.addEventListener('click', (e) => {
+          const resetBtn = e.target.closest('[data-sc-reset]');
+          if (resetBtn) {
+            stopRecording();
+            Glyph.Shortcuts.resetOne(resetBtn.dataset.scReset);
+            renderList();
+            if (typeof onChanged === 'function') onChanged();
+            toast('Shortcut reset to default', 'info');
+            return;
+          }
+          const bindBtn = e.target.closest('[data-sc-bind]');
+          if (bindBtn) {
+            const id = bindBtn.dataset.scBind;
+            if (recordingId === id) {
+              stopRecording();
+            } else {
+              recordingId = id;
+              document.body.dataset.recordingShortcut = '1';
+            }
+            renderList();
+          }
+        });
+
+        filterInput.addEventListener('input', renderList);
+        el.querySelector('#sc-reset-all').addEventListener('click', () => {
+          stopRecording();
+          Glyph.Shortcuts.resetAll();
+          renderList();
+          if (typeof onChanged === 'function') onChanged();
+          toast('All shortcuts reset to defaults', 'info');
+        });
+        el.querySelector('[data-modal-done]').addEventListener('click', close);
+
+        renderList();
+      }
+    });
+  }
+
+  function confirmCloseTabsModal({ title, message, tabs = [], confirmLabel = 'Close Tabs', cancelLabel = 'Cancel' }) {
+    return new Promise((resolve) => {
+      const listHtml = tabs
+        .map((t) => {
+          const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+          return `
+            <div class="close-tabs-item" title="${esc(t.path || t.name)}">
+              <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+              <span class="close-tabs-item-info">
+                <span class="close-tabs-item-name">${esc(t.name)}</span>
+                <span class="close-tabs-item-path">${esc(t.path || 'Unsaved draft')}</span>
+              </span>
+              ${!t.saved ? '<span class="close-tabs-unsaved">Unsaved</span>' : ''}
+            </div>
+          `;
+        })
+        .join('');
+
+      openModal({
+        title,
+        bodyHtml: `
+          <p style="margin:0;color:var(--fg-secondary);line-height:1.6">${esc(message)}</p>
+          <button type="button" class="close-tabs-toggle" id="btn-toggle-close-list" aria-expanded="false">
+            <span id="toggle-close-list-label">View File Names (${tabs.length})</span>
+            <span>▾</span>
+          </button>
+          <div class="close-tabs-list hide" id="close-tabs-list">${listHtml}</div>
+        `,
+        footerHtml: `
+          <button type="button" class="btn-secondary" data-act="cancel">${esc(cancelLabel)}</button>
+          <button type="button" class="btn-danger" data-act="ok">${esc(confirmLabel)}</button>
+        `,
+        onBind(el, close) {
+          let settled = false;
+          const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            close();
+            resolve(val);
+          };
+          const toggleBtn = el.querySelector('#btn-toggle-close-list');
+          const toggleLabel = el.querySelector('#toggle-close-list-label');
+          const listEl = el.querySelector('#close-tabs-list');
+          toggleBtn.addEventListener('click', () => {
+            const willShow = listEl.classList.contains('hide');
+            listEl.classList.toggle('hide', !willShow);
+            toggleBtn.setAttribute('aria-expanded', String(willShow));
+            toggleLabel.textContent = willShow
+              ? `Hide File Names (${tabs.length})`
+              : `View File Names (${tabs.length})`;
+            const arrow = toggleBtn.lastElementChild;
+            if (arrow) arrow.textContent = willShow ? '▴' : '▾';
+          });
+          el.querySelector('[data-act="cancel"]').addEventListener('click', () => finish(false));
+          el.querySelector('[data-act="ok"]').addEventListener('click', () => finish(true));
+          el.querySelector('[data-modal-close]')?.addEventListener('click', () => finish(false));
+          el.addEventListener('mousedown', (e) => { if (e.target === el) finish(false); });
+          el.querySelector('[data-act="cancel"]').focus();
+        }
+      });
+    });
+  }
+
+  /* ---------- Searchable Categorized Emoji Picker ---------- */
+  const EMOJI_CATEGORIES = [
+    {
+      id: 'smileys',
+      icon: '😀',
+      label: 'Smileys',
+      items: [
+        ['😀', 'grin smile happy'], ['😃', 'smile joy'], ['😄', 'laugh happy'], ['😁', 'grin teeth'],
+        ['😅', 'sweat nervous laugh'], ['😂', 'joy tears laugh lol'], ['🤣', 'rofl laugh'], ['😊', 'blush smile warm'],
+        ['😇', 'angel innocent'], ['🙂', 'slightly smile'], ['😉', 'wink'], ['😍', 'love heart eyes'],
+        ['🥰', 'hearts love'], ['😘', 'kiss'], ['😎', 'cool sunglasses'], ['🤩', 'star struck'],
+        ['🥳', 'party celebrate'], ['🤔', 'thinking hmm'], ['🤨', 'raised eyebrow'], ['😐', 'neutral'],
+        ['😑', 'expressionless'], ['🙄', 'eyeroll'], ['😏', 'smirk'], ['😌', 'relieved'],
+        ['😴', 'sleep tired'], ['🤯', 'mind blown'], ['😱', 'shock scream'], ['😢', 'cry sad'],
+        ['😭', 'sob cry'], ['😤', 'frustrated triumph'], ['😡', 'angry mad'], ['🤗', 'hug']
+      ]
+    },
+    {
+      id: 'gestures',
+      icon: '👍',
+      label: 'Gestures & Hearts',
+      items: [
+        ['👍', 'thumbs up yes ok approve'], ['👎', 'thumbs down no'], ['👏', 'clap applause'], ['🙌', 'celebrate hooray'],
+        ['🤝', 'handshake deal agree'], ['🙏', 'pray thanks please'], ['✌️', 'peace victory'], ['🤞', 'fingers crossed luck'],
+        ['👌', 'ok perfect'], ['👋', 'wave hello bye'], ['💪', 'strong muscle'], ['✍️', 'write pen edit'],
+        ['👆', 'point up'], ['👇', 'point down'], ['👉', 'point right'], ['👈', 'point left'],
+        ['❤️', 'red heart love'], ['🧡', 'orange heart'], ['💛', 'yellow heart'], ['💚', 'green heart'],
+        ['💙', 'blue heart'], ['💜', 'purple heart'], ['🤍', 'white heart'], ['💔', 'broken heart'],
+        ['💯', '100 hundred perfect'], ['✨', 'sparkles magic shine'], ['🔥', 'fire hot lit'], ['⚡', 'zap lightning fast'],
+        ['💥', 'boom collision'], ['💫', 'dizzy star'], ['⭐', 'star favorite'], ['🌟', 'glowing star']
+      ]
+    },
+    {
+      id: 'work',
+      icon: '💻',
+      label: 'Work & Tech',
+      items: [
+        ['💻', 'laptop computer code'], ['🖥️', 'desktop monitor'], ['⌨️', 'keyboard'], ['📱', 'phone mobile'],
+        ['📧', 'email mail'], ['📝', 'memo note edit write'], ['📄', 'document page file'], ['📑', 'bookmark tabs'],
+        ['📊', 'bar chart stats'], ['📈', 'chart up growth'], ['📉', 'chart down'], ['📋', 'clipboard checklist'],
+        ['📌', 'pin pushpin'], ['📍', 'location pin'], ['📎', 'paperclip attach'], ['📁', 'folder directory'],
+        ['📂', 'open folder'], ['🗑️', 'trash delete bin'], ['📅', 'calendar date'], ['⏰', 'alarm clock time'],
+        ['⏳', 'hourglass waiting'], ['🔒', 'lock secure private'], ['🔓', 'unlock open'], ['🔑', 'key password auth'],
+        ['🛠️', 'tools build fix'], ['⚙️', 'gear settings config'], ['🔧', 'wrench fix repair'], ['🧪', 'test experiment lab'],
+        ['🚀', 'rocket launch deploy ship'], ['💡', 'bulb idea tip'], ['🐛', 'bug issue defect'], ['🔍', 'search find magnify']
+      ]
+    },
+    {
+      id: 'symbols',
+      icon: '✅',
+      label: 'Checks & Symbols',
+      items: [
+        ['✅', 'check done complete green yes'], ['❌', 'cross x fail no error'], ['☑️', 'checkbox ballot done'], ['✔️', 'checkmark ok'],
+        ['⚠️', 'warning alert caution'], ['❗', 'exclamation important'], ['❓', 'question help'], ['🚫', 'prohibited block'],
+        ['🛑', 'stop sign'], ['♻️', 'recycle refresh'], ['🟢', 'green circle online'], ['🟡', 'yellow circle warn'],
+        ['🟠', 'orange circle'], ['🔴', 'red circle error'], ['🔵', 'blue circle info'], ['🟣', 'purple circle'],
+        ['⚫', 'black circle'], ['⚪', 'white circle'], ['➕', 'plus add'], ['➖', 'minus remove'],
+        ['⬆️', 'arrow up'], ['⬇️', 'arrow down'], ['⬅️', 'arrow left'], ['➡️', 'arrow right'],
+        ['🔄', 'sync refresh reload'], ['▶️', 'play start'], ['⏸️', 'pause'], ['⏹️', 'stop'],
+        ['💬', 'speech bubble comment chat'], ['📢', 'announcement megaphone'], ['🔔', 'bell notification'], ['🏷️', 'tag label']
+      ]
+    },
+    {
+      id: 'fun',
+      icon: '🎉',
+      label: 'Celebration & Daily',
+      items: [
+        ['🎉', 'tada party celebrate'], ['🎊', 'confetti'], ['🎁', 'gift present'], ['🏆', 'trophy win award'],
+        ['🥇', 'gold medal first'], ['🎯', 'target goal bullseye'], ['☕', 'coffee break'], ['🍵', 'tea'],
+        ['🍕', 'pizza food'], ['🍔', 'burger'], ['🍎', 'apple'], ['🍰', 'cake birthday'],
+        ['📚', 'books study docs'], ['📖', 'open book read'], ['🎵', 'music note'], ['🎧', 'headphones'],
+        ['🌍', 'earth world globe'], ['☀️', 'sun light'], ['🌙', 'moon dark night'], ['🌈', 'rainbow'],
+        ['🏠', 'home house'], ['🏢', 'office building'], ['✈️', 'airplane travel'], ['🚗', 'car']
+      ]
+    }
+  ];
+
+  let recentEmojis = [];
+
+  function openEmojiPicker(anchorOrPoint, onPick) {
+    let activeCat = EMOJI_CATEGORIES[0].id;
+
+    const catsHtml = EMOJI_CATEGORIES.map(
+      (c) => `<button type="button" class="emoji-cat-btn${c.id === activeCat ? ' active' : ''}" data-ecat="${c.id}" title="${esc(c.label)}">${c.icon}</button>`
+    ).join('');
+
+    const html = `
+      <input type="text" class="emoji-search" id="emoji-search" placeholder="Search emojis (e.g. check, fire, bug, rocket)…" autocomplete="off">
+      <div class="emoji-cats" id="emoji-cats">${catsHtml}</div>
+      <div class="emoji-grid" id="emoji-grid"></div>
+    `;
+
+    openPopover(
+      anchorOrPoint,
+      html,
+      (pop, close) => {
+        const inp = pop.querySelector('#emoji-search');
+        const grid = pop.querySelector('#emoji-grid');
+        const catBtns = pop.querySelectorAll('.emoji-cat-btn');
+
+        function renderGrid() {
+          const q = (inp.value || '').trim().toLowerCase();
+          let list = [];
+          if (q) {
+            for (const cat of EMOJI_CATEGORIES) {
+              for (const [glyph, kw] of cat.items) {
+                if (kw.includes(q) || glyph === q) list.push([glyph, kw]);
+              }
+            }
+          } else {
+            const cat = EMOJI_CATEGORIES.find((c) => c.id === activeCat) || EMOJI_CATEGORIES[0];
+            if (activeCat === 'smileys' && recentEmojis.length) {
+              list = [...recentEmojis.map((e) => [e, 'recent']), ...cat.items];
+            } else {
+              list = cat.items;
+            }
+          }
+          if (!list.length) {
+            grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:18px;color:var(--fg-muted);font-size:12px">No matching emojis</div>';
+            return;
+          }
+          grid.innerHTML = list
+            .map(([glyph, kw]) => `<button type="button" class="emoji-btn" data-emoji="${glyph}" title="${esc(kw)}">${glyph}</button>`)
+            .join('');
+        }
+
+        catBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activeCat = btn.dataset.ecat;
+            inp.value = '';
+            catBtns.forEach((b) => b.classList.toggle('active', b === btn));
+            renderGrid();
+          });
+        });
+
+        inp.addEventListener('input', renderGrid);
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            close();
+          } else if (e.key === 'Enter') {
+            const first = grid.querySelector('.emoji-btn');
+            if (first) {
+              e.preventDefault();
+              first.click();
+            }
+          }
+        });
+
+        grid.addEventListener('click', (e) => {
+          const btn = e.target.closest('.emoji-btn');
+          if (!btn) return;
+          const emoji = btn.dataset.emoji;
+          recentEmojis = [emoji, ...recentEmojis.filter((x) => x !== emoji)].slice(0, 8);
+          close();
+          if (typeof onPick === 'function') onPick(emoji);
+        });
+
+        renderGrid();
+        inp.focus();
+      },
+      'emoji-popover'
+    );
+  }
+
+  /* ---------- Editor Right-Click Context Menu ---------- */
+  function openContextMenu(point, opts) {
+    const {
+      isEditable = true,
+      hasSelection = false,
+      canUndo = true,
+      canRedo = true,
+      misspelledWord = '',
+      suggestions = [],
+      onAction
+    } = opts || {};
+
+    let spellSection = '';
+    if (isEditable && misspelledWord) {
+      const sugHtml = suggestions.length
+        ? suggestions
+            .map(
+              (w) =>
+                `<button type="button" class="popover-menu-item ctx-spell-item" data-ctx-spell="${esc(w)}"><span>${esc(w)}</span></button>`
+            )
+            .join('')
+        : `<div class="ctx-spell-header">No spelling suggestions</div>`;
+      spellSection = `
+        <div class="ctx-spell-header">Spelling — "${esc(misspelledWord)}"</div>
+        ${sugHtml}
+        <button type="button" class="popover-menu-item" data-ctx-add-word="${esc(misspelledWord)}"><span>Add "${esc(misspelledWord)}" to Dictionary</span></button>
+        <div class="popover-divider"></div>
+      `;
+    }
+
+    const html = isEditable
+      ? `
+        ${spellSection}
+        <button type="button" class="popover-menu-item${canUndo ? '' : ' disabled'}" data-ctx="undo"><span>Undo</span><span class="shortcut">Ctrl+Z</span></button>
+        <button type="button" class="popover-menu-item${canRedo ? '' : ' disabled'}" data-ctx="redo"><span>Redo</span><span class="shortcut">Ctrl+Y</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item${hasSelection ? '' : ' disabled'}" data-ctx="cut"><span>Cut</span><span class="shortcut">Ctrl+X</span></button>
+        <button type="button" class="popover-menu-item${hasSelection ? '' : ' disabled'}" data-ctx="copy"><span>Copy</span><span class="shortcut">Ctrl+C</span></button>
+        <button type="button" class="popover-menu-item" data-ctx="paste"><span>Paste</span><span class="shortcut">Ctrl+V</span></button>
+        <button type="button" class="popover-menu-item" data-ctx="delete"><span>Delete</span><span class="shortcut">Del</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-ctx="selectAll"><span>Select All</span><span class="shortcut">Ctrl+A</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-ctx="emoji"><span>Insert Emoji…</span><span class="shortcut">Ctrl+.</span></button>
+        <div class="ctx-submenu-wrap" id="ctx-case-wrap">
+          <button type="button" class="popover-menu-item" data-ctx-sub="case"><span>Change Case</span><span class="shortcut">▸</span></button>
+          <div class="ctx-submenu" id="ctx-case-sub">
+            <button type="button" class="popover-menu-item" data-ctx-case="upper"><span>UPPERCASE</span></button>
+            <button type="button" class="popover-menu-item" data-ctx-case="lower"><span>lowercase</span></button>
+            <button type="button" class="popover-menu-item" data-ctx-case="title"><span>Title Case</span></button>
+            <button type="button" class="popover-menu-item" data-ctx-case="sentence"><span>Sentence case</span></button>
+            <button type="button" class="popover-menu-item" data-ctx-case="toggle"><span>tOGGLE cASE</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-ctx-case="camel"><span>camelCase</span></button>
+            <button type="button" class="popover-menu-item" data-ctx-case="snake"><span>snake_case</span></button>
+            <button type="button" class="popover-menu-item" data-ctx-case="kebab"><span>kebab-case</span></button>
+          </div>
+        </div>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item ctx-spell-item" data-ctx="aiRefine"><span>✨ AI Refine ${hasSelection ? 'Selection' : 'Text'}…</span><span class="shortcut">Ctrl+Shift+R</span></button>
+        <button type="button" class="popover-menu-item ctx-spell-item" data-ctx="aiSummarize"><span>✨ AI Summarize Document</span><span class="shortcut">Ctrl+Shift+M</span></button>
+      `
+      : `
+        <button type="button" class="popover-menu-item${hasSelection ? '' : ' disabled'}" data-ctx="copy"><span>Copy</span><span class="shortcut">Ctrl+C</span></button>
+        <button type="button" class="popover-menu-item" data-ctx="selectAll"><span>Select All</span><span class="shortcut">Ctrl+A</span></button>
+      `;
+
+    openPopover(
+      point,
+      html,
+      (pop, close) => {
+        // Flip submenu left/up automatically if near viewport edges
+        const sub = pop.querySelector('#ctx-case-sub');
+        const subWrap = pop.querySelector('#ctx-case-wrap');
+        if (sub && subWrap) {
+          const pr = pop.getBoundingClientRect();
+          if (pr.right + 190 > window.innerWidth) sub.classList.add('flip-left');
+          if (pr.bottom + 210 > window.innerHeight) sub.classList.add('flip-up');
+          subWrap.querySelector('[data-ctx-sub="case"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            subWrap.classList.toggle('open');
+          });
+        }
+
+        pop.addEventListener('click', (e) => {
+          const spellBtn = e.target.closest('[data-ctx-spell]');
+          if (spellBtn) {
+            close();
+            if (typeof onAction === 'function') onAction('spellReplace', spellBtn.dataset.ctxSpell);
+            return;
+          }
+          const addWordBtn = e.target.closest('[data-ctx-add-word]');
+          if (addWordBtn) {
+            close();
+            if (typeof onAction === 'function') onAction('spellAddWord', addWordBtn.dataset.ctxAddWord);
+            return;
+          }
+          const caseBtn = e.target.closest('[data-ctx-case]');
+          if (caseBtn) {
+            close();
+            if (typeof onAction === 'function') onAction('changeCase', caseBtn.dataset.ctxCase);
+            return;
+          }
+          const actBtn = e.target.closest('[data-ctx]');
+          if (!actBtn) return;
+          const act = actBtn.dataset.ctx;
+          close();
+          if (typeof onAction === 'function') onAction(act);
+        });
+      },
+      'ctx-menu'
+    );
+  }
+
+  /* ---------- GitHub Releases Software Update Modal ---------- */
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '';
+    if (n < 1048576) return (n / 1024).toFixed(0) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+
+  async function openUpdateModal({ state, onSaveRepoOverride, onResult }) {
+    const appInfo = global.api && global.api.getAppInfo
+      ? await global.api.getAppInfo()
+      : { version: '1.0.0', platform: 'linux', installType: 'deb', updateRepo: { owner: '', repo: 'glyph' } };
+
+    const activeOverride = (state && state.updateRepoOverride) || null;
+    const initOwner = (activeOverride && activeOverride.owner) || (appInfo.updateRepo && appInfo.updateRepo.owner) || '';
+    const initRepo = (activeOverride && activeOverride.repo) || (appInfo.updateRepo && appInfo.updateRepo.repo) || 'glyph';
+
+    const installLabels = {
+      deb: 'Debian / Ubuntu (.deb)',
+      appimage: 'Linux AppImage',
+      'win-exe': 'Windows Executable (.exe)',
+      dev: 'Development Build'
+    };
+
+    let unsubProgress = null;
+
+    openModal({
+      title: 'Check for Updates (GitHub Releases)',
+      cardClass: 'palette-card',
+      bodyHtml: `
+        <div class="upd-version-row">
+          <div style="flex:1">
+            <div class="setting-label">Glyph v${esc(appInfo.version)}</div>
+            <div class="setting-desc">Package type: ${esc(installLabels[appInfo.installType] || appInfo.installType)}</div>
+          </div>
+          <button type="button" class="btn-secondary" id="upd-recheck-btn" style="height:28px;font-size:12px">Check Now</button>
+        </div>
+
+        <div id="upd-status-area">
+          <div class="sb-empty" style="padding:14px">Checking GitHub Releases…</div>
+        </div>
+
+        <div class="upd-progress-wrap hide" id="upd-progress-wrap">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--fg-secondary)">
+            <span id="upd-progress-msg">Downloading…</span>
+            <span id="upd-progress-pct">0%</span>
+          </div>
+          <div class="upd-progress-track"><div class="upd-progress-bar" id="upd-progress-bar"></div></div>
+        </div>
+
+        <details style="border-top:1px solid var(--border);padding-top:10px" ${initOwner ? '' : 'open'}>
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--fg-secondary)">GitHub Releases Repository & APT Setup</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:9px">
+            <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:7px">
+              <input type="text" id="upd-owner" class="find-input" style="height:30px" placeholder="GitHub owner / user" value="${esc(initOwner)}">
+              <input type="text" id="upd-repo" class="find-input" style="height:30px" placeholder="Repository (e.g. glyph)" value="${esc(initRepo)}">
+              <button type="button" class="btn-secondary" id="upd-save-repo" style="height:30px;padding:0 11px;font-size:12px">Save & Check</button>
+            </div>
+            <div class="upd-apt-box" id="upd-apt-box"></div>
+          </div>
+        </details>
+      `,
+      footerHtml: `<button type="button" class="btn-secondary" data-modal-done>Close</button>`,
+      onBind(el, close) {
+        const statusArea = el.querySelector('#upd-status-area');
+        const recheckBtn = el.querySelector('#upd-recheck-btn');
+        const progWrap = el.querySelector('#upd-progress-wrap');
+        const progMsg = el.querySelector('#upd-progress-msg');
+        const progPct = el.querySelector('#upd-progress-pct');
+        const progBar = el.querySelector('#upd-progress-bar');
+        const inpOwner = el.querySelector('#upd-owner');
+        const inpRepo = el.querySelector('#upd-repo');
+        const saveRepoBtn = el.querySelector('#upd-save-repo');
+        const aptBox = el.querySelector('#upd-apt-box');
+
+        el.querySelector('[data-modal-done]').addEventListener('click', close);
+
+        const renderAptSnippet = (owner, repo) => {
+          if (!owner || !repo) {
+            aptBox.innerHTML = 'Set your GitHub owner & repository name above once published to enable in-app updates and <code>sudo apt upgrade</code>.';
+            return;
+          }
+          const base = `https://${owner}.github.io/${repo}`;
+          aptBox.innerHTML = `
+            <div><b>Ubuntu / Debian APT Auto-Updates</b> (via GitHub Pages):</div>
+            <code>echo "deb [trusted=yes] ${esc(base)} ./" | sudo tee /etc/apt/sources.list.d/glyph.list &amp;&amp; sudo apt update &amp;&amp; sudo apt install glyph</code>
+          `;
+        };
+        renderAptSnippet(initOwner, initRepo);
+
+        if (global.api && global.api.onUpdateProgress) {
+          unsubProgress = global.api.onUpdateProgress((p) => {
+            progWrap.classList.remove('hide');
+            const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+            progBar.style.width = pct + '%';
+            progPct.textContent = p.totalBytes
+              ? `${pct}% (${formatBytes(p.downloadedBytes)} / ${formatBytes(p.totalBytes)})`
+              : pct + '%';
+            progMsg.textContent = p.message || 'Updating…';
+          });
+        }
+
+        const origRemove = el.remove.bind(el);
+        el.remove = () => {
+          if (typeof unsubProgress === 'function') unsubProgress();
+          origRemove();
+        };
+
+        async function runCheck() {
+          const owner = inpOwner.value.trim();
+          const repo = inpRepo.value.trim() || 'glyph';
+          renderAptSnippet(owner, repo);
+          recheckBtn.disabled = true;
+          progWrap.classList.add('hide');
+          statusArea.innerHTML = '<div class="sb-empty" style="padding:14px">Checking GitHub Releases…</div>';
+
+          if (!global.api || !global.api.checkForUpdates) {
+            recheckBtn.disabled = false;
+            statusArea.innerHTML = '<div class="ai-error-box">Update checks require the Glyph desktop application.</div>';
+            return;
+          }
+
+          const res = await global.api.checkForUpdates(owner ? { owner, repo } : undefined);
+          recheckBtn.disabled = false;
+          if (typeof onResult === 'function') onResult(res);
+
+          if (!res || !res.ok) {
+            statusArea.innerHTML = `<div class="ai-error-box">${esc((res && res.error) || 'Could not reach GitHub Releases.')}</div>`;
+            return;
+          }
+
+          if (!res.configured) {
+            statusArea.innerHTML = `<div class="upd-apt-box">No GitHub Releases repository configured yet. Enter your GitHub username & repository name below and click <b>Save &amp; Check</b>.</div>`;
+            return;
+          }
+
+          if (!res.hasUpdate) {
+            statusArea.innerHTML = `
+              <div class="upd-version-row" style="border-color:rgba(22,163,74,0.35);background:var(--success-soft)">
+                <div style="flex:1">
+                  <div class="setting-label" style="color:var(--success)">You're up to date! (v${esc(res.currentVersion)})</div>
+                  <div class="setting-desc">${esc(res.note || `Latest published release is v${res.latestVersion}.`)}</div>
+                </div>
+                ${res.releaseUrl ? `<button type="button" class="btn-secondary" id="upd-open-rel" style="height:28px;font-size:12px">Releases ↗</button>` : ''}
+              </div>
+            `;
+            statusArea.querySelector('#upd-open-rel')?.addEventListener('click', () => {
+              if (global.api && global.api.openExternal) global.api.openExternal(res.releaseUrl);
+            });
+            return;
+          }
+
+          const asset = res.asset;
+          const notesElId = 'upd-notes-box';
+          const installBtnLabel =
+            res.installType === 'deb'
+              ? 'Download & Install .deb'
+              : res.installType === 'appimage'
+                ? 'Download & Update AppImage'
+                : 'Download Update';
+
+          statusArea.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div class="upd-version-row" style="border-color:rgba(139,123,255,0.4);background:var(--accent-soft)">
+                <div style="flex:1">
+                  <div class="setting-label" style="color:var(--accent)">New Version Available: v${esc(res.latestVersion)}</div>
+                  <div class="setting-desc">${esc(res.releaseName || '')}${asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
+                </div>
+              </div>
+              ${res.releaseNotes ? `<div class="upd-notes" id="${notesElId}"></div>` : ''}
+              <div style="display:flex;gap:8px;justify-content:flex-end">
+                ${res.releaseUrl ? `<button type="button" class="btn-secondary" id="upd-open-rel">Open Release Page ↗</button>` : ''}
+                ${asset ? `<button type="button" class="btn-primary ai-grad-btn" id="upd-install-btn">${esc(installBtnLabel)}</button>` : ''}
+              </div>
+            </div>
+          `;
+
+          if (res.releaseNotes) {
+            const notesBox = statusArea.querySelector('#' + notesElId);
+            if (notesBox) Glyph.Markdown.renderToElement(res.releaseNotes, notesBox);
+          }
+
+          statusArea.querySelector('#upd-open-rel')?.addEventListener('click', () => {
+            if (global.api && global.api.openExternal) global.api.openExternal(res.releaseUrl);
+          });
+
+          const instBtn = statusArea.querySelector('#upd-install-btn');
+          instBtn?.addEventListener('click', async () => {
+            instBtn.disabled = true;
+            recheckBtn.disabled = true;
+            const instRes = await global.api.downloadAndInstallUpdate({
+              downloadUrl: asset.downloadUrl,
+              fileName: asset.name,
+              installType: res.installType
+            });
+            if (!instRes || !instRes.ok) {
+              instBtn.disabled = false;
+              recheckBtn.disabled = false;
+              if (instRes && instRes.canceled) {
+                toast('Update installation canceled', 'info');
+              } else {
+                toast((instRes && instRes.error) || 'Update installation failed', 'error');
+              }
+            } else if (!instRes.relaunching) {
+              instBtn.disabled = false;
+              recheckBtn.disabled = false;
+              toast('Update downloaded!', 'success');
+            }
+          });
+        }
+
+        recheckBtn.addEventListener('click', runCheck);
+        saveRepoBtn.addEventListener('click', () => {
+          const owner = inpOwner.value.trim();
+          const repo = inpRepo.value.trim() || 'glyph';
+          if (typeof onSaveRepoOverride === 'function') {
+            onSaveRepoOverride(owner ? { owner, repo } : null);
+          }
+          runCheck();
+        });
+
+        runCheck();
+      }
+    });
+  }
+
+  Glyph.UI = {
+    TEXT_SWATCHES,
+    HIGHLIGHT_SWATCHES,
+    toast,
+    openPopover,
+    closePopover,
+    openColorPopover,
+    openEmojiPicker,
+    openContextMenu,
+    openModal,
+    closeModal,
+    confirmModal,
+    confirmCloseTabsModal,
+    openCommandPalette,
+    openGoToLineModal,
+    openSettingsModal,
+    openShortcutsModal,
+    openUpdateModal
+  };
+})(window);

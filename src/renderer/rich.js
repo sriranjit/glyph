@@ -1,0 +1,1581 @@
+'use strict';
+
+(function (global) {
+  const Glyph = (global.Glyph = global.Glyph || {});
+
+  let rt = null;
+  let lastRange = null;
+  let onEditCb = null;
+  let onStateChangeCb = null;
+  let pendingCustomTypingColor = '';
+  let draggingPollOpt = null;
+  let isTripleClickRt = false;
+  let rtLineSelAnchorIdx = -1;
+  let rtLineSelFocusIdx = -1;
+
+  /* Theme default ink colors that Chromium contenteditable often injects inline by accident */
+  const ACCIDENTAL_DEFAULT_COLORS = new Set([
+    'rgb(234,238,247)', '#eaeef7',
+    'rgb(20,24,36)', '#141824',
+    'rgb(230,234,244)', '#e6eaf4',
+    'rgb(24,28,40)', '#181c28',
+    'rgb(31,35,40)', '#1f2328',
+    'rgb(36,41,47)', '#24292f',
+    'rgb(17,24,39)', '#111827',
+    'rgb(0,0,0)', '#000', '#000000', 'black',
+    'rgb(255,255,255)', '#fff', '#ffffff', 'white'
+  ]);
+
+  function normalizeColorStr(val) {
+    return String(val || '').toLowerCase().replace(/\s+/g, '');
+  }
+
+  function isAccidentalDefaultColor(val) {
+    return ACCIDENTAL_DEFAULT_COLORS.has(normalizeColorStr(val));
+  }
+
+  function cleanZeroWidth(str) {
+    return String(str || '').replace(/\u200B/g, '');
+  }
+
+  function escAttr(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function isSingleUrl(str) {
+    return /^(?:https?:\/\/|mailto:)[^\s<>"']+$/i.test(String(str || '').trim());
+  }
+
+  /**
+   * Strip accidental Chromium-injected default text colors so default text ALWAYS
+   * switches cleanly between Dark Mode and Light Mode, while explicitly chosen colors stay intact!
+   */
+  function normalizeDefaultColors(rootEl = rt) {
+    if (!rootEl) return false;
+    let changed = false;
+    rootEl.querySelectorAll('[style*="color"], font[color]').forEach((el) => {
+      if (el.dataset && el.dataset.inkColor === 'custom') return;
+      if (el.tagName === 'FONT' && el.hasAttribute('color')) {
+        if (isAccidentalDefaultColor(el.getAttribute('color'))) {
+          el.removeAttribute('color');
+          changed = true;
+        }
+      }
+      if (el.style && el.style.color && isAccidentalDefaultColor(el.style.color)) {
+        el.style.color = '';
+        changed = true;
+      }
+      if (el.getAttribute('style') !== null && !el.getAttribute('style').trim()) {
+        el.removeAttribute('style');
+      }
+    });
+    return changed;
+  }
+
+  /* ---------- Checklist (.rt-todo) Helpers ---------- */
+  function createTodoElement(textHtml = '', checked = false) {
+    const div = document.createElement('div');
+    div.className = 'rt-todo' + (checked ? ' checked' : '');
+    const cbWrap = document.createElement('span');
+    cbWrap.className = 'rt-todo-cb';
+    cbWrap.setAttribute('contenteditable', 'false');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    if (checked) {
+      cb.checked = true;
+      cb.setAttribute('checked', 'checked');
+    }
+    cbWrap.appendChild(cb);
+
+    const span = document.createElement('span');
+    span.className = 'rt-todo-text';
+    if (textHtml && cleanZeroWidth(textHtml).trim()) {
+      span.innerHTML = textHtml;
+    } else {
+      span.innerHTML = '<br>';
+    }
+    div.appendChild(cbWrap);
+    div.appendChild(span);
+    return div;
+  }
+
+  function getTodoSpan(todo) {
+    if (!todo) return null;
+    let span = todo.querySelector('.rt-todo-text');
+    if (!span) {
+      span = document.createElement('span');
+      span.className = 'rt-todo-text';
+      span.innerHTML = '<br>';
+      todo.appendChild(span);
+    }
+    return span;
+  }
+
+  function getTodoCleanText(todo) {
+    const span = todo && todo.querySelector('.rt-todo-text');
+    return span ? cleanZeroWidth(span.textContent || '') : '';
+  }
+
+  function placeCaretInElement(el, atEnd = false) {
+    if (!el) return;
+    const sel = global.getSelection();
+    if (!sel) return;
+    const r = document.createRange();
+    if (!el.firstChild) {
+      el.innerHTML = '<br>';
+    }
+    if (el.childNodes.length === 1 && el.firstChild.nodeName === 'BR') {
+      r.setStart(el, 0);
+      r.collapse(true);
+    } else if (atEnd) {
+      r.selectNodeContents(el);
+      r.collapse(false);
+    } else {
+      r.setStart(el, 0);
+      r.collapse(true);
+    }
+    sel.removeAllRanges();
+    sel.addRange(r);
+    lastRange = r.cloneRange();
+  }
+
+  function isRangeAtStartOf(range, container) {
+    if (!range || !container || !range.collapsed) return false;
+    if (!container.contains(range.startContainer)) return false;
+    const probe = document.createRange();
+    probe.selectNodeContents(container);
+    probe.setEnd(range.startContainer, range.startOffset);
+    return cleanZeroWidth(probe.toString()).length === 0;
+  }
+
+  function findDirectBlockInRt(node) {
+    let cur = node && (node.nodeType === 1 ? node : node.parentElement);
+    while (cur && cur.parentElement && cur.parentElement !== rt) {
+      cur = cur.parentElement;
+    }
+    return cur && cur.parentElement === rt ? cur : null;
+  }
+
+  /** Upgrade legacy .rt-todo items and sync .rt-poll states cleanly on load */
+  function upgradeDom(rootEl = rt) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.rt-todo').forEach((todo) => {
+      const cb = todo.querySelector('input[type="checkbox"]');
+      if (cb && !cb.parentElement.classList.contains('rt-todo-cb')) {
+        const cbWrap = document.createElement('span');
+        cbWrap.className = 'rt-todo-cb';
+        cbWrap.setAttribute('contenteditable', 'false');
+        cb.parentNode.insertBefore(cbWrap, cb);
+        cbWrap.appendChild(cb);
+      }
+      const span = getTodoSpan(todo);
+      // Absorb any stray direct text nodes that leaked outside .rt-todo-text
+      [...todo.childNodes].forEach((ch) => {
+        if (ch.nodeType === Node.TEXT_NODE) {
+          const t = cleanZeroWidth(ch.nodeValue);
+          if (t) span.appendChild(document.createTextNode(t));
+          ch.remove();
+        }
+      });
+      // Replace pure \u200B placeholder with clean <br>
+      if (!cleanZeroWidth(span.textContent || '').trim() && !span.querySelector('br')) {
+        span.innerHTML = '<br>';
+      }
+      if (cb) {
+        todo.classList.toggle('checked', cb.checked);
+      }
+    });
+
+    rootEl.querySelectorAll('.rt-poll').forEach((poll) => {
+      poll.setAttribute('contenteditable', 'false');
+      updatePollStats(poll);
+    });
+  }
+
+  /* ---------- WhatsApp-Style Poll (.rt-poll) Helpers ---------- */
+  function createPollOptionEl(text = '', checked = false) {
+    const opt = document.createElement('div');
+    opt.className = 'rt-poll-option' + (checked ? ' checked' : '');
+    opt.innerHTML = `
+      <span class="rt-poll-drag" title="Drag to reorder or move to another poll">⋮⋮</span>
+      <input type="checkbox" class="rt-poll-cb"${checked ? ' checked="checked"' : ''}>
+      <div class="rt-poll-opt-body">
+        <div class="rt-poll-opt-top">
+          <span class="rt-poll-opt-text" contenteditable="true" data-placeholder="Option…">${Glyph.Syntax.escHtml(text)}</span>
+          <span class="rt-poll-opt-actions">
+            <button type="button" class="rt-poll-opt-btn" data-poll-act="up" title="Move up">↑</button>
+            <button type="button" class="rt-poll-opt-btn" data-poll-act="down" title="Move down">↓</button>
+            <button type="button" class="rt-poll-opt-btn danger" data-poll-act="remove-opt" title="Remove option">×</button>
+          </span>
+        </div>
+        <div class="rt-poll-bar-track"><div class="rt-poll-bar-fill"></div></div>
+      </div>
+    `;
+    const cb = opt.querySelector('.rt-poll-cb');
+    if (cb) cb.checked = Boolean(checked);
+    return opt;
+  }
+
+  function updatePollStats(poll) {
+    if (!poll) return;
+    const opts = [...poll.querySelectorAll('.rt-poll-option')];
+    let checkedCount = 0;
+    for (const opt of opts) {
+      const cb = opt.querySelector('.rt-poll-cb');
+      const isChecked = Boolean(cb && cb.checked);
+      if (isChecked) checkedCount++;
+      opt.classList.toggle('checked', isChecked);
+      if (cb) {
+        if (isChecked) cb.setAttribute('checked', 'checked');
+        else cb.removeAttribute('checked');
+      }
+    }
+    const statEl = poll.querySelector('.rt-poll-stats');
+    if (statEl) {
+      statEl.textContent = `${checkedCount} / ${opts.length}`;
+    }
+  }
+
+  function insertPoll() {
+    if (!rt) return;
+    restoreSelection();
+    const sel = global.getSelection();
+    const selectedText = sel && !sel.isCollapsed && rt.contains(sel.anchorNode) ? sel.toString().trim() : '';
+    const rawLines = selectedText
+      ? selectedText.split('\n').map((l) => l.trim()).filter(Boolean)
+      : [];
+
+    let title = 'Poll';
+    let options = ['Option 1', 'Option 2'];
+    if (rawLines.length >= 3) {
+      title = rawLines[0];
+      options = rawLines.slice(1);
+    } else if (rawLines.length >= 1) {
+      options = rawLines;
+    }
+
+    const poll = document.createElement('div');
+    poll.className = 'rt-poll';
+    poll.setAttribute('contenteditable', 'false');
+    poll.dataset.pollId = 'p_' + Date.now().toString(36);
+    poll.innerHTML = `
+      <div class="rt-poll-header">
+        <span class="rt-poll-icon">${Glyph.Icons.poll}</span>
+        <div class="rt-poll-question" contenteditable="true" data-placeholder="Poll title / question…">${Glyph.Syntax.escHtml(title)}</div>
+        <span class="rt-poll-stats">0 / ${options.length}</span>
+        <div class="rt-poll-header-actions">
+          <button type="button" class="rt-poll-btn" data-poll-act="add" title="Add option">+</button>
+          <button type="button" class="rt-poll-btn" data-poll-act="sort" title="Group by checked">⇅</button>
+          <button type="button" class="rt-poll-btn danger" data-poll-act="delete-poll" title="Delete poll">×</button>
+        </div>
+      </div>
+      <div class="rt-poll-options"></div>
+      <div class="rt-poll-footer">
+        <button type="button" class="rt-poll-footer-btn" data-poll-act="add">+ Add option</button>
+        <button type="button" class="rt-poll-footer-btn" data-poll-act="sort">Group by checked</button>
+        <button type="button" class="rt-poll-footer-btn" data-poll-act="reset">Clear checks</button>
+      </div>
+    `;
+    const listEl = poll.querySelector('.rt-poll-options');
+    for (const optText of options) {
+      listEl.appendChild(createPollOptionEl(optText, false));
+    }
+
+    // Remove selected text if any
+    if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+      sel.getRangeAt(0).deleteContents();
+    }
+
+    // Always insert Poll at top block level inside #rt
+    const curBlock = sel && sel.anchorNode ? findDirectBlockInRt(sel.anchorNode) : null;
+    if (curBlock && curBlock.parentElement === rt) {
+      curBlock.insertAdjacentElement('afterend', poll);
+      if (!cleanZeroWidth(curBlock.textContent || '').trim() && !curBlock.querySelector('input, img, hr, .rt-poll')) {
+        curBlock.remove();
+      }
+    } else {
+      rt.appendChild(poll);
+    }
+
+    // Ensure an editable line always exists after the poll card
+    if (!poll.nextElementSibling) {
+      const after = document.createElement('div');
+      after.innerHTML = '<br>';
+      poll.insertAdjacentElement('afterend', after);
+    }
+
+    updatePollStats(poll);
+    // Focus question for immediate editing
+    const qEl = poll.querySelector('.rt-poll-question');
+    if (qEl) {
+      qEl.focus();
+      const r = document.createRange();
+      r.selectNodeContents(qEl);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    if (onEditCb) onEditCb();
+  }
+
+  function handlePollClick(e) {
+    const btn = e.target.closest('[data-poll-act]');
+    if (!btn) return false;
+    const poll = btn.closest('.rt-poll');
+    if (!poll || !rt.contains(poll)) return false;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const act = btn.dataset.pollAct;
+    const listEl = poll.querySelector('.rt-poll-options');
+    const optEl = btn.closest('.rt-poll-option');
+
+    if (act === 'add' && listEl) {
+      const newOpt = createPollOptionEl('', false);
+      listEl.appendChild(newOpt);
+      updatePollStats(poll);
+      const txt = newOpt.querySelector('.rt-poll-opt-text');
+      if (txt) {
+        txt.focus();
+        placeCaretInElement(txt, true);
+      }
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'remove-opt' && optEl && listEl) {
+      const all = listEl.querySelectorAll('.rt-poll-option');
+      if (all.length <= 1) {
+        const txt = optEl.querySelector('.rt-poll-opt-text');
+        const cb = optEl.querySelector('.rt-poll-cb');
+        if (txt) txt.textContent = '';
+        if (cb) cb.checked = false;
+      } else {
+        const focusTarget = optEl.previousElementSibling || optEl.nextElementSibling;
+        optEl.remove();
+        const txt = focusTarget && focusTarget.querySelector('.rt-poll-opt-text');
+        if (txt) { txt.focus(); placeCaretInElement(txt, true); }
+      }
+      updatePollStats(poll);
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'up' && optEl && optEl.previousElementSibling) {
+      optEl.parentNode.insertBefore(optEl, optEl.previousElementSibling);
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'down' && optEl && optEl.nextElementSibling) {
+      optEl.nextElementSibling.insertAdjacentElement('afterend', optEl);
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'sort' && listEl) {
+      const items = [...listEl.querySelectorAll('.rt-poll-option')];
+      const unchecked = items.filter((o) => !o.querySelector('.rt-poll-cb')?.checked);
+      const checked = items.filter((o) => o.querySelector('.rt-poll-cb')?.checked);
+      // Toggle between unchecked-first and checked-first if already cleanly grouped
+      const alreadyUncheckedFirst = items.every((o, i) =>
+        i < unchecked.length ? !o.querySelector('.rt-poll-cb')?.checked : Boolean(o.querySelector('.rt-poll-cb')?.checked)
+      );
+      const ordered = alreadyUncheckedFirst && checked.length && unchecked.length
+        ? [...checked, ...unchecked]
+        : [...unchecked, ...checked];
+      ordered.forEach((o) => listEl.appendChild(o));
+      updatePollStats(poll);
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'reset') {
+      poll.querySelectorAll('.rt-poll-cb').forEach((cb) => {
+        cb.checked = false;
+        cb.removeAttribute('checked');
+      });
+      updatePollStats(poll);
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'delete-poll') {
+      const next = poll.nextElementSibling || poll.previousElementSibling;
+      poll.remove();
+      if (next && rt.contains(next)) {
+        placeCaretInElement(next, false);
+      } else {
+        rt.focus();
+      }
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    return false;
+  }
+
+  /* ---------- Init & Event Listeners ---------- */
+  function init(el, callbacks) {
+    rt = el;
+    onEditCb = callbacks && callbacks.onEdit;
+    onStateChangeCb = callbacks && callbacks.onStateChange;
+
+    try {
+      document.execCommand('styleWithCSS', false, true);
+    } catch {}
+
+    document.addEventListener('selectionchange', () => {
+      const sel = global.getSelection();
+      if (sel && sel.rangeCount && rt && rt.contains(sel.anchorNode)) {
+        lastRange = sel.getRangeAt(0).cloneRange();
+        notifyFormatState();
+      }
+    });
+
+    rt.addEventListener('keydown', onKeyDown);
+    rt.addEventListener('paste', onPaste);
+    rt.addEventListener('copy', onCopy);
+
+    // Issue 10: Triple-click in Rich Text selects only that block's text (no trailing newline / next block bleed)
+    rt.addEventListener('mousedown', (e) => {
+      rtLineSelAnchorIdx = -1;
+      rtLineSelFocusIdx = -1;
+      isTripleClickRt = e.detail === 3;
+      // Enable option drag ONLY when grabbing the drag handle (so inline text selection inside options never conflicts!)
+      const grip = e.target.closest('.rt-poll-drag');
+      if (grip) {
+        const opt = grip.closest('.rt-poll-option');
+        if (opt) opt.setAttribute('draggable', 'true');
+      }
+    });
+
+    rt.addEventListener('mouseup', (e) => {
+      if (e.detail === 3 || isTripleClickRt) {
+        isTripleClickRt = false;
+        const sel = global.getSelection();
+        if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+          const range = sel.getRangeAt(0);
+          // If Chromium extended range to offset 0 of the NEXT block, pull end back to the start block!
+          const startBlock = findDirectBlockInRt(range.startContainer);
+          const endBlock = findDirectBlockInRt(range.endContainer);
+          if (startBlock && endBlock && startBlock !== endBlock && range.endOffset === 0) {
+            const targetEl = startBlock.classList.contains('rt-todo') ? getTodoSpan(startBlock) : startBlock;
+            const r = document.createRange();
+            r.selectNodeContents(targetEl);
+            // Exclude trailing <br> if present
+            if (targetEl.lastChild && targetEl.lastChild.nodeName === 'BR') {
+              r.setEndBefore(targetEl.lastChild);
+            }
+            sel.removeAllRanges();
+            sel.addRange(r);
+            lastRange = r.cloneRange();
+          }
+        }
+      }
+    });
+
+    // Click handling: Poll buttons, Ctrl+Click links, and redirecting clicks inside .rt-todo into .rt-todo-text
+    rt.addEventListener('click', (e) => {
+      if (handlePollClick(e)) return;
+
+      // Ctrl+Click opens links in Rich Text externally
+      const link = e.target.closest('a[href]');
+      if (link && (e.ctrlKey || e.metaKey)) {
+        const href = link.getAttribute('href') || '';
+        if (/^(https?|mailto):/i.test(href)) {
+          e.preventDefault();
+          if (global.api && global.api.openExternal) global.api.openExternal(href);
+          else global.open(href, '_blank', 'noopener');
+          return;
+        }
+      }
+
+      // Clicking empty area on a .rt-todo row (not the checkbox) places caret cleanly inside .rt-todo-text
+      const todo = e.target.closest('.rt-todo');
+      if (todo && rt.contains(todo) && !e.target.closest('.rt-todo-cb') && !e.target.closest('.rt-todo-text')) {
+        const span = getTodoSpan(todo);
+        placeCaretInElement(span, true);
+      }
+    });
+
+    // Poll drag-and-drop (reorder within poll OR regroup across different polls!)
+    rt.addEventListener('dragstart', (e) => {
+      const opt = e.target.closest('.rt-poll-option');
+      if (!opt || !rt.contains(opt)) return;
+      draggingPollOpt = opt;
+      opt.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/glyph-poll-opt', '1');
+    });
+
+    rt.addEventListener('dragover', (e) => {
+      if (!draggingPollOpt) return;
+      const targetOpt = e.target.closest('.rt-poll-option');
+      const targetList = e.target.closest('.rt-poll-options');
+      if (!targetOpt && !targetList) return;
+      e.preventDefault();
+      e.stopPropagation();
+      rt.querySelectorAll('.rt-poll-option.drag-over-top, .rt-poll-option.drag-over-bottom').forEach((el) => {
+        el.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+      if (targetOpt && targetOpt !== draggingPollOpt) {
+        const r = targetOpt.getBoundingClientRect();
+        targetOpt.classList.add(e.clientY < r.top + r.height / 2 ? 'drag-over-top' : 'drag-over-bottom');
+      }
+    });
+
+    rt.addEventListener('drop', (e) => {
+      if (!draggingPollOpt) return;
+      const targetOpt = e.target.closest('.rt-poll-option');
+      const targetList = e.target.closest('.rt-poll-options');
+      if (!targetOpt && !targetList) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const srcPoll = draggingPollOpt.closest('.rt-poll');
+      const dstPoll = (targetOpt || targetList).closest('.rt-poll');
+      const dstList = dstPoll && dstPoll.querySelector('.rt-poll-options');
+      if (!dstList) return;
+
+      if (targetOpt && targetOpt !== draggingPollOpt) {
+        const r = targetOpt.getBoundingClientRect();
+        const after = e.clientY >= r.top + r.height / 2;
+        if (after) targetOpt.insertAdjacentElement('afterend', draggingPollOpt);
+        else targetOpt.insertAdjacentElement('beforebegin', draggingPollOpt);
+      } else if (targetList) {
+        targetList.appendChild(draggingPollOpt);
+      }
+
+      // If source poll became empty after moving its last item to another poll, keep 1 empty option in it
+      if (srcPoll && srcPoll !== dstPoll) {
+        const srcList = srcPoll.querySelector('.rt-poll-options');
+        if (srcList && srcList.querySelectorAll('.rt-poll-option').length === 0) {
+          srcList.appendChild(createPollOptionEl('', false));
+        }
+        updatePollStats(srcPoll);
+      }
+      updatePollStats(dstPoll);
+      if (onEditCb) onEditCb();
+    });
+
+    rt.addEventListener('dragend', () => {
+      if (draggingPollOpt) {
+        draggingPollOpt.classList.remove('dragging');
+        draggingPollOpt.removeAttribute('draggable');
+        draggingPollOpt = null;
+      }
+      rt.querySelectorAll('.rt-poll-option.drag-over-top, .rt-poll-option.drag-over-bottom').forEach((el) => {
+        el.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+    });
+
+    rt.addEventListener('input', () => {
+      const sel = global.getSelection();
+      if (pendingCustomTypingColor && sel && sel.anchorNode) {
+        let el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+        while (el && el !== rt) {
+          if (el.style && el.style.color) {
+            el.dataset.inkColor = 'custom';
+            el.classList.remove('rt-default-color');
+            break;
+          }
+          el = el.parentElement;
+        }
+      }
+
+      // Keep <a href> synced when user edits a raw URL link inline
+      if (sel && sel.anchorNode) {
+        const anchorEl = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('a[href]');
+        if (anchorEl && rt.contains(anchorEl)) {
+          const txt = cleanZeroWidth(anchorEl.textContent || '').trim();
+          if (isSingleUrl(txt)) {
+            anchorEl.setAttribute('href', txt);
+          }
+        }
+        // Clean stray \u200B inside .rt-todo-text once real text exists
+        const todoSpan = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('.rt-todo-text');
+        if (todoSpan && sel.anchorNode.nodeType === Node.TEXT_NODE && sel.anchorNode.nodeValue.includes('\u200B')) {
+          const oldVal = sel.anchorNode.nodeValue;
+          const oldOff = sel.anchorOffset;
+          const before = cleanZeroWidth(oldVal.slice(0, oldOff));
+          const cleaned = cleanZeroWidth(oldVal);
+          if (cleaned !== oldVal) {
+            sel.anchorNode.nodeValue = cleaned;
+            const r = document.createRange();
+            r.setStart(sel.anchorNode, Math.min(before.length, cleaned.length));
+            r.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(r);
+          }
+        }
+      }
+
+      normalizeDefaultColors(rt);
+    });
+
+    rt.addEventListener('change', (e) => {
+      const pollCb = e.target.closest('.rt-poll .rt-poll-cb');
+      if (pollCb) {
+        const poll = pollCb.closest('.rt-poll');
+        updatePollStats(poll);
+        if (onEditCb) onEditCb();
+        return;
+      }
+      const cb = e.target.closest('.rt-todo input[type="checkbox"]');
+      if (cb) {
+        const todo = cb.closest('.rt-todo');
+        if (todo) todo.classList.toggle('checked', cb.checked);
+        if (cb.checked) cb.setAttribute('checked', 'checked');
+        else cb.removeAttribute('checked');
+        if (onEditCb) onEditCb();
+      }
+    });
+  }
+
+  function clearSavedSelection() {
+    lastRange = null;
+  }
+
+  function restoreSelection() {
+    if (!rt) return;
+    const sel = global.getSelection();
+    if (sel && sel.rangeCount && rt.contains(sel.anchorNode)) {
+      if (document.activeElement !== rt && !rt.contains(document.activeElement)) {
+        rt.focus();
+      }
+      return;
+    }
+    rt.focus();
+    if (lastRange && rt.contains(lastRange.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(lastRange);
+    }
+  }
+
+  function hasNonEmptySelection() {
+    const sel = global.getSelection();
+    if (sel && sel.rangeCount && rt && rt.contains(sel.anchorNode) && !sel.isCollapsed) {
+      return true;
+    }
+    return Boolean(lastRange && !lastRange.collapsed && rt && rt.contains(lastRange.commonAncestorContainer));
+  }
+
+  function exec(cmd, value = null) {
+    restoreSelection();
+    try {
+      document.execCommand('styleWithCSS', false, true);
+      document.execCommand(cmd, false, value);
+    } catch {}
+    normalizeDefaultColors(rt);
+    if (onEditCb) onEditCb();
+    notifyFormatState();
+  }
+
+  function formatBlock(tag) {
+    restoreSelection();
+    try {
+      document.execCommand('formatBlock', false, tag === 'p' ? 'DIV' : tag.toUpperCase());
+    } catch {}
+    if (onEditCb) onEditCb();
+    notifyFormatState();
+  }
+
+  function hasColoredAncestor(node) {
+    let cur = node && (node.nodeType === 1 ? node : node.parentElement);
+    while (cur && cur !== rt) {
+      if (cur.classList && cur.classList.contains('rt-default-color')) return false;
+      if ((cur.style && cur.style.color) || (cur.tagName === 'FONT' && cur.hasAttribute('color'))) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function setTextColor(color) {
+    restoreSelection();
+    if (!color) {
+      pendingCustomTypingColor = '';
+      resetTextColorToDefault();
+      return;
+    }
+    try {
+      const sel = global.getSelection();
+      if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+        pendingCustomTypingColor = '';
+        const range = sel.getRangeAt(0);
+        const frag = range.extractContents();
+        const span = document.createElement('span');
+        span.style.color = color;
+        span.dataset.inkColor = 'custom';
+        span.appendChild(frag);
+        span.querySelectorAll('[style*="color"], font[color], .rt-default-color').forEach((el) => {
+          if (el.style) el.style.color = '';
+          if (el.dataset && el.dataset.inkColor) delete el.dataset.inkColor;
+          el.classList.remove('rt-default-color');
+          if (el.tagName === 'FONT') el.removeAttribute('color');
+        });
+        range.insertNode(span);
+        range.selectNodeContents(span);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        lastRange = range.cloneRange();
+      } else {
+        pendingCustomTypingColor = color;
+        document.execCommand('styleWithCSS', false, true);
+        document.execCommand('foreColor', false, color);
+      }
+    } catch {}
+    if (onEditCb) onEditCb();
+    notifyFormatState();
+  }
+
+  function resetTextColorToDefault() {
+    restoreSelection();
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+
+    if (range.collapsed) {
+      let node = range.startContainer;
+      while (node && node !== rt) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.style && node.style.color) node.style.color = '';
+          if (node.dataset && node.dataset.inkColor) delete node.dataset.inkColor;
+          if (node.tagName === 'FONT') node.removeAttribute('color');
+        }
+        node = node.parentNode;
+      }
+    } else {
+      const insideColoredParent = hasColoredAncestor(range.commonAncestorContainer);
+      const frag = range.extractContents();
+      const wrap = document.createElement('span');
+      wrap.appendChild(frag);
+      wrap.querySelectorAll('*').forEach((el) => {
+        if (el.style) el.style.color = '';
+        if (el.dataset && el.dataset.inkColor) delete el.dataset.inkColor;
+        if (el.tagName === 'FONT') el.removeAttribute('color');
+      });
+
+      if (insideColoredParent) {
+        wrap.className = 'rt-default-color';
+        range.insertNode(wrap);
+        range.selectNodeContents(wrap);
+      } else {
+        const frag2 = document.createDocumentFragment();
+        while (wrap.firstChild) frag2.appendChild(wrap.firstChild);
+        range.insertNode(frag2);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
+      lastRange = range.cloneRange();
+    }
+    normalizeDefaultColors(rt);
+    if (onEditCb) onEditCb();
+  }
+
+  function setHighlightColor(color) {
+    restoreSelection();
+    if (!color) {
+      removeInlineStyle('backgroundColor');
+      return;
+    }
+    exec('hiliteColor', color);
+  }
+
+  function removeInlineStyle(prop) {
+    restoreSelection();
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (range.collapsed) {
+      let node = range.startContainer;
+      while (node && node !== rt) {
+        if (node.nodeType === Node.ELEMENT_NODE && node.style && node.style[prop]) {
+          node.style[prop] = '';
+        }
+        node = node.parentNode;
+      }
+    } else {
+      const frag = range.extractContents();
+      const wrap = document.createElement('span');
+      wrap.appendChild(frag);
+      wrap.querySelectorAll('*').forEach((el) => {
+        if (el.style) el.style[prop] = '';
+        if (prop === 'backgroundColor' && el.tagName === 'MARK') {
+          const span = document.createElement('span');
+          span.append(...el.childNodes);
+          el.replaceWith(span);
+        }
+      });
+      const frag2 = document.createDocumentFragment();
+      while (wrap.firstChild) frag2.appendChild(wrap.firstChild);
+      range.insertNode(frag2);
+    }
+    if (onEditCb) onEditCb();
+  }
+
+  function setFontFamily(font) {
+    exec('fontName', font);
+  }
+
+  function setFontSize(px) {
+    restoreSelection();
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+    try {
+      document.execCommand('styleWithCSS', false, false);
+      document.execCommand('fontSize', false, '7');
+      document.execCommand('styleWithCSS', false, true);
+      rt.querySelectorAll('font[size="7"]').forEach((f) => {
+        const s = document.createElement('span');
+        s.style.fontSize = px + 'px';
+        s.append(...f.childNodes);
+        f.replaceWith(s);
+      });
+    } catch {}
+    if (onEditCb) onEditCb();
+    return true;
+  }
+
+  function toggleInlineCode() {
+    restoreSelection();
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const parentCode = (range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement
+    )?.closest('code');
+
+    if (parentCode && rt.contains(parentCode)) {
+      const txt = document.createTextNode(parentCode.textContent);
+      parentCode.replaceWith(txt);
+      const r = document.createRange();
+      r.setStartAfter(txt);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } else {
+      const txt = range.toString() || 'code';
+      const codeEl = document.createElement('code');
+      codeEl.textContent = txt;
+      range.deleteContents();
+      range.insertNode(codeEl);
+      // Place a clean boundary space after <code> so typing doesn't get trapped inside <code>
+      const spacer = document.createTextNode('\u00A0');
+      codeEl.after(spacer);
+      const r = document.createRange();
+      r.setStartAfter(spacer);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    if (onEditCb) onEditCb();
+  }
+
+  function insertChecklistItem() {
+    if (!rt) return;
+    restoreSelection();
+    const sel = global.getSelection();
+    const anchor = sel && sel.anchorNode;
+
+    // 1. If already inside a .rt-todo (collapsed), toggle it OFF back to a normal line!
+    const existingTodo = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-todo');
+    if (existingTodo && rt.contains(existingTodo) && sel && sel.isCollapsed) {
+      const span = getTodoSpan(existingTodo);
+      const div = document.createElement('div');
+      if (getTodoCleanText(existingTodo).trim()) {
+        while (span.firstChild) div.appendChild(span.firstChild);
+      } else {
+        div.innerHTML = '<br>';
+      }
+      existingTodo.replaceWith(div);
+      placeCaretInElement(div, true);
+      if (onEditCb) onEditCb();
+      notifyFormatState();
+      return;
+    }
+
+    // 2. If non-empty selection, turn each selected line into a clean top-level .rt-todo
+    if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(anchor)) {
+      const selectedText = cleanZeroWidth(sel.toString());
+      const lines = selectedText.split('\n').filter((l, i, arr) => l.length > 0 || arr.length === 1);
+      const range = sel.getRangeAt(0);
+      const curBlock = findDirectBlockInRt(range.startContainer);
+      range.deleteContents();
+
+      const todos = lines.map((line) => createTodoElement(Glyph.Syntax.escHtml(line), false));
+      let insertAfter = curBlock && curBlock.parentElement === rt ? curBlock : null;
+      if (insertAfter) {
+        for (const td of todos) {
+          insertAfter.insertAdjacentElement('afterend', td);
+          insertAfter = td;
+        }
+        if (!cleanZeroWidth(curBlock.textContent || '').trim() && !curBlock.querySelector('input, img, hr, .rt-poll')) {
+          curBlock.remove();
+        }
+      } else {
+        for (const td of todos) rt.appendChild(td);
+      }
+      const lastTodo = todos[todos.length - 1];
+      if (lastTodo) placeCaretInElement(getTodoSpan(lastTodo), true);
+      if (onEditCb) onEditCb();
+      notifyFormatState();
+      return;
+    }
+
+    // 3. Collapsed cursor on a normal line: convert current line (or insert fresh empty todo cleanly)
+    const curBlock = anchor ? findDirectBlockInRt(anchor) : null;
+    if (curBlock && curBlock.parentElement === rt && !curBlock.classList.contains('rt-poll')) {
+      const innerHtml = curBlock.innerHTML;
+      const hasText = cleanZeroWidth(curBlock.textContent || '').trim().length > 0;
+      const todo = createTodoElement(hasText ? innerHtml : '', false);
+      curBlock.replaceWith(todo);
+      placeCaretInElement(getTodoSpan(todo), hasText);
+    } else if (anchor && anchor.nodeType === Node.TEXT_NODE && anchor.parentNode === rt) {
+      const todo = createTodoElement(Glyph.Syntax.escHtml(cleanZeroWidth(anchor.nodeValue || '')), false);
+      anchor.replaceWith(todo);
+      placeCaretInElement(getTodoSpan(todo), true);
+    } else {
+      const todo = createTodoElement('', false);
+      rt.appendChild(todo);
+      placeCaretInElement(getTodoSpan(todo), false);
+    }
+    if (onEditCb) onEditCb();
+    notifyFormatState();
+  }
+
+  function insertHr() {
+    exec('insertHorizontalRule');
+  }
+
+  function clearFormatting() {
+    restoreSelection();
+    try {
+      document.execCommand('removeFormat', false, null);
+      document.execCommand('unlink', false, null);
+      resetTextColorToDefault();
+      removeInlineStyle('backgroundColor');
+    } catch {}
+    normalizeDefaultColors(rt);
+    if (onEditCb) onEditCb();
+    notifyFormatState();
+  }
+
+  /** Delete current line / block in Rich Text — Ctrl+D */
+  function deleteLine() {
+    if (!rt) return;
+    restoreSelection();
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount || !rt.contains(sel.anchorNode)) return;
+    const node = sel.anchorNode;
+
+    // Inside a poll option -> remove that poll option cleanly
+    const pollOpt = (node.nodeType === 1 ? node : node.parentElement)?.closest('.rt-poll-option');
+    if (pollOpt && rt.contains(pollOpt)) {
+      const poll = pollOpt.closest('.rt-poll');
+      const list = poll && poll.querySelector('.rt-poll-options');
+      if (list && list.querySelectorAll('.rt-poll-option').length > 1) {
+        const next = pollOpt.nextElementSibling || pollOpt.previousElementSibling;
+        pollOpt.remove();
+        updatePollStats(poll);
+        const txt = next && next.querySelector('.rt-poll-opt-text');
+        if (txt) { txt.focus(); placeCaretInElement(txt, false); }
+      } else {
+        const txt = pollOpt.querySelector('.rt-poll-opt-text');
+        if (txt) txt.textContent = '';
+      }
+      if (onEditCb) onEditCb();
+      return;
+    }
+
+    const block = (node.nodeType === 1 ? node : node.parentElement)?.closest('.rt-todo, li, p, h1, h2, h3, blockquote') || findDirectBlockInRt(node);
+    if (block && block !== rt && rt.contains(block)) {
+      const next = block.nextElementSibling || block.previousElementSibling;
+      block.remove();
+      if (next && rt.contains(next)) {
+        const target = next.classList.contains('rt-todo') ? getTodoSpan(next) : next;
+        placeCaretInElement(target, false);
+      } else {
+        rt.focus();
+      }
+      if (onEditCb) onEditCb();
+      notifyFormatState();
+      return;
+    }
+
+    // Raw text node directly inside #rt: remove that line
+    if (node.nodeType === Node.TEXT_NODE && node.parentNode === rt) {
+      const next = node.nextSibling;
+      node.remove();
+      if (next && next.nodeName === 'BR') next.remove();
+      if (onEditCb) onEditCb();
+      notifyFormatState();
+    }
+  }
+
+  /** Transform selected text (or entire rich doc plain text) for Format JSON/SQL/Sort/Case tools */
+  function transformText(fn) {
+    if (!rt) return false;
+    restoreSelection();
+    const sel = global.getSelection();
+    if (sel && sel.rangeCount && rt.contains(sel.anchorNode) && !sel.isCollapsed) {
+      const selected = sel.toString();
+      const next = fn(selected);
+      if (typeof next !== 'string') return false;
+      document.execCommand('insertText', false, next);
+      if (onEditCb) onEditCb();
+      return true;
+    }
+    const raw = (rt.innerText || rt.textContent || '').replace(/\r\n/g, '\n');
+    const next = fn(raw);
+    if (typeof next !== 'string') return false;
+    rt.innerHTML = plainTextToHtml(next);
+    if (onEditCb) onEditCb();
+    return true;
+  }
+
+  function getFormatState() {
+    const state = {
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      ul: false,
+      ol: false,
+      check: false,
+      alignLeft: false,
+      alignCenter: false,
+      alignRight: false,
+      block: 'p'
+    };
+    if (!rt) return state;
+    try {
+      state.bold = document.queryCommandState('bold');
+      state.italic = document.queryCommandState('italic');
+      state.underline = document.queryCommandState('underline');
+      state.strike = document.queryCommandState('strikeThrough');
+      state.ul = document.queryCommandState('insertUnorderedList');
+      state.ol = document.queryCommandState('insertOrderedList');
+      state.alignLeft = document.queryCommandState('justifyLeft');
+      state.alignCenter = document.queryCommandState('justifyCenter');
+      state.alignRight = document.queryCommandState('justifyRight');
+      const blk = String(document.queryCommandValue('formatBlock') || '').toLowerCase();
+      if (['h1', 'h2', 'h3', 'blockquote'].includes(blk)) state.block = blk;
+      const sel = global.getSelection();
+      const anchor = sel && sel.anchorNode;
+      state.check = Boolean(anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-todo'));
+    } catch {}
+    return state;
+  }
+
+  function notifyFormatState() {
+    if (typeof onStateChangeCb === 'function') {
+      onStateChangeCb(getFormatState());
+    }
+  }
+
+  function getRichTopBlocks() {
+    if (!rt) return [];
+    return [...rt.childNodes].filter(
+      (n) => (n.nodeType === Node.ELEMENT_NODE && n.tagName !== 'BR') || (n.nodeType === Node.TEXT_NODE && cleanZeroWidth(n.nodeValue).length > 0)
+    );
+  }
+
+  function selectWholeBlocksByDirection(dir) {
+    if (!rt) return false;
+    const blocks = getRichTopBlocks();
+    if (!blocks.length) return false;
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount || !rt.contains(sel.anchorNode)) return false;
+
+    const findBlockIdx = (node) => {
+      const top = findDirectBlockInRt(node) || (node.parentNode === rt ? node : null);
+      return top ? blocks.indexOf(top) : -1;
+    };
+
+    const range = sel.getRangeAt(0);
+    const sIdx = findBlockIdx(range.startContainer);
+    const eIdx = findBlockIdx(range.endContainer);
+    if (sIdx < 0 && eIdx < 0) return false;
+    const lo = Math.max(0, Math.min(sIdx < 0 ? eIdx : sIdx, eIdx < 0 ? sIdx : eIdx));
+    const hi = Math.max(lo, sIdx < 0 ? eIdx : sIdx, eIdx < 0 ? sIdx : eIdx);
+
+    if (rtLineSelAnchorIdx >= 0 && rtLineSelFocusIdx >= 0 && Math.min(rtLineSelAnchorIdx, rtLineSelFocusIdx) === lo && Math.max(rtLineSelAnchorIdx, rtLineSelFocusIdx) === hi) {
+      rtLineSelFocusIdx = Math.max(0, Math.min(blocks.length - 1, rtLineSelFocusIdx + dir));
+    } else if (!range.collapsed && sIdx >= 0 && eIdx >= 0 && range.startOffset === 0 && lo === hi && cleanZeroWidth(range.toString()).trim() === cleanZeroWidth(blocks[lo].textContent || '').trim()) {
+      rtLineSelAnchorIdx = dir > 0 ? lo : hi;
+      rtLineSelFocusIdx = Math.max(0, Math.min(blocks.length - 1, (dir > 0 ? hi : lo) + dir));
+    } else {
+      rtLineSelAnchorIdx = dir > 0 ? lo : hi;
+      rtLineSelFocusIdx = dir > 0 ? hi : lo;
+    }
+
+    const from = Math.min(rtLineSelAnchorIdx, rtLineSelFocusIdx);
+    const to = Math.max(rtLineSelAnchorIdx, rtLineSelFocusIdx);
+    const startNode = blocks[from];
+    const endNode = blocks[to];
+    const r = document.createRange();
+    if (startNode.nodeType === Node.ELEMENT_NODE && startNode.classList.contains('rt-todo')) {
+      r.setStart(getTodoSpan(startNode), 0);
+    } else if (startNode.nodeType === Node.ELEMENT_NODE) {
+      r.setStart(startNode, 0);
+    } else {
+      r.setStart(startNode, 0);
+    }
+
+    if (endNode.nodeType === Node.ELEMENT_NODE && endNode.classList.contains('rt-todo')) {
+      const sp = getTodoSpan(endNode);
+      r.setEnd(sp, sp.childNodes.length);
+    } else if (endNode.nodeType === Node.ELEMENT_NODE) {
+      let endCount = endNode.childNodes.length;
+      if (endCount > 0 && endNode.lastChild.nodeName === 'BR') endCount--;
+      r.setEnd(endNode, endCount);
+    } else {
+      r.setEnd(endNode, endNode.nodeValue.length);
+    }
+
+    sel.removeAllRanges();
+    sel.addRange(r);
+    lastRange = r.cloneRange();
+    return true;
+  }
+
+  function onKeyDown(e) {
+    // Ctrl+Shift+ArrowUp / ArrowDown: Whole-line / whole-block selection in Rich Text
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const sel0 = global.getSelection();
+      const inPoll = sel0 && sel0.anchorNode && (sel0.anchorNode.nodeType === 1 ? sel0.anchorNode : sel0.anchorNode.parentElement)?.closest('.rt-poll');
+      if (!inPoll && selectWholeBlocksByDirection(e.key === 'ArrowDown' ? 1 : -1)) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) {
+      rtLineSelAnchorIdx = -1;
+      rtLineSelFocusIdx = -1;
+    }
+
+    const sel = global.getSelection();
+    const node = sel && sel.anchorNode;
+    const activeEl = node ? (node.nodeType === 1 ? node : node.parentElement) : null;
+
+    /* --- 1. Inside a WhatsApp-style Poll card --- */
+    const pollQ = activeEl && activeEl.closest('.rt-poll-question');
+    if (pollQ && rt.contains(pollQ)) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const firstOpt = pollQ.closest('.rt-poll')?.querySelector('.rt-poll-opt-text');
+        if (firstOpt) {
+          firstOpt.focus();
+          placeCaretInElement(firstOpt, true);
+        }
+        return;
+      }
+      return;
+    }
+
+    const pollOptText = activeEl && activeEl.closest('.rt-poll-opt-text');
+    if (pollOptText && rt.contains(pollOptText)) {
+      const optEl = pollOptText.closest('.rt-poll-option');
+      const poll = pollOptText.closest('.rt-poll');
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        if (e.key === 'ArrowUp' && optEl.previousElementSibling) {
+          optEl.parentNode.insertBefore(optEl, optEl.previousElementSibling);
+          pollOptText.focus();
+          if (onEditCb) onEditCb();
+        } else if (e.key === 'ArrowDown' && optEl.nextElementSibling) {
+          optEl.nextElementSibling.insertAdjacentElement('afterend', optEl);
+          pollOptText.focus();
+          if (onEditCb) onEditCb();
+        }
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const newOpt = createPollOptionEl('', false);
+        optEl.insertAdjacentElement('afterend', newOpt);
+        updatePollStats(poll);
+        const txt = newOpt.querySelector('.rt-poll-opt-text');
+        if (txt) {
+          txt.focus();
+          placeCaretInElement(txt, false);
+        }
+        if (onEditCb) onEditCb();
+        return;
+      }
+      if (e.key === 'Backspace' && !cleanZeroWidth(pollOptText.textContent || '').trim()) {
+        const list = poll && poll.querySelector('.rt-poll-options');
+        if (list && list.querySelectorAll('.rt-poll-option').length > 1) {
+          e.preventDefault();
+          const prev = optEl.previousElementSibling || optEl.nextElementSibling;
+          optEl.remove();
+          updatePollStats(poll);
+          const txt = prev && prev.querySelector('.rt-poll-opt-text');
+          if (txt) {
+            txt.focus();
+            placeCaretInElement(txt, true);
+          }
+          if (onEditCb) onEditCb();
+          return;
+        }
+      }
+      if (e.key === 'ArrowDown' && optEl.nextElementSibling) {
+        e.preventDefault();
+        const txt = optEl.nextElementSibling.querySelector('.rt-poll-opt-text');
+        if (txt) { txt.focus(); placeCaretInElement(txt, true); }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (optEl.previousElementSibling) {
+          const txt = optEl.previousElementSibling.querySelector('.rt-poll-opt-text');
+          if (txt) { txt.focus(); placeCaretInElement(txt, true); }
+        } else {
+          const q = poll && poll.querySelector('.rt-poll-question');
+          if (q) { q.focus(); placeCaretInElement(q, true); }
+        }
+        return;
+      }
+      return;
+    }
+
+    /* --- 2. Tab indentation --- */
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const inList = activeEl && activeEl.closest('li');
+      if (inList) {
+        exec(e.shiftKey ? 'outdent' : 'indent');
+      } else if (!e.shiftKey) {
+        document.execCommand('insertText', false, '    ');
+        if (onEditCb) onEditCb();
+      }
+      return;
+    }
+
+    /* --- 3. Inside a Checklist item (.rt-todo): rock-solid Enter, Backspace, ArrowLeft & typehead guard --- */
+    const todo = activeEl && activeEl.closest('.rt-todo');
+    if (todo && rt.contains(todo)) {
+      const span = getTodoSpan(todo);
+
+      // Guard: if caret landed directly on .rt-todo outside .rt-todo-text and user types a character, move caret inside span first!
+      if (
+        !e.ctrlKey && !e.metaKey && !e.altKey &&
+        e.key.length === 1 &&
+        (!span.contains(node))
+      ) {
+        placeCaretInElement(span, true);
+      }
+
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const cleanTxt = getTodoCleanText(todo).trim();
+        if (!cleanTxt) {
+          // Empty checklist item -> exit checklist cleanly into a normal line!
+          const p = document.createElement('div');
+          p.innerHTML = '<br>';
+          todo.replaceWith(p);
+          placeCaretInElement(p, false);
+        } else {
+          // Split checklist item at exact caret position!
+          let tailHtml = '';
+          if (sel && sel.rangeCount && span.contains(sel.anchorNode)) {
+            const range = sel.getRangeAt(0);
+            if (!range.collapsed) range.deleteContents();
+            const tailRange = document.createRange();
+            tailRange.setStart(range.endContainer, range.endOffset);
+            tailRange.setEnd(span, span.childNodes.length);
+            const frag = tailRange.extractContents();
+            const tmp = document.createElement('div');
+            tmp.appendChild(frag);
+            tailHtml = tmp.innerHTML;
+            // Ensure current span doesn't collapse if cursor was at offset 0
+            if (!cleanZeroWidth(span.textContent || '').trim() && !span.querySelector('br')) {
+              span.innerHTML = '<br>';
+            }
+          }
+          const nextTodo = createTodoElement(tailHtml, false);
+          todo.insertAdjacentElement('afterend', nextTodo);
+          const nextSpan = getTodoSpan(nextTodo);
+          placeCaretInElement(nextSpan, false);
+        }
+        if (onEditCb) onEditCb();
+        notifyFormatState();
+        return;
+      }
+
+      if (e.key === 'Backspace' && sel && sel.rangeCount && sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        const atStart = !span.contains(range.startContainer) || isRangeAtStartOf(range, span);
+        if (atStart) {
+          e.preventDefault();
+          const cleanTxt = getTodoCleanText(todo).trim();
+          const prevEl = todo.previousElementSibling;
+          if (!cleanTxt) {
+            if (prevEl && prevEl.classList.contains('rt-todo')) {
+              todo.remove();
+              placeCaretInElement(getTodoSpan(prevEl), true);
+            } else {
+              const p = document.createElement('div');
+              p.innerHTML = '<br>';
+              todo.replaceWith(p);
+              placeCaretInElement(p, false);
+            }
+          } else {
+            // Unwrap checklist item into a normal line keeping its text intact!
+            const p = document.createElement('div');
+            while (span.firstChild) p.appendChild(span.firstChild);
+            todo.replaceWith(p);
+            placeCaretInElement(p, false);
+          }
+          if (onEditCb) onEditCb();
+          notifyFormatState();
+          return;
+        }
+      }
+
+      if (e.key === 'ArrowLeft' && !e.shiftKey && sel && sel.rangeCount && sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        if (isRangeAtStartOf(range, span)) {
+          const prevEl = todo.previousElementSibling;
+          if (prevEl) {
+            e.preventDefault();
+            const target = prevEl.classList.contains('rt-todo') ? getTodoSpan(prevEl) : prevEl;
+            placeCaretInElement(target, true);
+          }
+          return;
+        }
+      }
+    }
+  }
+
+  /* ---------- Clean Copy (strips any zero-width spaces so URLs never get %E2%80%8B!) ---------- */
+  function onCopy(e) {
+    const sel = global.getSelection();
+    if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
+    const rawText = sel.toString();
+    if (!rawText.includes('\u200B')) return;
+    const cleanedText = cleanZeroWidth(rawText);
+    const cd = e.clipboardData || global.clipboardData;
+    if (!cd) return;
+    e.preventDefault();
+    cd.setData('text/plain', cleanedText);
+    try {
+      const frag = sel.getRangeAt(0).cloneContents();
+      const tmp = document.createElement('div');
+      tmp.appendChild(frag);
+      cd.setData('text/html', cleanZeroWidth(tmp.innerHTML));
+    } catch {}
+  }
+
+  /* ---------- Theme-Safe Smart Paste + Rock-Solid URL Paste (Issue 2) ---------- */
+  function isNeutralPageBg(val) {
+    const v = normalizeColorStr(val);
+    return (
+      v === 'white' || v === '#fff' || v === '#ffffff' || v === 'rgb(255,255,255)' ||
+      v === 'transparent' || v === 'rgba(0,0,0,0)' ||
+      v === 'black' || v === '#000' || v === '#000000' || v === 'rgb(0,0,0)' ||
+      v === 'rgb(23,27,38)' || v === '#171b26' ||
+      v === 'rgb(21,25,35)' || v === '#151923' ||
+      v === 'rgb(29,34,48)' || v === '#1d2230' ||
+      v === 'rgb(250,251,254)' || v === '#fafbfe' ||
+      v === 'rgb(252,252,253)' || v === '#fcfcfd' ||
+      v === 'rgb(248,249,250)' || v === '#f8f9fa'
+    );
+  }
+
+  let nextPastePlain = false;
+
+  function moveCaretAfterNode(node) {
+    if (!node || !node.parentNode) return;
+    const sel = global.getSelection();
+    if (!sel) return;
+    const r = document.createRange();
+    // Insert a trailing space text node if nothing follows so typing doesn't jump back inside <a>
+    if (!node.nextSibling || (node.nextSibling.nodeType === Node.TEXT_NODE && node.nextSibling.nodeValue === '')) {
+      const sp = document.createTextNode(' ');
+      node.parentNode.insertBefore(sp, node.nextSibling);
+      r.setStart(sp, 1);
+      r.collapse(true);
+    } else {
+      r.setStartAfter(node);
+      r.collapse(true);
+    }
+    sel.removeAllRanges();
+    sel.addRange(r);
+    lastRange = r.cloneRange();
+  }
+
+  function insertLinkNodeAtSelection(url, label) {
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    range.deleteContents();
+    const a = document.createElement('a');
+    a.setAttribute('href', url);
+    a.setAttribute('rel', 'noopener noreferrer');
+    a.setAttribute('title', 'Ctrl+Click to open link');
+    a.textContent = label || url;
+    range.insertNode(a);
+    moveCaretAfterNode(a);
+  }
+
+  function onPaste(e) {
+    e.preventDefault();
+    const cd = e.clipboardData || global.clipboardData;
+    if (!cd) return;
+
+    const sel = global.getSelection();
+    const anchor = sel && sel.anchorNode;
+    const inPollInline = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-poll-question, .rt-poll-opt-text');
+
+    let plain = cleanZeroWidth(cd.getData('text/plain') || '');
+    const uriList = (cd.getData('text/uri-list') || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'))
+      .join('\n');
+    if (!plain && uriList) {
+      plain = uriList;
+    }
+
+    const html = !nextPastePlain && !inPollInline ? cd.getData('text/html') : '';
+    const forcePlain = nextPastePlain || Boolean(inPollInline);
+    nextPastePlain = false;
+
+    // Inside a poll question or option: always paste clean single-line text
+    if (inPollInline) {
+      document.execCommand('insertText', false, plain.replace(/\r?\n+/g, ' '));
+      if (onEditCb) onEditCb();
+      return;
+    }
+
+    // Check if clipboard holds a pure single URL (e.g., copied from browser address bar or Copy Link Address)
+    const trimmedPlain = plain.trim();
+    if (!forcePlain && isSingleUrl(trimmedPlain)) {
+      // If text is selected in Rich Text, turn selection into a clickable link!
+      if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+        const selectedLabel = cleanZeroWidth(sel.toString()).trim();
+        insertLinkNodeAtSelection(trimmedPlain, selectedLabel || trimmedPlain);
+        if (onEditCb) onEditCb();
+        return;
+      }
+      // If HTML is empty OR is just an <a> wrapper around the same URL, insert a clean link with caret OUTSIDE <a>!
+      let useCleanUrlLink = !html;
+      if (html) {
+        const probe = new DOMParser().parseFromString(html, 'text/html');
+        Glyph.Markdown.sanitizeDom(probe.body);
+        const links = probe.body.querySelectorAll('a[href]');
+        const bodyTxt = cleanZeroWidth(probe.body.textContent || '').trim();
+        if (!bodyTxt || (links.length === 1 && bodyTxt === cleanZeroWidth(links[0].textContent || '').trim())) {
+          // If Chrome pasted <a href="URL">Page Title</a> or empty meta, use the actual URL or clean link
+          const linkHref = links[0] ? links[0].getAttribute('href') : trimmedPlain;
+          const label = links[0] && bodyTxt && bodyTxt !== linkHref ? bodyTxt : trimmedPlain;
+          insertLinkNodeAtSelection(linkHref || trimmedPlain, label);
+          if (onEditCb) onEditCb();
+          return;
+        }
+      }
+      if (useCleanUrlLink) {
+        insertLinkNodeAtSelection(trimmedPlain, trimmedPlain);
+        if (onEditCb) onEditCb();
+        return;
+      }
+    }
+
+    if (html) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      Glyph.Markdown.sanitizeDom(doc.body);
+      const cleanBodyText = cleanZeroWidth(doc.body.textContent || '').trim();
+      const hasMediaOrStructure = doc.body.querySelector('img, hr, input, table, .rt-poll, .rt-todo');
+
+      // Fallback to plain text if sanitized HTML became empty (e.g. clipboard only had <meta charset="utf-8">)
+      if (!cleanBodyText && !hasMediaOrStructure && plain) {
+        document.execCommand('insertText', false, plain);
+      } else {
+        doc.body.querySelectorAll('*').forEach((el) => {
+          if (el.tagName === 'A') {
+            if (el.style) {
+              el.style.color = '';
+              el.style.backgroundColor = '';
+              el.style.background = '';
+            }
+            el.setAttribute('rel', 'noopener noreferrer');
+            el.setAttribute('title', 'Ctrl+Click to open link');
+            if (!cleanZeroWidth(el.textContent || '').trim() && el.getAttribute('href')) {
+              el.textContent = el.getAttribute('href');
+            }
+            return;
+          }
+          if (!el.style) return;
+          if (isNeutralPageBg(el.style.backgroundColor) || isNeutralPageBg(el.style.background)) {
+            el.style.backgroundColor = '';
+            el.style.background = '';
+          }
+          if (isAccidentalDefaultColor(el.style.color)) {
+            el.style.color = '';
+          } else if (el.style.color) {
+            el.dataset.inkColor = 'custom';
+          }
+        });
+        document.execCommand('insertHTML', false, cleanZeroWidth(doc.body.innerHTML));
+
+        // If caret ended up trapped inside a pasted <a> tag, move it cleanly outside!
+        const curSel = global.getSelection();
+        if (curSel && curSel.rangeCount && curSel.isCollapsed) {
+          const insideA = (curSel.anchorNode.nodeType === 1 ? curSel.anchorNode : curSel.anchorNode.parentElement)?.closest('a[href]');
+          if (insideA && rt.contains(insideA)) {
+            moveCaretAfterNode(insideA);
+          }
+        }
+      }
+    } else if (plain) {
+      document.execCommand('insertText', false, plain);
+    }
+
+    upgradeDom(rt);
+    normalizeDefaultColors(rt);
+    if (onEditCb) onEditCb();
+  }
+
+  function pastePlainNext() {
+    nextPastePlain = true;
+  }
+
+  function plainTextToHtml(plain) {
+    return Glyph.Syntax.escHtml(plain || '').replace(/\r\n/g, '\n').replace(/\n/g, '<br>');
+  }
+
+  Glyph.RichEditor = {
+    init,
+    clearSavedSelection,
+    restoreSelection,
+    hasNonEmptySelection,
+    normalizeDefaultColors,
+    upgradeDom,
+    exec,
+    formatBlock,
+    setTextColor,
+    resetTextColorToDefault,
+    setHighlightColor,
+    setFontFamily,
+    setFontSize,
+    toggleInlineCode,
+    insertChecklistItem,
+    insertPoll,
+    insertHr,
+    clearFormatting,
+    deleteLine,
+    transformText,
+    getFormatState,
+    notifyFormatState,
+    pastePlainNext,
+    plainTextToHtml
+  };
+})(window);

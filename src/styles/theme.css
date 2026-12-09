@@ -1,0 +1,359 @@
+/* ==========================================================================
+   Glyph Design Tokens — Light & Dark Themes + Syntax Color Palettes
+   ========================================================================== */
+
+:root {
+  /* Light Theme — Warm Paper & Crisp Slate */
+  --bg-chrome: #ebedf3;
+  --bg-sidebar: #f5f6fa;
+  --bg-toolbar: #fafbfe;
+  --bg-editor: #ffffff;
+  --bg-preview: #fcfcfd;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #eff1f6;
+  --bg-hover: rgba(15, 23, 42, 0.055);
+  --bg-active-line: rgba(91, 78, 230, 0.055);
+  --bg-selection: rgba(91, 78, 230, 0.18);
+
+  --fg-primary: #181c28;
+  --fg-editor: #000000;
+  --fg-secondary: #4a5268;
+  --fg-muted: #788199;
+  --fg-faint: #a1a9bd;
+
+  --border: #e1e4ed;
+  --border-subtle: rgba(15, 23, 42, 0.065);
+  --border-strong: #cdd2e0;
+
+  --accent: #5b4ee6;
+  --accent-hover: #4b3ed6;
+  --accent-soft: rgba(91, 78, 230, 0.11);
+  --accent-ring: rgba(91, 78, 230, 0.35);
+  --accent-fg: #ffffff;
+
+  --success: #16a34a;
+  --success-soft: rgba(22, 163, 74, 0.12);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.13);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.12);
+  --info: #2563eb;
+  --info-soft: rgba(37, 99, 235, 0.11);
+
+  --code-bg: #f1f3f9;
+  --code-header: #e8ebf4;
+  --kbd-bg: #eef0f6;
+  --kbd-border: #d5dae7;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08);
+
+  --find-hit-bg: rgba(250, 204, 21, 0.36);
+  --find-hit-border: rgba(202, 138, 4, 0.55);
+  --find-cur-bg: rgba(249, 115, 22, 0.42);
+  --find-cur-border: rgba(234, 88, 12, 0.85);
+
+  --scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.30);
+
+  /* Badge accents by file type */
+  --badge-text: #6366f1;
+  --badge-plain: #64748b;
+  --badge-md: #0284c7;
+  --badge-tracker: #059669;
+  --badge-sql: #d97706;
+  --badge-java: #dc2626;
+  --badge-terminal: #16a34a;
+  --badge-json: #9333ea;
+  --badge-js: #ca8a04;
+  --badge-py: #2563eb;
+  --badge-html: #ea580c;
+  --badge-css: #0891b2;
+  --badge-yaml: #db2777;
+
+  /* Default Syntax Palette (One Light) */
+  --syn-kw: #a626a4;
+  --syn-str: #2f855a;
+  --syn-com: #8c95a6;
+  --syn-num: #c05621;
+  --syn-type: #2b6cb0;
+  --syn-fn: #0c8599;
+  --syn-ann: #b7791f;
+  --syn-var: #d6336c;
+  --syn-flag: #0e7490;
+  --syn-op: #5a647a;
+  --syn-tag: #c53030;
+  --syn-attr: #9c4221;
+  --syn-heading: #4c3ce6;
+  --syn-link: #0284c7;
+  --syn-code: #be185d;
+
+  /* Typography & Dynamic Editor Variables */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ef: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  --fs: 15px;
+  --lh: 1.68;
+  --tab-size: 2;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 13px;
+}
+
+/* Dark Theme — Deep Obsidian & Refined Slate */
+[data-theme="dark"] {
+  --bg-chrome: #0c0e14;
+  --bg-sidebar: #11141c;
+  --bg-toolbar: #141822;
+  --bg-editor: #171b26;
+  --bg-preview: #151923;
+  --bg-elevated: #1d2230;
+  --bg-subtle: #1f2433;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active-line: rgba(139, 123, 255, 0.085);
+  --bg-selection: rgba(139, 123, 255, 0.28);
+
+  --fg-primary: #e6eaf4;
+  --fg-editor: #ffffff;
+  --fg-secondary: #a6b0c7;
+  --fg-muted: #768099;
+  --fg-faint: #4e566d;
+
+  --border: #252b3b;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: #343c52;
+
+  --accent: #8b7bff;
+  --accent-hover: #9d90ff;
+  --accent-soft: rgba(139, 123, 255, 0.16);
+  --accent-ring: rgba(139, 123, 255, 0.42);
+  --accent-fg: #ffffff;
+
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.14);
+
+  --code-bg: #1e2331;
+  --code-header: #252b3d;
+  --kbd-bg: #23293a;
+  --kbd-border: #343c52;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.62), 0 6px 18px rgba(0, 0, 0, 0.35);
+
+  --find-hit-bg: rgba(250, 204, 21, 0.25);
+  --find-hit-border: rgba(250, 204, 21, 0.52);
+  --find-cur-bg: rgba(251, 146, 60, 0.45);
+  --find-cur-border: rgba(251, 146, 60, 0.92);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.13);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
+
+  /* Default Syntax Palette (One Dark Pro) */
+  --syn-kw: #c678dd;
+  --syn-str: #98c379;
+  --syn-com: #6b748a;
+  --syn-num: #d19a66;
+  --syn-type: #61afef;
+  --syn-fn: #56b6c2;
+  --syn-ann: #e5c07b;
+  --syn-var: #e06c75;
+  --syn-flag: #56b6c2;
+  --syn-op: #8b95b0;
+  --syn-tag: #e06c75;
+  --syn-attr: #d19a66;
+  --syn-heading: #a78bfa;
+  --syn-link: #60a5fa;
+  --syn-code: #f472b6;
+}
+
+/* ==========================================================================
+   Curated Syntax Palettes (Dark & Light variants)
+   ========================================================================== */
+
+/* Tokyo Night */
+[data-theme="dark"][data-syntax="tokyo"] {
+  --syn-kw: #bb9af7;
+  --syn-str: #9ece6a;
+  --syn-com: #626c93;
+  --syn-num: #ff9e64;
+  --syn-type: #2ac3de;
+  --syn-fn: #7aa2f7;
+  --syn-ann: #e0af68;
+  --syn-var: #f7768e;
+  --syn-flag: #73daca;
+  --syn-op: #89ddff;
+  --syn-tag: #f7768e;
+  --syn-attr: #bb9af7;
+  --syn-heading: #7aa2f7;
+  --syn-link: #2ac3de;
+  --syn-code: #ff9e64;
+}
+[data-theme="light"][data-syntax="tokyo"] {
+  --syn-kw: #7847bd;
+  --syn-str: #485e30;
+  --syn-com: #848cb5;
+  --syn-num: #b15c00;
+  --syn-type: #007197;
+  --syn-fn: #2e7de9;
+  --syn-ann: #8c6c3e;
+  --syn-var: #d20065;
+  --syn-flag: #118c74;
+  --syn-op: #006a83;
+  --syn-tag: #d20065;
+  --syn-attr: #7847bd;
+  --syn-heading: #2e7de9;
+  --syn-link: #007197;
+  --syn-code: #b15c00;
+}
+
+/* Dracula */
+[data-theme="dark"][data-syntax="dracula"] {
+  --syn-kw: #ff79c6;
+  --syn-str: #f1fa8c;
+  --syn-com: #6272a4;
+  --syn-num: #bd93f9;
+  --syn-type: #8be9fd;
+  --syn-fn: #50fa7b;
+  --syn-ann: #ffb86c;
+  --syn-var: #ff5555;
+  --syn-flag: #8be9fd;
+  --syn-op: #ff79c6;
+  --syn-tag: #ff79c6;
+  --syn-attr: #50fa7b;
+  --syn-heading: #bd93f9;
+  --syn-link: #8be9fd;
+  --syn-code: #50fa7b;
+}
+[data-theme="light"][data-syntax="dracula"] {
+  --syn-kw: #c02685;
+  --syn-str: #9a6700;
+  --syn-com: #6c7899;
+  --syn-num: #6d28d9;
+  --syn-type: #0284c7;
+  --syn-fn: #15803d;
+  --syn-ann: #c2410c;
+  --syn-var: #dc2626;
+  --syn-flag: #0369a1;
+  --syn-op: #c02685;
+  --syn-tag: #c02685;
+  --syn-attr: #15803d;
+  --syn-heading: #6d28d9;
+  --syn-link: #0284c7;
+  --syn-code: #15803d;
+}
+
+/* GitHub */
+[data-theme="dark"][data-syntax="github"] {
+  --syn-kw: #ff7b72;
+  --syn-str: #a5d6ff;
+  --syn-com: #8b949e;
+  --syn-num: #79c0ff;
+  --syn-type: #ffa657;
+  --syn-fn: #d2a8ff;
+  --syn-ann: #ffa657;
+  --syn-var: #79c0ff;
+  --syn-flag: #a5d6ff;
+  --syn-op: #ff7b72;
+  --syn-tag: #7ee787;
+  --syn-attr: #79c0ff;
+  --syn-heading: #79c0ff;
+  --syn-link: #58a6ff;
+  --syn-code: #d2a8ff;
+}
+[data-theme="light"][data-syntax="github"] {
+  --syn-kw: #cf222e;
+  --syn-str: #0a3069;
+  --syn-com: #6e7781;
+  --syn-num: #0550ae;
+  --syn-type: #953800;
+  --syn-fn: #8250df;
+  --syn-ann: #953800;
+  --syn-var: #0550ae;
+  --syn-flag: #0a3069;
+  --syn-op: #cf222e;
+  --syn-tag: #116329;
+  --syn-attr: #0550ae;
+  --syn-heading: #0550ae;
+  --syn-link: #0969da;
+  --syn-code: #8250df;
+}
+
+/* Solarized */
+[data-theme="dark"][data-syntax="solarized"] {
+  --syn-kw: #859900;
+  --syn-str: #2aa198;
+  --syn-com: #657b83;
+  --syn-num: #d33682;
+  --syn-type: #b58900;
+  --syn-fn: #268bd2;
+  --syn-ann: #cb4b16;
+  --syn-var: #dc322f;
+  --syn-flag: #2aa198;
+  --syn-op: #93a1a1;
+  --syn-tag: #268bd2;
+  --syn-attr: #b58900;
+  --syn-heading: #268bd2;
+  --syn-link: #2aa198;
+  --syn-code: #cb4b16;
+}
+[data-theme="light"][data-syntax="solarized"] {
+  --syn-kw: #6b7e00;
+  --syn-str: #1f857d;
+  --syn-com: #839496;
+  --syn-num: #c12872;
+  --syn-type: #a17900;
+  --syn-fn: #1d74b3;
+  --syn-ann: #b84214;
+  --syn-var: #c92b28;
+  --syn-flag: #1f857d;
+  --syn-op: #586e75;
+  --syn-tag: #1d74b3;
+  --syn-attr: #a17900;
+  --syn-heading: #1d74b3;
+  --syn-link: #1f857d;
+  --syn-code: #b84214;
+}
+
+/* Monokai */
+[data-theme="dark"][data-syntax="monokai"] {
+  --syn-kw: #f92672;
+  --syn-str: #e6db74;
+  --syn-com: #75715e;
+  --syn-num: #ae81ff;
+  --syn-type: #66d9ef;
+  --syn-fn: #a6e22e;
+  --syn-ann: #fd971f;
+  --syn-var: #fd971f;
+  --syn-flag: #66d9ef;
+  --syn-op: #f92672;
+  --syn-tag: #f92672;
+  --syn-attr: #a6e22e;
+  --syn-heading: #a6e22e;
+  --syn-link: #66d9ef;
+  --syn-code: #fd971f;
+}
+[data-theme="light"][data-syntax="monokai"] {
+  --syn-kw: #d61f62;
+  --syn-str: #967f00;
+  --syn-com: #827e6c;
+  --syn-num: #7c3aed;
+  --syn-type: #0284c7;
+  --syn-fn: #4d7c0f;
+  --syn-ann: #c25e00;
+  --syn-var: #c25e00;
+  --syn-flag: #0369a1;
+  --syn-op: #d61f62;
+  --syn-tag: #d61f62;
+  --syn-attr: #4d7c0f;
+  --syn-heading: #4d7c0f;
+  --syn-link: #0284c7;
+  --syn-code: #c25e00;
+}

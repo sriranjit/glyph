@@ -1,0 +1,3478 @@
+'use strict';
+
+(function (global) {
+  const Glyph = (global.Glyph = global.Glyph || {});
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => Glyph.Syntax.escHtml(s);
+
+  const FONTS = [
+    'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Courier New',
+    'Inter', 'Segoe UI', 'system-ui', 'Arial', 'Verdana', 'Georgia', 'Times New Roman'
+  ];
+  const FONT_SIZES = [11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48];
+
+  /* ---------- Application State ---------- */
+  let S = {
+    tabs: [],
+    activeId: null,
+    theme: 'dark',
+    syntaxTheme: 'one',
+    customSyntax: {},
+    customShortcuts: {},
+    view: 'split', // source | split | preview
+    splitRatio: 0.5,
+    font: 'JetBrains Mono',
+    richFont: 'Inter',
+    fsize: 15,
+    zoom: 100,
+    wordWrap: true,
+    lineNumbers: true,
+    spellCheck: true,
+    autoCheckUpdates: true,
+    updateRepoOverride: null,
+    autoClose: true,
+    autoDisk: true,
+    sidebarOpen: false,
+    sidebarTab: 'tabs', // tabs | outline | recent
+    color: '',
+    colorExplicit: false,
+    recentFiles: [],
+    closedTabs: []
+  };
+
+  let lastTextColor = '';
+  let lastHighlightColor = '#fef08a';
+  let diskSaveTimer = null;
+  let draggingTabId = null;
+  let isSyncingScroll = false;
+
+  // Performance timers (prevent typing lags on large documents)
+  let mdRenderRaf = 0;
+  let mdRenderTimer = 0;
+  let findRecomputeTimer = 0;
+  let statsTimer = 0;
+  let outlineTimer = 0;
+
+  /* ---------- DOM References ---------- */
+  let els = {};
+
+  function cacheDom() {
+    els = {
+      btnRecentBrand: $('#btn-recent-brand'),
+      brandChev: $('#brand-chev'),
+      tabsScroll: $('#tabs-scroll'),
+      btnAddTab: $('#btn-add-tab'),
+      btnUpdatePill: $('#btn-update-pill'),
+      btnTabsList: $('#btn-tabs-list'),
+      btnCmdPalette: $('#btn-cmd-palette'),
+      btnSidebar: $('#btn-sidebar'),
+      btnZen: $('#btn-zen'),
+      btnZenExit: $('#btn-zen-exit'),
+      btnSettings: $('#btn-settings'),
+      btnTheme: $('#btn-theme'),
+
+      // Toolbar
+      btnOpen: $('#btn-open'),
+      btnSave: $('#btn-save'),
+      btnSaveAs: $('#btn-save-as'),
+      btnUndo: $('#btn-undo'),
+      btnRedo: $('#btn-redo'),
+      selType: $('#sel-type'),
+      btnHeading: $('#btn-heading'),
+      btnBold: $('#btn-bold'),
+      btnItalic: $('#btn-italic'),
+      btnUnderline: $('#btn-underline'),
+      btnStrike: $('#btn-strike'),
+      btnCode: $('#btn-code'),
+      btnUl: $('#btn-ul'),
+      btnOl: $('#btn-ol'),
+      btnCheck: $('#btn-check'),
+      btnPoll: $('#btn-poll'),
+      btnQuote: $('#btn-quote'),
+      btnColor: $('#btn-color'),
+      colorBar: $('#color-bar'),
+      btnHighlight: $('#btn-highlight'),
+      hlBar: $('#hl-bar'),
+      btnClearFmt: $('#btn-clear-fmt'),
+      selFont: $('#sel-font'),
+      selSize: $('#sel-size'),
+      btnComment: $('#btn-comment'),
+      btnFormat: $('#btn-format'),
+      btnSqlSingle: $('#btn-sql-single'),
+      btnSyntaxPal: $('#btn-syntax-pal'),
+      segMd: $('#seg-md'),
+      btnAi: $('#btn-ai'),
+      btnWrap: $('#btn-wrap'),
+      btnLineNum: $('#btn-linenum'),
+      btnFind: $('#btn-find'),
+      btnMore: $('#btn-more'),
+
+      // Sidebar
+      sidebar: $('#sidebar'),
+      sidebarSearchWrap: $('#sidebar-search-wrap'),
+      sidebarSearch: $('#sidebar-search'),
+      sidebarBody: $('#sidebar-body'),
+
+      // Banner & Workspace
+      infoBanner: $('#info-banner'),
+      bannerMsg: $('#banner-msg'),
+      bannerActions: $('#banner-actions'),
+      workspace: $('#workspace'),
+      editorPane: $('#editor-pane'),
+      gutter: $('#gutter'),
+      gutterInner: $('#gutter-inner'),
+      editorWrap: $('#editor-wrap'),
+      activeLineBar: $('#active-line-bar'),
+      hl: $('#hl'),
+      hlInner: $('#hl-inner'),
+      ed: $('#ed'),
+      rt: $('#rt'),
+      trk: $('#trk'),
+      splitHandle: $('#split-handle'),
+      pv: $('#pv'),
+
+      // Find widget
+      findWidget: $('#find-widget'),
+      findQuery: $('#find-query'),
+      findReplaceRow: $('#find-replace-row'),
+      findReplace: $('#find-replace'),
+      findCount: $('#find-count'),
+      findToggleReplace: $('#find-toggle-replace'),
+      findCase: $('#find-case'),
+      findWord: $('#find-word'),
+      findRegex: $('#find-regex'),
+      findEscape: $('#find-escape'),
+      findPrev: $('#find-prev'),
+      findNext: $('#find-next'),
+      findRepOne: $('#find-rep-one'),
+      findRepAll: $('#find-rep-all'),
+      findClose: $('#find-close'),
+
+      // Status bar
+      sbLang: $('#sb-lang'),
+      sbPos: $('#sb-pos'),
+      sbSel: $('#sb-sel'),
+      sbStats: $('#sb-stats'),
+      sbEol: $('#sb-eol'),
+      sbZoom: $('#sb-zoom'),
+      sbDiskCheck: $('#sb-disk-check'),
+      sbSessionDot: $('#sb-session-dot'),
+      sbSessionText: $('#sb-session-text'),
+
+      // Drop overlay
+      dropOverlay: $('#drop-overlay')
+    };
+  }
+
+  /* ---------- Helpers ---------- */
+  function genId() {
+    return 't_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function curTab() {
+    let t = S.tabs.find((x) => x.id === S.activeId);
+    if (!t && S.tabs.length) {
+      t = S.tabs[0];
+      S.activeId = t.id;
+    }
+    return t;
+  }
+
+  function isRich() {
+    const t = curTab();
+    return Boolean(t && t.type === 'text');
+  }
+
+  function isMd() {
+    const t = curTab();
+    return Boolean(t && t.type === 'md');
+  }
+
+  function isTracker() {
+    const t = curTab();
+    return Boolean(t && t.type === 'tracker');
+  }
+
+  function currentMdView() {
+    const t = curTab();
+    return (t && t.view) || S.view || 'split';
+  }
+
+  function addRecentFile(filePath, name) {
+    if (!filePath) return;
+    S.recentFiles = S.recentFiles.filter((r) => r.path !== filePath);
+    S.recentFiles.unshift({ path: filePath, name: name || filePath.split(/[\\/]/).pop() });
+    if (S.recentFiles.length > 20) S.recentFiles.length = 20;
+  }
+
+  function detectEol(text) {
+    return /\r\n/.test(text || '') ? 'CRLF' : 'LF';
+  }
+
+  function normalizeLf(text) {
+    return String(text || '').replace(/\r\n/g, '\n');
+  }
+
+  function scLabel(id) {
+    return Glyph.Shortcuts.getCombo(id) || '';
+  }
+
+  function syncShortcutTooltips() {
+    const tip = (base, id) => {
+      const k = scLabel(id);
+      return k ? `${base} (${k})` : base;
+    };
+    els.btnAddTab.title = tip('New Tab', 'file.newTab');
+    els.btnCmdPalette.title = tip('Command Palette', 'view.commandPalette');
+    const cmdKbd = els.btnCmdPalette.querySelector('kbd');
+    if (cmdKbd) cmdKbd.textContent = scLabel('view.commandPalette') || 'Cmd';
+    els.btnSidebar.title = tip('Toggle Sidebar', 'view.sidebar');
+    els.btnZen.title = tip('Focus / Zen Mode', 'view.zen');
+    els.btnTheme.title = tip(S.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode', 'view.theme');
+    els.btnOpen.title = tip('Open File(s)', 'file.open');
+    els.btnSave.title = tip('Save', 'file.save');
+    els.btnSaveAs.title = tip('Save As', 'file.saveAs');
+    els.btnBold.title = tip('Bold', 'format.bold');
+    els.btnItalic.title = tip('Italic', 'format.italic');
+    els.btnUnderline.title = tip('Underline', 'format.underline');
+    els.btnStrike.title = tip('Strikethrough', 'format.strike');
+    els.btnComment.title = tip('Toggle Comment', 'edit.comment');
+    els.btnSqlSingle.title = tip('SQL: Make Each Query Single Line', 'edit.singleLineSql');
+    els.btnWrap.title = tip('Toggle Word Wrap', 'view.wordWrap');
+    els.btnFind.title = tip('Find & Replace', 'edit.find');
+    els.sbPos.title = tip('Go to Line', 'edit.goToLine');
+  }
+
+  /* ---------- Theme & Syntax Palette Application ---------- */
+  function applyThemeAndPalette() {
+    const root = document.documentElement;
+    root.dataset.theme = S.theme === 'light' ? 'light' : 'dark';
+    root.dataset.syntax = S.syntaxTheme || 'one';
+
+    for (const tok of Glyph.Syntax.CUSTOMIZABLE_TOKENS) {
+      const override = S.customSyntax && S.customSyntax[tok.varName];
+      if (override) root.style.setProperty(tok.varName, override);
+      else root.style.removeProperty(tok.varName);
+    }
+
+    // Ensure default-colored text adapts seamlessly between Light Mode & Dark Mode (custom colors stay intact!)
+    if (els.rt) {
+      Glyph.RichEditor.normalizeDefaultColors(els.rt);
+    }
+    if (!lastTextColor) {
+      els.colorBar.style.background = 'var(--fg-editor)';
+    }
+
+    els.btnTheme.innerHTML = S.theme === 'dark' ? Glyph.Icons.sun : Glyph.Icons.moon;
+    syncShortcutTooltips();
+
+    if (global.api && global.api.setThemeColor) {
+      global.api.setThemeColor(S.theme);
+    }
+  }
+
+  function applyTypography(skipGutter = false) {
+    const root = document.documentElement;
+    const effectiveSize = Math.round(((S.fsize * (S.zoom || 100)) / 100) * 10) / 10;
+    root.style.setProperty('--fs', effectiveSize + 'px');
+    const activeFont = isRich() ? S.richFont || 'Inter' : S.font || 'JetBrains Mono';
+    const isMono = ['JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Courier New'].includes(activeFont);
+    root.style.setProperty(
+      '--ef',
+      `'${activeFont}', ${isMono ? 'ui-monospace, monospace' : '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'}`
+    );
+    els.selFont.value = activeFont;
+    els.selSize.value = String(S.fsize);
+    els.sbZoom.textContent = (S.zoom || 100) + '%';
+    if (!isRich() && !isTracker()) {
+      Glyph.CodeEditor.invalidateMetrics();
+      if (!skipGutter) {
+        Glyph.CodeEditor.updateGutter(true);
+        Glyph.CodeEditor.updateActiveLine();
+      }
+    }
+  }
+
+  /* ---------- Tab Operations ---------- */
+  function nextUntitledName() {
+    const used = new Set();
+    for (const t of S.tabs) {
+      const m = /^Untitled-(\d+)$/i.exec(String(t.name || '').trim());
+      if (m) used.add(Number(m[1]));
+    }
+    let n = 1;
+    while (used.has(n)) n++;
+    return `Untitled-${n}`;
+  }
+
+  function createTab(overrides = {}) {
+    const tab = {
+      id: genId(),
+      name: overrides.name || nextUntitledName(),
+      path: null,
+      type: 'plain',
+      content: '',
+      saved: true,
+      pinned: false,
+      eol: 'LF',
+      mtime: null,
+      view: null,
+      scrollTop: 0,
+      selStart: 0,
+      selEnd: 0,
+      ...overrides
+    };
+    S.tabs.push(tab);
+    S.activeId = tab.id;
+    renderAll();
+    focusEditor();
+    Glyph.Storage.scheduleDraft(tab, S);
+    return tab;
+  }
+
+  function createTrackerTab(name = '') {
+    const label = name || `Tracker-${S.tabs.filter((t) => t.type === 'tracker').length + 1}`;
+    return createTab({
+      name: label,
+      type: 'tracker',
+      content: Glyph.Tracker.serialize(Glyph.Tracker.createDefaultData(label)),
+      saved: false
+    });
+  }
+
+  function captureCurrentTabCursor() {
+    const t = curTab();
+    if (!t) return;
+    if (t.type === 'text') {
+      t.scrollTop = els.rt.scrollTop;
+    } else if (t.type === 'tracker') {
+      t.scrollTop = els.trk.scrollTop;
+    } else {
+      t.scrollTop = els.ed.scrollTop;
+      t.selStart = els.ed.selectionStart;
+      t.selEnd = els.ed.selectionEnd;
+    }
+  }
+
+  function switchTab(id) {
+    if (id === S.activeId) return;
+    if (!S.tabs.some((t) => t.id === id)) return;
+    captureCurrentTabCursor();
+    S.activeId = id;
+    renderAll();
+    focusEditor();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  async function closeTabById(id, force = false) {
+    const idx = S.tabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const tab = S.tabs[idx];
+
+    if (!force && tab.pinned) {
+      Glyph.UI.toast(`"${tab.name}" is pinned — unpin to close`, 'info');
+      return;
+    }
+
+    const hasContent =
+      tab.type === 'text'
+        ? (tab.content || '').replace(/<br\s*\/?>|\s|&nbsp;/gi, '').length > 0
+        : (tab.content || '').length > 0;
+
+    if (!force && !tab.saved && hasContent) {
+      const ok = await Glyph.UI.confirmModal({
+        title: `Close "${tab.name}"?`,
+        message: 'This tab has unsaved changes. You can reopen recently closed tabs anytime with ' + (scLabel('tab.reopen') || 'Reopen Closed Tab') + '.',
+        confirmLabel: 'Close Tab',
+        cancelLabel: 'Keep Open',
+        danger: true
+      });
+      if (!ok) return;
+    }
+
+    if (hasContent || tab.path) {
+      S.closedTabs.unshift({
+        name: tab.name,
+        path: tab.path,
+        type: tab.type,
+        content: tab.content
+      });
+      if (S.closedTabs.length > 15) S.closedTabs.length = 15;
+    }
+
+    S.tabs.splice(idx, 1);
+    Glyph.Storage.deleteDraft(tab.id);
+    Glyph.CodeEditor.clearTabHistory(tab.id);
+    Glyph.Tracker.clearTabHistory(tab.id);
+
+    if (!S.tabs.length) {
+      createTab();
+      return;
+    }
+    if (S.activeId === id) {
+      const next = S.tabs[Math.min(idx, S.tabs.length - 1)];
+      S.activeId = next.id;
+    }
+    renderAll();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function reopenClosedTab() {
+    if (!S.closedTabs.length) {
+      Glyph.UI.toast('No recently closed tabs', 'info');
+      return;
+    }
+    const last = S.closedTabs.shift();
+    createTab({
+      name: last.name,
+      path: last.path,
+      type: last.type,
+      content: last.content,
+      saved: Boolean(last.path)
+    });
+    Glyph.UI.toast(`Reopened "${last.name}"`, 'success');
+  }
+
+  function duplicateTab(id) {
+    const src = S.tabs.find((t) => t.id === id);
+    if (!src) return;
+    createTab({
+      name: src.name.replace(/(\.[^.]+)?$/, ' (copy)$1'),
+      path: null,
+      type: src.type,
+      content: src.content,
+      saved: false,
+      eol: src.eol
+    });
+  }
+
+  function togglePinTab(id) {
+    const idx = S.tabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const [tab] = S.tabs.splice(idx, 1);
+    tab.pinned = !tab.pinned;
+    let insertAt = 0;
+    while (insertAt < S.tabs.length && S.tabs[insertAt].pinned) insertAt++;
+    S.tabs.splice(insertAt, 0, tab);
+    renderTabs();
+    renderSidebar();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function startInlineRename(tabId) {
+    const tab = S.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const titleSpan = els.tabsScroll.querySelector(`.tab[data-id="${tabId}"] .tab-title`);
+    if (!titleSpan) return;
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'tab-rename-input';
+    inp.value = tab.name;
+    titleSpan.replaceWith(inp);
+    inp.focus();
+    inp.select();
+
+    const commit = () => {
+      const next = inp.value.trim();
+      if (next && next !== tab.name) {
+        tab.name = next;
+        updateWindowTitle();
+        Glyph.Storage.scheduleMeta(S);
+      }
+      renderTabs();
+      renderSidebar();
+    };
+    inp.addEventListener('blur', commit);
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
+      else if (e.key === 'Escape') { inp.value = tab.name; inp.blur(); }
+    });
+  }
+
+  /* ---------- Rendering Tabs ---------- */
+  function renderTabs(scrollActive = false) {
+    const html = S.tabs
+      .map((t) => {
+        const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+        const active = t.id === S.activeId;
+        const dirty = !t.saved;
+        return `
+          <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(t.path || t.name)}">
+            ${t.pinned ? `<span class="tab-pin-icon">${Glyph.Icons.pin}</span>` : ''}
+            <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+            <span class="tab-title">${esc(t.name)}</span>
+            <span class="tab-end">
+              ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
+              <button type="button" class="tab-close" data-close-id="${t.id}" title="Close">${Glyph.Icons.close}</button>
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+    els.tabsScroll.innerHTML = html;
+
+    if (scrollActive) {
+      requestAnimationFrame(() => {
+        const activeEl = els.tabsScroll.querySelector('.tab.active');
+        if (activeEl) activeEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      });
+    }
+  }
+
+  async function closeMultipleTabsWithConfirm(targets, titlePrefix, keepTabId) {
+    if (!targets.length) {
+      Glyph.UI.toast('No unpinned tabs to close', 'info');
+      return;
+    }
+    const unsavedCount = targets.filter((t) => !t.saved).length;
+    const plural = targets.length === 1 ? 'tab' : 'tabs';
+    const unsavedNote = unsavedCount > 0 ? ` (${unsavedCount} with unsaved changes)` : '';
+    const ok = await Glyph.UI.confirmCloseTabsModal({
+      title: `${titlePrefix} (${targets.length} ${plural})?`,
+      message: `This will close ${targets.length} ${plural}${unsavedNote}. Pinned tabs stay open, and closed tabs can still be reopened with ${scLabel('tab.reopen') || 'Reopen Closed Tab'}.`,
+      tabs: targets,
+      confirmLabel: `Close ${targets.length} ${targets.length === 1 ? 'Tab' : 'Tabs'}`,
+      cancelLabel: 'Cancel'
+    });
+    if (!ok) return;
+
+    const idSet = new Set(targets.map((t) => t.id));
+    for (const tab of targets) {
+      const hasContent =
+        tab.type === 'text'
+          ? (tab.content || '').replace(/<br\s*\/?>|\s|&nbsp;/gi, '').length > 0
+          : (tab.content || '').length > 0;
+      if (hasContent || tab.path) {
+        S.closedTabs.unshift({
+          name: tab.name,
+          path: tab.path,
+          type: tab.type,
+          content: tab.content
+        });
+      }
+      Glyph.Storage.deleteDraft(tab.id);
+      Glyph.CodeEditor.clearTabHistory(tab.id);
+      Glyph.Tracker.clearTabHistory(tab.id);
+    }
+    if (S.closedTabs.length > 15) S.closedTabs.length = 15;
+
+    S.tabs = S.tabs.filter((t) => !idSet.has(t.id));
+    if (!S.tabs.length) {
+      createTab();
+      return;
+    }
+    if (keepTabId && S.tabs.some((t) => t.id === keepTabId)) {
+      S.activeId = keepTabId;
+    } else if (!S.tabs.some((t) => t.id === S.activeId)) {
+      S.activeId = S.tabs[0].id;
+    }
+    renderAll();
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`Closed ${targets.length} ${plural}`, 'info');
+  }
+
+  function closeOtherTabs(keepTabId = S.activeId) {
+    const targets = S.tabs.filter((x) => x.id !== keepTabId && !x.pinned);
+    return closeMultipleTabsWithConfirm(targets, 'Close Other Tabs', keepTabId);
+  }
+
+  function closeTabsToRight(fromTabId = S.activeId) {
+    const idx = S.tabs.findIndex((x) => x.id === fromTabId);
+    if (idx < 0) return;
+    const targets = S.tabs.slice(idx + 1).filter((x) => !x.pinned);
+    return closeMultipleTabsWithConfirm(targets, 'Close Tabs to Right', fromTabId);
+  }
+
+  function showTabContextMenu(tabId, x, y) {
+    const tab = S.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const html = `
+      <button type="button" class="popover-menu-item" data-act="rename"><span>Rename Tab</span></button>
+      <button type="button" class="popover-menu-item" data-act="pin"><span>${tab.pinned ? 'Unpin Tab' : 'Pin Tab'}</span></button>
+      <button type="button" class="popover-menu-item" data-act="dup"><span>Duplicate Tab</span></button>
+      ${tab.path ? `<div class="popover-divider"></div>
+      <button type="button" class="popover-menu-item" data-act="copyPath"><span>Copy File Path</span></button>
+      <button type="button" class="popover-menu-item" data-act="reveal"><span>Reveal in File Explorer</span></button>` : ''}
+      <div class="popover-divider"></div>
+      <button type="button" class="popover-menu-item" data-act="close"><span>Close</span><span class="shortcut">${esc(scLabel('tab.close'))}</span></button>
+      <button type="button" class="popover-menu-item" data-act="closeOthers"><span>Close Other Tabs…</span></button>
+      <button type="button" class="popover-menu-item" data-act="closeRight"><span>Close Tabs to Right…</span></button>
+      <button type="button" class="popover-menu-item" data-act="closeSaved"><span>Close Saved Tabs</span></button>
+    `;
+    Glyph.UI.openPopover({ x, y }, html, (pop, close) => {
+      pop.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        const act = btn.dataset.act;
+        close();
+        if (act === 'rename') startInlineRename(tabId);
+        else if (act === 'pin') togglePinTab(tabId);
+        else if (act === 'dup') duplicateTab(tabId);
+        else if (act === 'copyPath' && tab.path) {
+          navigator.clipboard?.writeText(tab.path);
+          Glyph.UI.toast('File path copied', 'info');
+        } else if (act === 'reveal' && tab.path && global.api) {
+          global.api.revealInFolder(tab.path);
+        } else if (act === 'close') closeTabById(tabId);
+        else if (act === 'closeOthers') {
+          closeOtherTabs(tabId);
+        } else if (act === 'closeRight') {
+          closeTabsToRight(tabId);
+        } else if (act === 'closeSaved') {
+          S.tabs.filter((x) => x.saved && !x.pinned).forEach((x) => closeTabById(x.id, true));
+        }
+      });
+    });
+  }
+
+  /* ---------- Sidebar (Open Tabs / Outline / Recent) ---------- */
+  function renderSidebar() {
+    els.sidebar.classList.toggle('hide', !S.sidebarOpen);
+    els.btnSidebar.classList.toggle('active', S.sidebarOpen);
+    if (!S.sidebarOpen) return;
+
+    document.querySelectorAll('.sidebar-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sb === S.sidebarTab);
+    });
+    els.sidebarSearchWrap.classList.toggle('hide', S.sidebarTab !== 'tabs');
+
+    if (S.sidebarTab === 'tabs') {
+      const q = (els.sidebarSearch.value || '').trim().toLowerCase();
+      const list = S.tabs.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.path || '').toLowerCase().includes(q));
+      if (!list.length) {
+        els.sidebarBody.innerHTML = '<div class="sb-empty">No matching open tabs</div>';
+        return;
+      }
+      els.sidebarBody.innerHTML = list
+        .map((t) => {
+          const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+          return `
+            <div class="sb-item${t.id === S.activeId ? ' active' : ''}" data-sb-tab="${t.id}">
+              <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+              <span class="sb-item-text">
+                ${esc(t.name)}${!t.saved ? ' •' : ''}
+                ${t.path ? `<span class="sb-item-sub">${esc(t.path)}</span>` : ''}
+              </span>
+            </div>
+          `;
+        })
+        .join('');
+    } else if (S.sidebarTab === 'outline') {
+      const t = curTab();
+      const items = t ? Glyph.Syntax.extractOutline(t.type, t.content, els.rt) : [];
+      if (!items.length) {
+        els.sidebarBody.innerHTML = '<div class="sb-empty">No headings or symbols found in this document yet.</div>';
+        return;
+      }
+      els.sidebarBody.innerHTML = items
+        .map((item, idx) => {
+          const indent = Math.max(0, (item.level - 1) * 12);
+          return `
+            <div class="outline-item" style="padding-left:${8 + indent}px" data-ol-idx="${idx}" data-ol-line="${item.line || ''}" data-ol-slug="${esc(item.slug || '')}" data-ol-sec="${esc(item.sectionId || '')}" data-ol-node="${item.nodeIndex !== undefined ? item.nodeIndex : ''}">
+              <span class="outline-tag">${esc(item.tag)}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis">${esc(item.text)}</span>
+            </div>
+          `;
+        })
+        .join('');
+    } else if (S.sidebarTab === 'recent') {
+      if (!S.recentFiles.length) {
+        els.sidebarBody.innerHTML = '<div class="sb-empty">No recent files yet.<br>Open or save a file to see it here.</div>';
+        return;
+      }
+      els.sidebarBody.innerHTML = S.recentFiles
+        .map(
+          (r) => `
+          <div class="sb-item" data-recent-path="${esc(r.path)}" title="${esc(r.path)}">
+            <span class="sb-item-text">
+              ${esc(r.name)}
+              <span class="sb-item-sub">${esc(r.path)}</span>
+            </span>
+          </div>
+        `
+        )
+        .join('');
+    }
+  }
+
+  /* ---------- Info Banner (external file changes / missing files) ---------- */
+  function renderBanner() {
+    const t = curTab();
+    if (!t || (!t.externallyModified && !t.fileMissing)) {
+      els.infoBanner.classList.add('hide');
+      return;
+    }
+    els.infoBanner.classList.remove('hide');
+    if (t.fileMissing) {
+      els.bannerMsg.textContent = `"${t.name}" was moved or deleted on disk. Your draft is safely preserved here.`;
+      els.bannerActions.innerHTML = `
+        <button type="button" class="banner-btn primary" data-bact="saveas">Save As…</button>
+        <button type="button" class="banner-btn" data-bact="dismiss">Dismiss</button>
+      `;
+    } else if (t.externallyModified) {
+      els.bannerMsg.textContent = `"${t.name}" changed on disk while you had unsaved edits.`;
+      els.bannerActions.innerHTML = `
+        <button type="button" class="banner-btn primary" data-bact="reload">Reload from Disk</button>
+        <button type="button" class="banner-btn" data-bact="dismiss">Keep My Draft</button>
+      `;
+    }
+  }
+
+  /* ---------- View Mode & Contextual Toolbar State ---------- */
+  function applyViewLayout() {
+    const t = curTab();
+    if (!t) return;
+    const rich = t.type === 'text';
+    const md = t.type === 'md';
+    const tracker = t.type === 'tracker';
+    const isCode = !rich && !tracker;
+    const view = currentMdView();
+
+    els.selType.value = t.type;
+    const langInfo = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+    els.sbLang.textContent = langInfo.label;
+
+    const canRichOrMd = rich || md;
+    [els.btnHeading, els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnCode, els.btnCheck, els.btnPoll, els.btnQuote, els.btnHighlight].forEach((b) => {
+      b.classList.toggle('disabled', !canRichOrMd);
+    });
+    [els.btnUl, els.btnOl, els.btnColor].forEach((b) => {
+      b.classList.toggle('disabled', tracker);
+    });
+    els.btnClearFmt.classList.toggle('hide', !rich);
+    els.btnComment.classList.toggle('hide', !isCode || !langInfo.comment);
+    els.btnFormat.classList.toggle('hide', !(t.type === 'sql' || t.type === 'json' || t.type === 'html'));
+    els.btnFormat.title =
+      t.type === 'sql' ? 'Format SQL Query' : t.type === 'html' ? 'Format HTML / XML' : 'Pretty-print JSON';
+    els.btnSqlSingle.classList.toggle('hide', t.type !== 'sql');
+    els.btnSyntaxPal.classList.toggle('hide', !isCode || t.type === 'plain');
+
+    els.segMd.classList.toggle('hide', !md);
+    els.segMd.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === view);
+    });
+
+    const hideEditor = md && view === 'preview';
+    const showPreview = md && view !== 'source';
+    const showSplit = md && view === 'split';
+
+    els.editorPane.classList.toggle('hide', hideEditor);
+    els.splitHandle.classList.toggle('hide', !showSplit);
+    els.pv.classList.toggle('hide', !showPreview);
+
+    if (showSplit) {
+      const pct = Math.max(20, Math.min(80, Math.round((S.splitRatio || 0.5) * 100)));
+      els.editorPane.style.flex = `0 0 ${pct}%`;
+      els.pv.style.flex = '1 1 0';
+    } else {
+      els.editorPane.style.flex = '1 1 0';
+      els.pv.style.flex = '1 1 0';
+    }
+
+    els.editorWrap.classList.toggle('rich-mode', rich);
+    els.editorWrap.classList.toggle('tracker-mode', tracker);
+    els.editorWrap.classList.toggle('code-mode', isCode);
+    els.editorWrap.classList.toggle('word-wrap', S.wordWrap);
+    els.gutter.classList.toggle('hide', !isCode || !S.lineNumbers);
+
+    els.btnWrap.classList.toggle('active', S.wordWrap);
+    els.btnWrap.classList.toggle('hide', !isCode);
+    els.btnLineNum.classList.toggle('active', S.lineNumbers);
+    els.btnLineNum.classList.toggle('hide', !isCode);
+
+    // Editor default foreground tint: empty string inherits theme-adaptive var(--fg-editor)!
+    const customFg = S.color || '';
+    els.hl.style.color = customFg;
+    els.rt.style.color = customFg;
+    els.ed.style.color = Glyph.Syntax.hasHighlight(t.type) ? '' : customFg;
+
+    applySpellCheck();
+
+    syncRichToolbarButtons(rich ? Glyph.RichEditor.getFormatState() : {});
+    const findState = Glyph.Find.getState();
+    if (isCode) {
+      Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, true);
+    }
+    if (md && showPreview) {
+      Glyph.Markdown.renderToElement(t.content, els.pv);
+    }
+  }
+
+  /* ---------- Zero-Lag Status Bar Updates ---------- */
+  function updateCursorPosOnly() {
+    const t = curTab();
+    if (!t) return;
+    if (t.type === 'tracker') {
+      els.sbPos.classList.add('hide');
+      els.sbSel.classList.add('hide');
+    } else if (t.type === 'text') {
+      els.sbPos.classList.add('hide');
+      const selTxt = (global.getSelection() || '').toString();
+      els.sbSel.textContent = selTxt ? `${selTxt.length} selected` : '';
+      els.sbSel.classList.toggle('hide', !selTxt);
+    } else {
+      els.sbPos.classList.remove('hide');
+      const pos = Glyph.CodeEditor.getCursorLineCol();
+      els.sbPos.textContent = `Ln ${pos.line}, Col ${pos.col}`;
+      const selLen = Math.abs(els.ed.selectionEnd - els.ed.selectionStart);
+      els.sbSel.textContent = selLen ? `${selLen} selected` : '';
+      els.sbSel.classList.toggle('hide', !selLen);
+    }
+  }
+
+  function updateStatsNow() {
+    const t = curTab();
+    if (!t) return;
+    if (t.type === 'tracker') {
+      const st = Glyph.Tracker.getStats(t.content);
+      els.sbStats.textContent = `${st.sections} sections · ${st.totalRows} items · ${st.doneRows} done`;
+      els.sbEol.textContent = 'JSON';
+      els.sbDiskCheck.checked = S.autoDisk;
+      return;
+    }
+    // Use textContent in Rich Text (zero layout reflow!) and ed.value in code mode
+    const text = t.type === 'text' ? (els.rt.textContent || '') : els.ed.value;
+    const chars = text.length;
+    const lines = t.type === 'text' ? text.split('\n').length : Glyph.CodeEditor.getLineCount();
+
+    if (chars > 400000) {
+      const kb = (chars / 1024).toFixed(chars > 1048576 ? 0 : 1);
+      els.sbStats.textContent = `${chars.toLocaleString()} chars (${kb} KB) · ${lines.toLocaleString()} ln`;
+    } else {
+      let words = 0;
+      let inWord = false;
+      for (let i = 0; i < chars; i++) {
+        const c = text.charCodeAt(i);
+        const isSpace = c === 32 || c === 9 || c === 10 || c === 13 || c === 160;
+        if (!isSpace && !inWord) {
+          words++;
+          inWord = true;
+        } else if (isSpace) {
+          inWord = false;
+        }
+      }
+      const readMins = Math.max(1, Math.ceil(words / 220));
+      els.sbStats.textContent = `${words} words · ${chars} chars · ${lines} ln${words >= 80 ? ` · ~${readMins} min` : ''}`;
+    }
+    els.sbEol.textContent = t.eol || 'LF';
+    els.sbDiskCheck.checked = S.autoDisk;
+  }
+
+  function scheduleStatsUpdate() {
+    clearTimeout(statsTimer);
+    const len = !isRich() && !isTracker() && els.ed ? els.ed.value.length : 0;
+    const delay = len > 300000 ? 350 : 130;
+    statsTimer = setTimeout(updateStatsNow, delay);
+  }
+
+  function updateStatusBar() {
+    updateCursorPosOnly();
+    updateStatsNow();
+  }
+
+  function updateWindowTitle() {
+    const t = curTab();
+    const label = t ? `${t.saved ? '' : '● '}${t.name} — Glyph` : 'Glyph';
+    document.title = label;
+    if (global.api && global.api.setTitle) {
+      global.api.setTitle(label);
+    }
+  }
+
+  function renderAll() {
+    const t = curTab();
+    if (!t) return;
+    Glyph.RichEditor.clearSavedSelection();
+    renderTabs(true);
+    renderBanner();
+
+    if (t.type === 'text') {
+      els.rt.innerHTML = t.content || '';
+      Glyph.RichEditor.upgradeDom(els.rt);
+      Glyph.RichEditor.normalizeDefaultColors(els.rt);
+      els.rt.scrollTop = t.scrollTop || 0;
+    } else if (t.type === 'tracker') {
+      t.content = Glyph.Tracker.loadTab(t.id, t.content, t.name);
+      els.trk.scrollTop = t.scrollTop || 0;
+    } else {
+      Glyph.CodeEditor.setActiveTab(t.id, t.content || '', t.selStart || 0, t.selEnd || 0, t.scrollTop || 0);
+    }
+
+    // Pass skipGutter=true so applyViewLayout does a single unified paint/gutter pass (2x faster tab switches!)
+    applyTypography(true);
+    applyViewLayout();
+    updateStatusBar();
+    updateWindowTitle();
+    renderSidebar();
+    if (Glyph.Find.getState().isOpen) {
+      Glyph.Find.recompute(false);
+    }
+  }
+
+  function focusEditor() {
+    const t = curTab();
+    if (!t) return;
+    if (t.type === 'text') {
+      els.rt.focus();
+    } else if (t.type === 'tracker') {
+      const inp = els.trk.querySelector('.trk-cell-input, #trk-title-input');
+      if (inp) inp.focus();
+    } else if (!(t.type === 'md' && currentMdView() === 'preview')) {
+      els.ed.focus();
+    }
+  }
+
+  function handleTrackerEdited(nextJson) {
+    const t = curTab();
+    if (!t || t.type !== 'tracker') return;
+    t.content = nextJson;
+    if (t.saved) {
+      t.saved = false;
+      renderTabs();
+      updateWindowTitle();
+    }
+    scheduleStatsUpdate();
+    Glyph.Storage.scheduleDraft(t, S);
+    if (S.sidebarOpen && S.sidebarTab === 'outline') {
+      clearTimeout(outlineTimer);
+      outlineTimer = setTimeout(renderSidebar, 280);
+    }
+    if (t.path && S.autoDisk && !t.fileMissing && !t.externallyModified) {
+      clearTimeout(diskSaveTimer);
+      diskSaveTimer = setTimeout(() => saveTab(t, true), 1100);
+    }
+  }
+
+  /* ---------- High-Performance Edit Pipeline ---------- */
+  function scheduleMarkdownPreview(content) {
+    if (mdRenderRaf) { cancelAnimationFrame(mdRenderRaf); mdRenderRaf = 0; }
+    if (mdRenderTimer) { clearTimeout(mdRenderTimer); mdRenderTimer = 0; }
+    const len = content.length;
+    if (len < 6000) {
+      mdRenderRaf = requestAnimationFrame(() => {
+        mdRenderRaf = 0;
+        Glyph.Markdown.renderToElement(curTab().content, els.pv);
+      });
+    } else {
+      const delay = len > 30000 ? 150 : 65;
+      mdRenderTimer = setTimeout(() => {
+        mdRenderTimer = 0;
+        if (isMd() && currentMdView() !== 'source') {
+          Glyph.Markdown.renderToElement(curTab().content, els.pv);
+        }
+      }, delay);
+    }
+  }
+
+  function handleContentEdited() {
+    const t = curTab();
+    if (!t) return;
+    t.content = t.type === 'text' ? els.rt.innerHTML : els.ed.value;
+    if (t.saved) {
+      t.saved = false;
+      renderTabs();
+      updateWindowTitle();
+    }
+
+    const findState = Glyph.Find.getState();
+    if (t.type === 'md' && currentMdView() !== 'source') {
+      scheduleMarkdownPreview(t.content);
+    }
+    if (t.type !== 'text' && t.type !== 'tracker') {
+      Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, false);
+    }
+    if (findState.isOpen) {
+      clearTimeout(findRecomputeTimer);
+      findRecomputeTimer = setTimeout(() => Glyph.Find.recompute(false), 110);
+    }
+
+    updateCursorPosOnly();
+    scheduleStatsUpdate();
+    Glyph.Storage.scheduleDraft(t, S);
+
+    if (S.sidebarOpen && S.sidebarTab === 'outline') {
+      clearTimeout(outlineTimer);
+      outlineTimer = setTimeout(renderSidebar, 320);
+    }
+
+    if (t.path && S.autoDisk && !t.fileMissing && !t.externallyModified) {
+      clearTimeout(diskSaveTimer);
+      diskSaveTimer = setTimeout(() => saveTab(t, true), 1100);
+    }
+  }
+
+  /* ---------- File I/O ---------- */
+  function serializeTabForDisk(tab, forceHtml = false) {
+    if (tab.type === 'tracker') {
+      if (!forceHtml && /\.(md|markdown)$/i.test(tab.path || '')) {
+        return Glyph.Tracker.toMarkdown(tab.content || '');
+      }
+      if (!forceHtml && /\.csv$/i.test(tab.path || '')) {
+        return Glyph.Tracker.toCsv(tab.content || '');
+      }
+      if (!forceHtml && /\.html?$/i.test(tab.path || '')) {
+        return Glyph.Markdown.buildStandaloneHtml(tab.name, Glyph.Tracker.toExportHtml(tab.content || ''), S.theme);
+      }
+      return tab.content || Glyph.Tracker.serialize(Glyph.Tracker.createDefaultData(tab.name));
+    }
+    if (tab.type === 'text') {
+      if (!forceHtml && /\.txt$/i.test(tab.path || '')) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = tab.content || '';
+        return tmp.innerText || tmp.textContent || '';
+      }
+      if (!forceHtml && /\.(md|markdown)$/i.test(tab.path || '')) {
+        return Glyph.Markdown.htmlToMarkdown(tab.content || '');
+      }
+      return (
+        '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>' +
+        esc(tab.name) +
+        '</title></head><body>' +
+        (tab.content || '') +
+        '</body></html>'
+      );
+    }
+    const raw = normalizeLf(tab.content || '');
+    return tab.eol === 'CRLF' ? raw.replace(/\n/g, '\r\n') : raw;
+  }
+
+  async function saveTab(tab = curTab(), silent = false) {
+    if (!tab) return false;
+    if (!tab.path || tab.fileMissing) {
+      return saveTabAs(tab);
+    }
+    if (!global.api || !global.api.save) {
+      downloadInBrowser(tab.name, serializeTabForDisk(tab));
+      tab.saved = true;
+      renderTabs();
+      updateWindowTitle();
+      return true;
+    }
+    const content = serializeTabForDisk(tab);
+    const res = await global.api.save(tab.path, content);
+    if (!res || !res.ok) {
+      Glyph.UI.toast(`Save failed: ${(res && res.error) || 'Unknown error'}`, 'error');
+      return false;
+    }
+    tab.saved = true;
+    tab.mtime = res.mtime || Date.now();
+    tab.externallyModified = false;
+    tab.fileMissing = false;
+    addRecentFile(tab.path, tab.name);
+    renderTabs();
+    renderBanner();
+    updateWindowTitle();
+    Glyph.Storage.scheduleMeta(S);
+    if (!silent) {
+      const msg =
+        tab.type === 'text' && /\.txt$/i.test(tab.path)
+          ? 'Saved as plain text (.html keeps bold & colors)'
+          : `Saved "${tab.name}"`;
+      Glyph.UI.toast(msg, 'success');
+    }
+    return true;
+  }
+
+  async function saveTabAs(tab = curTab()) {
+    if (!tab) return false;
+    const lang = Glyph.Syntax.LANGUAGES[tab.type] || Glyph.Syntax.LANGUAGES.plain;
+    const defaultName = tab.path ? tab.name : tab.name.replace(/\.\w+$/, '') + '.' + lang.ext;
+
+    if (!global.api || !global.api.saveAs) {
+      downloadInBrowser(defaultName, serializeTabForDisk(tab, true));
+      tab.saved = true;
+      renderTabs();
+      updateWindowTitle();
+      return true;
+    }
+
+    const tmpPlain = tab.type === 'text' ? els.rt.innerText || '' : undefined;
+    const tmpMd =
+      tab.type === 'text'
+        ? Glyph.Markdown.htmlToMarkdown(tab.content || '')
+        : tab.type === 'tracker'
+          ? Glyph.Tracker.toMarkdown(tab.content || '')
+          : undefined;
+    const tmpCsv = tab.type === 'tracker' ? Glyph.Tracker.toCsv(tab.content || '') : undefined;
+    const tmpHtml =
+      tab.type === 'tracker'
+        ? Glyph.Markdown.buildStandaloneHtml(tab.name, Glyph.Tracker.toExportHtml(tab.content || ''), S.theme)
+        : undefined;
+
+    const res = await global.api.saveAs({
+      defaultName,
+      content: serializeTabForDisk(tab, true),
+      plainContent: tmpPlain,
+      markdownContent: tmpMd,
+      csvContent: tmpCsv,
+      htmlContent: tmpHtml,
+      type: tab.type
+    });
+    if (!res) return false;
+
+    tab.path = res.path;
+    tab.name = res.name;
+    tab.mtime = res.mtime || Date.now();
+    tab.saved = true;
+    tab.fileMissing = false;
+    tab.externallyModified = false;
+    addRecentFile(tab.path, tab.name);
+    renderAll();
+    Glyph.Storage.scheduleDraft(tab, S);
+    Glyph.UI.toast(`Saved as "${tab.name}"`, 'success');
+    return true;
+  }
+
+  function downloadInBrowser(filename, content) {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  function ingestOpenedFiles(files) {
+    if (!Array.isArray(files) || !files.length) return;
+    let openedAny = false;
+    for (const f of files) {
+      if (f.error) {
+        Glyph.UI.toast(`Could not open ${f.name}: ${f.error}`, 'error');
+        continue;
+      }
+      if (f.path) {
+        const existing = S.tabs.find((t) => t.path === f.path);
+        if (existing) {
+          S.activeId = existing.id;
+          openedAny = true;
+          continue;
+        }
+      }
+
+      const ext = (f.name || '').split('.').pop().toLowerCase();
+      const type = Glyph.Syntax.detectTypeFromName(f.name);
+      const eol = detectEol(f.content);
+      let content = normalizeLf(f.content || '');
+
+      if (type === 'text') {
+        if (ext === 'html' || ext === 'htm') {
+          const doc = new DOMParser().parseFromString(content, 'text/html');
+          Glyph.Markdown.sanitizeDom(doc.body);
+          content = doc.body.innerHTML;
+        } else {
+          content = Glyph.RichEditor.plainTextToHtml(content);
+        }
+      }
+
+      const active = curTab();
+      const isBlankUntitled = active && !active.path && active.saved && !(active.content || '').trim();
+      if (isBlankUntitled) {
+        const idx = S.tabs.indexOf(active);
+        if (idx >= 0) {
+          Glyph.Storage.deleteDraft(active.id);
+          S.tabs.splice(idx, 1);
+        }
+      }
+
+      const tab = {
+        id: genId(),
+        name: f.name,
+        path: f.path || null,
+        type,
+        content,
+        saved: true,
+        pinned: false,
+        eol,
+        mtime: f.mtime || null,
+        view: null,
+        scrollTop: 0,
+        selStart: 0,
+        selEnd: 0
+      };
+      S.tabs.push(tab);
+      S.activeId = tab.id;
+      addRecentFile(tab.path, tab.name);
+      Glyph.Storage.scheduleDraft(tab, S);
+      openedAny = true;
+    }
+
+    if (openedAny) {
+      renderAll();
+      focusEditor();
+    }
+  }
+
+  async function openFilesDialog() {
+    if (global.api && global.api.open) {
+      const files = await global.api.open();
+      ingestOpenedFiles(files);
+      return;
+    }
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.multiple = true;
+    inp.onchange = async () => {
+      const loaded = [];
+      for (const file of inp.files) {
+        loaded.push({ name: file.name, path: null, content: await file.text() });
+      }
+      ingestOpenedFiles(loaded);
+    };
+    inp.click();
+  }
+
+  async function openFileByPath(filePath) {
+    if (!filePath || !global.api || !global.api.readFile) return;
+    const res = await global.api.readFile(filePath);
+    if (!res || !res.ok) {
+      Glyph.UI.toast(`Could not open file: ${(res && res.error) || 'Not found'}`, 'error');
+      return;
+    }
+    ingestOpenedFiles([res.file]);
+  }
+
+  async function exportCurrentAsHtml() {
+    const t = curTab();
+    if (!t) return;
+    let bodyHtml = '';
+    if (t.type === 'md') {
+      const tmp = document.createElement('div');
+      Glyph.Markdown.renderToElement(t.content, tmp);
+      bodyHtml = tmp.innerHTML;
+    } else if (t.type === 'text') {
+      bodyHtml = t.content || '';
+    } else if (t.type === 'tracker') {
+      bodyHtml = Glyph.Tracker.toExportHtml(t.content || '');
+    } else {
+      bodyHtml = `<pre><code>${Glyph.Syntax.highlight(t.content, t.type)}</code></pre>`;
+    }
+    const html = Glyph.Markdown.buildStandaloneHtml(t.name, bodyHtml, S.theme);
+    const outName = t.name.replace(/\.\w+$/, '') + '.html';
+    if (global.api && global.api.exportHtml) {
+      const res = await global.api.exportHtml(outName, html);
+      if (res && res.ok) Glyph.UI.toast(`Exported "${res.name}"`, 'success');
+      else if (res && !res.canceled) Glyph.UI.toast(`Export failed: ${res.error}`, 'error');
+    } else {
+      downloadInBrowser(outName, html);
+    }
+  }
+
+  async function exportCurrentAsPdf() {
+    const t = curTab();
+    if (!t) return;
+    let bodyHtml = '';
+    if (t.type === 'md') {
+      const tmp = document.createElement('div');
+      Glyph.Markdown.renderToElement(t.content, tmp);
+      bodyHtml = tmp.innerHTML;
+    } else if (t.type === 'text') {
+      bodyHtml = t.content || '';
+    } else if (t.type === 'tracker') {
+      bodyHtml = Glyph.Tracker.toExportHtml(t.content || '');
+    } else {
+      bodyHtml = `<pre><code>${Glyph.Syntax.highlight(t.content, t.type)}</code></pre>`;
+    }
+    const html = Glyph.Markdown.buildStandaloneHtml(t.name, bodyHtml, 'light');
+    const outName = t.name.replace(/\.\w+$/, '') + '.pdf';
+    if (global.api && global.api.printPdf) {
+      const res = await global.api.printPdf(outName, html);
+      if (res && res.ok) Glyph.UI.toast(`Exported PDF "${res.name}"`, 'success');
+      else if (res && !res.canceled) Glyph.UI.toast(`PDF export failed: ${res.error}`, 'error');
+    } else {
+      global.print();
+    }
+  }
+
+  /* ---------- Mode Switching ---------- */
+  async function changeTabType(newType) {
+    const t = curTab();
+    if (!t || t.type === newType) return;
+
+    if (t.type === 'tracker' && newType !== 'tracker') {
+      const mdText = Glyph.Tracker.toMarkdown(t.content || '');
+      if (newType === 'md') {
+        t.content = mdText;
+        Glyph.UI.toast('Converted Tracker to Markdown tables', 'info');
+      } else if (newType === 'text') {
+        t.content = Glyph.Tracker.toExportHtml(t.content || '');
+      } else if (newType === 'json') {
+        // Keep exact Tracker JSON when switching to JSON mode
+      } else {
+        t.content = mdText;
+      }
+    } else if (newType === 'tracker') {
+      const rawText = t.type === 'text' ? normalizeLf(els.rt.innerText || '') : (t.content || '');
+      const data = rawText.trim()
+        ? Glyph.Tracker.parseOrCreate(rawText, t.name)
+        : Glyph.Tracker.createDefaultData(t.name);
+      t.content = Glyph.Tracker.serialize(data);
+    } else if (t.type === 'text' && newType !== 'text') {
+      const hasRichTags = /<(b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|mark|blockquote|code|div\s+class="rt-(?:todo|poll)")\b/i.test(t.content || '');
+      if (newType === 'md' && hasRichTags) {
+        t.content = Glyph.Markdown.htmlToMarkdown(t.content);
+        Glyph.UI.toast('Converted rich formatting to Markdown', 'info');
+      } else {
+        if (hasRichTags) {
+          const ok = await Glyph.UI.confirmModal({
+            title: `Switch to ${Glyph.Syntax.LANGUAGES[newType].label}?`,
+            message: 'Switching from Rich Text to a code/plain mode converts content to plain text (bold/color formatting will not carry over).',
+            confirmLabel: 'Switch Mode',
+            cancelLabel: 'Cancel'
+          });
+          if (!ok) {
+            els.selType.value = t.type;
+            return;
+          }
+        }
+        t.content = normalizeLf(els.rt.innerText || '');
+      }
+    } else if (t.type !== 'text' && newType === 'text') {
+      t.content = Glyph.RichEditor.plainTextToHtml(t.content);
+    }
+
+    t.type = newType;
+    t.saved = false;
+    renderAll();
+    Glyph.Storage.scheduleDraft(t, S);
+    focusEditor();
+  }
+
+  /* ---------- Text Transformations & Code Formatters (Works in ALL Modes!) ---------- */
+  function transformSelectionOrDoc(fn, label) {
+    const t = curTab();
+    if (!t) return false;
+    try {
+      if (t.type === 'text') {
+        const ok = Glyph.RichEditor.transformText(fn);
+        if (ok && label) Glyph.UI.toast(label, 'success');
+        return ok;
+      }
+      const s = els.ed.selectionStart;
+      const e = els.ed.selectionEnd;
+      if (s !== e) {
+        const next = fn(els.ed.value.slice(s, e));
+        Glyph.CodeEditor.replaceRange(s, e, next, s, s + next.length);
+      } else {
+        const next = fn(els.ed.value);
+        Glyph.CodeEditor.replaceRange(0, els.ed.value.length, next, 0, 0);
+      }
+      if (label) Glyph.UI.toast(label, 'success');
+      return true;
+    } catch (err) {
+      Glyph.UI.toast(err && err.message ? err.message : 'Transform failed', 'error');
+      return false;
+    }
+  }
+
+  function formatJsonAction(minify = false) {
+    return transformSelectionOrDoc(
+      (src) => {
+        try {
+          return Glyph.Syntax.formatJson(src, minify);
+        } catch (err) {
+          throw new Error('Invalid JSON: ' + err.message);
+        }
+      },
+      minify ? 'JSON minified' : 'JSON formatted'
+    );
+  }
+
+  function formatSqlAction() {
+    return transformSelectionOrDoc((src) => Glyph.Syntax.formatSql(src), 'SQL formatted');
+  }
+
+  function singleLineSqlAction() {
+    return transformSelectionOrDoc((src) => Glyph.Syntax.minifySql(src), 'SQL converted to single line per query');
+  }
+
+  function insertMarkdownPoll() {
+    if (!isMd()) return;
+    const s = els.ed.selectionStart;
+    const e = els.ed.selectionEnd;
+    const sel = els.ed.value.slice(s, e).trim();
+    const lines = sel ? sel.split('\n').map((l) => l.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
+    const mdPoll = `\n> **Poll**\n` + lines.map((l) => `> - [ ] ${l}`).join('\n') + '\n';
+    Glyph.CodeEditor.replaceRange(s, e, mdPoll, s + mdPoll.length, s + mdPoll.length);
+  }
+
+  function formatHtmlXmlAction() {
+    return transformSelectionOrDoc((src) => Glyph.Syntax.formatXmlHtml(src), 'HTML / XML formatted');
+  }
+
+  function formatCurrentCode() {
+    const t = curTab();
+    if (!t) return;
+    if (t.type === 'sql') formatSqlAction();
+    else if (t.type === 'html') formatHtmlXmlAction();
+    else formatJsonAction(false);
+  }
+
+  function insertTimestamp() {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    if (isRich()) {
+      Glyph.RichEditor.exec('insertText', stamp);
+    } else if (!isTracker()) {
+      const s = els.ed.selectionStart;
+      const e = els.ed.selectionEnd;
+      Glyph.CodeEditor.replaceRange(s, e, stamp, s + stamp.length, s + stamp.length);
+    }
+  }
+
+  /* ---------- Change Case Transforms (All 8 Modes) ---------- */
+  function convertCaseString(str, kind) {
+    const s = String(str ?? '');
+    switch (kind) {
+      case 'upper':
+        return s.toUpperCase();
+      case 'lower':
+        return s.toLowerCase();
+      case 'title':
+        return s.toLowerCase().replace(/(^|[\s\-_/([{"'])(\w)/g, (_m, sep, ch) => sep + ch.toUpperCase());
+      case 'sentence':
+        return s.toLowerCase().replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (_m, pre, ch) => pre + ch.toUpperCase());
+      case 'toggle':
+        return [...s]
+          .map((ch) => (ch === ch.toUpperCase() && ch !== ch.toLowerCase() ? ch.toLowerCase() : ch.toUpperCase()))
+          .join('');
+      case 'camel':
+        return s.replace(/[A-Za-z0-9]+(?:[\s_\-]+[A-Za-z0-9]+)*/g, (phrase) => {
+          const words = phrase.split(/[\s_\-]+/).filter(Boolean);
+          if (!words.length) return phrase;
+          return words[0].toLowerCase() + words.slice(1).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join('');
+        });
+      case 'snake':
+        return s.replace(/[A-Za-z0-9]+(?:[\s_\-]+[A-Za-z0-9]+)*/g, (phrase) =>
+          phrase
+            .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+            .replace(/[\s\-]+/g, '_')
+            .toLowerCase()
+        );
+      case 'kebab':
+        return s.replace(/[A-Za-z0-9]+(?:[\s_\-]+[A-Za-z0-9]+)*/g, (phrase) =>
+          phrase
+            .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+            .replace(/[\s_]+/g, '-')
+            .toLowerCase()
+        );
+      default:
+        return s;
+    }
+  }
+
+  function applyCaseToTarget(kind, targetSnap) {
+    const labels = {
+      upper: 'Converted to UPPERCASE',
+      lower: 'Converted to lowercase',
+      title: 'Converted to Title Case',
+      sentence: 'Converted to Sentence case',
+      toggle: 'Toggled case',
+      camel: 'Converted to camelCase',
+      snake: 'Converted to snake_case',
+      kebab: 'Converted to kebab-case'
+    };
+    const label = labels[kind] || 'Case updated';
+
+    // If right-clicked inside an auxiliary <input> (e.g., Tracker cell or Find input)
+    if (targetSnap && targetSnap.kind === 'input' && targetSnap.el && targetSnap.el.isConnected) {
+      const inp = targetSnap.el;
+      const s = targetSnap.start;
+      const e = targetSnap.end;
+      const hasSel = e > s;
+      const src = hasSel ? inp.value.slice(s, e) : inp.value;
+      const next = convertCaseString(src, kind);
+      inp.focus();
+      if (hasSel) {
+        inp.setRangeText(next, s, e, 'select');
+      } else {
+        inp.value = next;
+        inp.setSelectionRange(0, next.length);
+      }
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      Glyph.UI.toast(label, 'success');
+      return;
+    }
+
+    transformSelectionOrDoc((src) => convertCaseString(src, kind), label);
+  }
+
+  /* ---------- Capture & Restore Caret for Emoji Picker / Right-Click Menu ---------- */
+  function captureEditTarget() {
+    const active = document.activeElement;
+    if (active && active !== els.ed && active.tagName === 'INPUT' && !['checkbox', 'radio', 'color', 'date'].includes(active.type)) {
+      return {
+        kind: 'input',
+        el: active,
+        start: active.selectionStart || 0,
+        end: active.selectionEnd || 0
+      };
+    }
+    if (isRich()) {
+      const sel = global.getSelection();
+      const range = sel && sel.rangeCount && els.rt.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+      return { kind: 'rich', range };
+    }
+    if (!isTracker()) {
+      return {
+        kind: 'code',
+        start: els.ed.selectionStart || 0,
+        end: els.ed.selectionEnd || 0
+      };
+    }
+    return { kind: 'none' };
+  }
+
+  function insertTextIntoTarget(targetSnap, text) {
+    if (!text) return;
+    if (targetSnap && targetSnap.kind === 'input' && targetSnap.el && targetSnap.el.isConnected) {
+      const inp = targetSnap.el;
+      inp.focus();
+      const s = Math.min(targetSnap.start || 0, inp.value.length);
+      const e = Math.min(targetSnap.end || s, inp.value.length);
+      inp.setRangeText(text, s, e, 'end');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    if ((targetSnap && targetSnap.kind === 'rich') || isRich()) {
+      els.rt.focus();
+      if (targetSnap && targetSnap.range && els.rt.contains(targetSnap.range.commonAncestorContainer)) {
+        const sel = global.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(targetSnap.range);
+      }
+      Glyph.RichEditor.exec('insertText', text);
+      return;
+    }
+    if (!isTracker()) {
+      const s = targetSnap && typeof targetSnap.start === 'number' ? targetSnap.start : els.ed.selectionStart;
+      const e = targetSnap && typeof targetSnap.end === 'number' ? targetSnap.end : els.ed.selectionEnd;
+      Glyph.CodeEditor.replaceRange(s, e, text, s + text.length, s + text.length);
+    }
+  }
+
+  function openEmojiPickerAt(anchorOrPoint, existingTarget) {
+    const snap = existingTarget || captureEditTarget();
+    let point = anchorOrPoint;
+    if (!point) {
+      // Position near center-top of editor when opened via Ctrl+. or Command Palette
+      const r = els.workspace.getBoundingClientRect();
+      point = { x: Math.round(r.left + Math.min(260, r.width * 0.35)), y: Math.round(r.top + 48) };
+    }
+    Glyph.UI.openEmojiPicker(point, (emoji) => {
+      insertTextIntoTarget(snap, emoji);
+    });
+  }
+
+  /* ---------- Editor Right-Click Context Menu Handler ---------- */
+  function showEditorContextMenu(params) {
+    const x = typeof params.x === 'number' ? params.x : 120;
+    const y = typeof params.y === 'number' ? params.y : 120;
+    const elAtPoint = document.elementFromPoint(x, y);
+
+    // Don't override tab strip context menu, and ignore chrome/toolbar clicks without selection
+    if (elAtPoint && elAtPoint.closest('.tabs-scroll')) return;
+
+    const targetSnap = captureEditTarget();
+    const isInputTarget = Boolean(
+      elAtPoint &&
+      elAtPoint.tagName === 'INPUT' &&
+      !['checkbox', 'radio', 'color', 'date'].includes(elAtPoint.type)
+    );
+    const inRich = Boolean(elAtPoint && elAtPoint.closest('#rt'));
+    const inCode = Boolean(elAtPoint && elAtPoint.closest('#ed'));
+    const inPreview = Boolean(elAtPoint && elAtPoint.closest('#pv'));
+
+    const isEditable =
+      typeof params.isEditable === 'boolean'
+        ? params.isEditable
+        : Boolean(isInputTarget || inRich || inCode);
+
+    let hasSelection = Boolean(params.selectionText && params.selectionText.length > 0);
+    if (!hasSelection) {
+      if (isInputTarget) hasSelection = elAtPoint.selectionEnd > elAtPoint.selectionStart;
+      else if (inCode) hasSelection = els.ed.selectionEnd > els.ed.selectionStart;
+      else hasSelection = Boolean((global.getSelection() || '').toString());
+    }
+
+    if (!isEditable && !inPreview && !hasSelection) return;
+
+    let canUndo = true;
+    let canRedo = true;
+    if (inCode && !isInputTarget) {
+      canUndo = Glyph.CodeEditor.canUndo();
+      canRedo = Glyph.CodeEditor.canRedo();
+    } else if (params.editFlags && typeof params.editFlags.canUndo === 'boolean') {
+      canUndo = params.editFlags.canUndo || inRich;
+      canRedo = params.editFlags.canRedo || inRich;
+    }
+
+    const effectiveSnap = isInputTarget
+      ? { kind: 'input', el: elAtPoint, start: elAtPoint.selectionStart || 0, end: elAtPoint.selectionEnd || 0 }
+      : targetSnap;
+
+    Glyph.UI.openContextMenu(
+      { x, y },
+      {
+        isEditable: isEditable && !inPreview,
+        hasSelection,
+        canUndo,
+        canRedo,
+        misspelledWord: params.misspelledWord || '',
+        suggestions: params.dictionarySuggestions || [],
+        async onAction(act, payload) {
+          if (act === 'spellReplace') {
+            if (global.api && global.api.replaceMisspelling) {
+              await global.api.replaceMisspelling(payload);
+            }
+            return;
+          }
+          if (act === 'spellAddWord') {
+            if (global.api && global.api.addWordToDictionary) {
+              await global.api.addWordToDictionary(payload);
+              Glyph.UI.toast(`Added "${payload}" to dictionary`, 'success');
+            }
+            return;
+          }
+          if (act === 'undo') {
+            if (isInputTarget) {
+              elAtPoint.focus();
+              if (global.api && global.api.editAction) global.api.editAction('undo');
+              else document.execCommand('undo');
+            } else if (isTracker()) Glyph.Tracker.undo();
+            else if (isRich()) { focusEditor(); document.execCommand('undo'); }
+            else Glyph.CodeEditor.undo();
+            return;
+          }
+          if (act === 'redo') {
+            if (isInputTarget) {
+              elAtPoint.focus();
+              if (global.api && global.api.editAction) global.api.editAction('redo');
+              else document.execCommand('redo');
+            } else if (isTracker()) Glyph.Tracker.redo();
+            else if (isRich()) { focusEditor(); document.execCommand('redo'); }
+            else Glyph.CodeEditor.redo();
+            return;
+          }
+          if (act === 'cut') {
+            if (inCode && !isInputTarget) {
+              const s = els.ed.selectionStart;
+              const e = els.ed.selectionEnd;
+              if (e > s) {
+                const sel = els.ed.value.slice(s, e);
+                if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(sel);
+                else await navigator.clipboard?.writeText(sel).catch(() => {});
+                Glyph.CodeEditor.replaceRange(s, e, '', s, s);
+              }
+            } else if (global.api && global.api.editAction) {
+              await global.api.editAction('cut');
+            } else {
+              document.execCommand('cut');
+            }
+            return;
+          }
+          if (act === 'copy') {
+            if (inCode && !isInputTarget) {
+              const sel = els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd);
+              if (sel) {
+                if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(sel);
+                else await navigator.clipboard?.writeText(sel).catch(() => {});
+              }
+            } else if (global.api && global.api.editAction) {
+              await global.api.editAction('copy');
+            } else {
+              document.execCommand('copy');
+            }
+            return;
+          }
+          if (act === 'paste') {
+            if (inCode && !isInputTarget) {
+              let txt = '';
+              if (global.api && global.api.clipboardRead) {
+                const res = await global.api.clipboardRead();
+                txt = (res && res.text) || '';
+              } else {
+                txt = await navigator.clipboard?.readText().catch(() => '') || '';
+              }
+              if (txt) {
+                const s = els.ed.selectionStart;
+                const e = els.ed.selectionEnd;
+                Glyph.CodeEditor.replaceRange(s, e, txt, s + txt.length, s + txt.length);
+              }
+            } else if (global.api && global.api.editAction) {
+              await global.api.editAction('paste');
+            } else {
+              const txt = await navigator.clipboard?.readText().catch(() => '') || '';
+              if (txt) insertTextIntoTarget(effectiveSnap, txt);
+            }
+            return;
+          }
+          if (act === 'delete') {
+            if (inCode && !isInputTarget) {
+              const s = els.ed.selectionStart;
+              const e = els.ed.selectionEnd;
+              if (e > s) {
+                Glyph.CodeEditor.replaceRange(s, e, '', s, s);
+              } else if (s < els.ed.value.length) {
+                Glyph.CodeEditor.replaceRange(s, s + 1, '', s, s);
+              }
+            } else if (global.api && global.api.editAction) {
+              await global.api.editAction('delete');
+            } else {
+              document.execCommand('delete');
+            }
+            return;
+          }
+          if (act === 'selectAll') {
+            if (isInputTarget) {
+              elAtPoint.focus();
+              elAtPoint.select();
+            } else if (inCode) {
+              els.ed.focus();
+              els.ed.setSelectionRange(0, els.ed.value.length);
+              Glyph.CodeEditor.updateCursorVisuals();
+              updateCursorPosOnly();
+            } else if (inRich) {
+              els.rt.focus();
+              const sel = global.getSelection();
+              const r = document.createRange();
+              r.selectNodeContents(els.rt);
+              sel.removeAllRanges();
+              sel.addRange(r);
+              updateCursorPosOnly();
+            } else if (global.api && global.api.editAction) {
+              await global.api.editAction('selectAll');
+            } else {
+              document.execCommand('selectAll');
+            }
+            return;
+          }
+          if (act === 'emoji') {
+            openEmojiPickerAt({ x, y }, effectiveSnap);
+            return;
+          }
+          if (act === 'changeCase') {
+            applyCaseToTarget(payload, effectiveSnap);
+            return;
+          }
+          if (act === 'aiRefine') {
+            openAiRefine(effectiveSnap);
+            return;
+          }
+          if (act === 'aiSummarize') {
+            openAiSummary();
+          }
+        }
+      }
+    );
+  }
+
+  /* ---------- Google Gemini AI Studio Helpers ---------- */
+  function openAiRefine(existingSnap) {
+    const t = curTab();
+    if (!t) return;
+    if (t.type === 'tracker') {
+      openAiSummary();
+      return;
+    }
+
+    const snap = existingSnap || captureEditTarget();
+    let text = '';
+    let isSelection = false;
+
+    if (snap && snap.kind === 'input' && snap.el && snap.el.isConnected) {
+      const hasSel = snap.end > snap.start;
+      isSelection = hasSel;
+      text = hasSel ? snap.el.value.slice(snap.start, snap.end) : snap.el.value;
+    } else if (t.type === 'text') {
+      const sel = global.getSelection();
+      const range = (snap && snap.range) || (sel && sel.rangeCount && els.rt.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null);
+      if (range && !range.collapsed) {
+        isSelection = true;
+        text = range.toString();
+      } else {
+        text = (els.rt.innerText || els.rt.textContent || '').replace(/\r\n/g, '\n');
+      }
+      Glyph.AI.openRefineModal({
+        text,
+        isSelection,
+        docType: 'Rich Text',
+        onReplace(refined) {
+          if (isSelection && range && els.rt.contains(range.commonAncestorContainer)) {
+            els.rt.focus();
+            const s = global.getSelection();
+            s.removeAllRanges();
+            s.addRange(range);
+            Glyph.RichEditor.exec('insertText', refined);
+          } else {
+            els.rt.innerHTML = Glyph.RichEditor.plainTextToHtml(refined);
+            handleContentEdited();
+          }
+          Glyph.UI.toast('Refined text applied', 'success');
+        },
+        onInsertBelow(refined) {
+          const div = document.createElement('div');
+          div.innerHTML = '<br>' + Glyph.RichEditor.plainTextToHtml(refined);
+          els.rt.appendChild(div);
+          handleContentEdited();
+          Glyph.UI.toast('Refined text inserted below', 'success');
+        }
+      });
+      return;
+    } else {
+      const s = snap && typeof snap.start === 'number' ? snap.start : els.ed.selectionStart;
+      const e = snap && typeof snap.end === 'number' ? snap.end : els.ed.selectionEnd;
+      isSelection = e > s;
+      text = isSelection ? els.ed.value.slice(s, e) : els.ed.value;
+      Glyph.AI.openRefineModal({
+        text,
+        isSelection,
+        docType: (Glyph.Syntax.LANGUAGES[t.type] && Glyph.Syntax.LANGUAGES[t.type].label) || t.type,
+        onReplace(refined) {
+          if (isSelection) {
+            Glyph.CodeEditor.replaceRange(s, e, refined, s, s + refined.length);
+          } else {
+            Glyph.CodeEditor.replaceRange(0, els.ed.value.length, refined, 0, 0);
+          }
+          Glyph.UI.toast('Refined text applied (Ctrl+Z to undo)', 'success');
+        },
+        onInsertBelow(refined) {
+          const pos = isSelection ? e : els.ed.value.length;
+          const prefix = pos > 0 && els.ed.value[pos - 1] !== '\n' ? '\n\n' : '\n';
+          const ins = prefix + refined;
+          Glyph.CodeEditor.replaceRange(pos, pos, ins, pos + prefix.length, pos + ins.length);
+          Glyph.UI.toast('Refined text inserted below', 'success');
+        }
+      });
+      return;
+    }
+
+    // Auxiliary input refine (e.g. Tracker cell)
+    Glyph.AI.openRefineModal({
+      text,
+      isSelection,
+      docType: 'Field',
+      onReplace(refined) {
+        if (snap && snap.el && snap.el.isConnected) {
+          snap.el.focus();
+          if (isSelection) snap.el.setRangeText(refined, snap.start, snap.end, 'select');
+          else snap.el.value = refined;
+          snap.el.dispatchEvent(new Event('input', { bubbles: true }));
+          snap.el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      },
+      onInsertBelow(refined) {
+        if (snap && snap.el && snap.el.isConnected) {
+          snap.el.value = (snap.el.value ? snap.el.value + ' ' : '') + refined;
+          snap.el.dispatchEvent(new Event('input', { bubbles: true }));
+          snap.el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+    });
+  }
+
+  function openAiSummary() {
+    const t = curTab();
+    if (!t) return;
+    let docText = '';
+    if (t.type === 'tracker') {
+      docText = Glyph.Tracker.toMarkdown(t.content || '');
+    } else if (t.type === 'text') {
+      docText = (els.rt.innerText || els.rt.textContent || '').replace(/\r\n/g, '\n');
+    } else {
+      docText = els.ed.value || '';
+    }
+    const langLabel = (Glyph.Syntax.LANGUAGES[t.type] && Glyph.Syntax.LANGUAGES[t.type].label) || t.type;
+
+    Glyph.AI.openSummaryModal({
+      title: t.name,
+      text: docText,
+      docType: langLabel,
+      onInsertTop(summaryMd) {
+        if (t.type === 'tracker') {
+          createTab({ name: `${t.name} — Summary.md`, type: 'md', content: `# Summary: ${t.name}\n\n${summaryMd}\n`, saved: false });
+          return;
+        }
+        if (t.type === 'text') {
+          const wrap = document.createElement('div');
+          wrap.innerHTML = `<h3>Summary</h3>${Glyph.RichEditor.plainTextToHtml(summaryMd)}<hr><br>`;
+          els.rt.prepend(wrap);
+          handleContentEdited();
+        } else {
+          const block = `## Summary\n\n${summaryMd}\n\n---\n\n`;
+          Glyph.CodeEditor.replaceRange(0, 0, block, 0, block.length);
+        }
+        Glyph.UI.toast('Summary inserted at top', 'success');
+      },
+      onOpenNewTab(summaryMd) {
+        const cleanTitle = t.name.replace(/\.[^.]+$/, '');
+        createTab({
+          name: `${cleanTitle} — Summary.md`,
+          type: 'md',
+          content: `# Summary: ${t.name}\n\n${summaryMd}\n`,
+          saved: false
+        });
+      }
+    });
+  }
+
+  function openAiMenuPopover() {
+    const t = curTab();
+    const hasSel =
+      t && t.type === 'text'
+        ? Boolean((global.getSelection() || '').toString().trim())
+        : t && t.type !== 'tracker'
+          ? els.ed.selectionEnd > els.ed.selectionStart
+          : false;
+
+    const html = `
+      <div class="popover-title" style="display:flex;align-items:center;gap:6px;color:var(--accent)">
+        ${Glyph.Icons.sparkle}
+        <span>Google Gemini AI (Free)</span>
+      </div>
+      <button type="button" class="popover-menu-item" data-ai-m="refine">
+        <span>✨ Refine ${hasSel ? 'Selected Text' : 'Document Text'}…</span>
+        <span class="shortcut">${esc(scLabel('ai.refine'))}</span>
+      </button>
+      <button type="button" class="popover-menu-item" data-ai-m="summary">
+        <span>📄 Summarize Document…</span>
+        <span class="shortcut">${esc(scLabel('ai.summarize'))}</span>
+      </button>
+      <div class="popover-divider"></div>
+      <button type="button" class="popover-menu-item" data-ai-m="setup">
+        <span>⚙️ Gemini Free API Settings…</span>
+      </button>
+    `;
+    Glyph.UI.openPopover(els.btnAi, html, (pop, close) => {
+      pop.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ai-m]');
+        if (!btn) return;
+        const act = btn.dataset.aiM;
+        close();
+        if (act === 'refine') openAiRefine();
+        else if (act === 'summary') openAiSummary();
+        else if (act === 'setup') Glyph.AI.openAiSettingsModal();
+      });
+    });
+  }
+
+  /* ---------- GitHub Releases Software Update Checker ---------- */
+  function handleUpdateBadge(res) {
+    if (!els.btnUpdatePill) return;
+    if (res && res.ok && res.hasUpdate && res.latestVersion) {
+      els.btnUpdatePill.innerHTML = `${Glyph.Icons.update}<span>Update v${esc(res.latestVersion)}</span>`;
+      els.btnUpdatePill.classList.remove('hide');
+    } else {
+      els.btnUpdatePill.classList.add('hide');
+    }
+  }
+
+  function openUpdateChecker() {
+    Glyph.UI.openUpdateModal({
+      state: S,
+      onSaveRepoOverride(ov) {
+        S.updateRepoOverride = ov;
+        Glyph.Storage.scheduleMeta(S);
+      },
+      onResult: handleUpdateBadge
+    });
+  }
+
+  async function checkUpdatesSilentlyOnBoot() {
+    if (S.autoCheckUpdates === false) return;
+    if (!global.api || !global.api.checkForUpdates) return;
+    try {
+      const res = await global.api.checkForUpdates(S.updateRepoOverride || undefined);
+      if (res && res.ok && res.configured && res.hasUpdate) {
+        handleUpdateBadge(res);
+      }
+    } catch {}
+  }
+
+  function setZoom(nextZoom) {
+    S.zoom = Math.max(60, Math.min(200, nextZoom));
+    applyTypography();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function toggleZenMode() {
+    const isZen = document.body.classList.toggle('zen-mode');
+    els.btnZenExit.classList.toggle('hide', !isZen);
+    if (!isRich() && !isTracker()) {
+      Glyph.CodeEditor.syncOverlayBox();
+      Glyph.CodeEditor.updateGutter(true);
+    }
+  }
+
+  /* ---------- Formatting Toolbar Actions ---------- */
+  function syncRichToolbarButtons(fstate) {
+    if (!isRich()) {
+      [els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnUl, els.btnOl, els.btnCheck].forEach((b) =>
+        b.classList.remove('active')
+      );
+      return;
+    }
+    els.btnBold.classList.toggle('active', Boolean(fstate.bold));
+    els.btnItalic.classList.toggle('active', Boolean(fstate.italic));
+    els.btnUnderline.classList.toggle('active', Boolean(fstate.underline));
+    els.btnStrike.classList.toggle('active', Boolean(fstate.strike));
+    els.btnUl.classList.toggle('active', Boolean(fstate.ul));
+    els.btnOl.classList.toggle('active', Boolean(fstate.ol));
+    els.btnCheck.classList.toggle('active', Boolean(fstate.check));
+  }
+
+  function applyBold() {
+    if (isRich()) Glyph.RichEditor.exec('bold');
+    else if (isMd()) Glyph.CodeEditor.wrapSelection('**', '**', 'bold text');
+  }
+  function applyItalic() {
+    if (isRich()) Glyph.RichEditor.exec('italic');
+    else if (isMd()) Glyph.CodeEditor.wrapSelection('*', '*', 'italic text');
+  }
+  function applyUnderline() {
+    if (isRich()) Glyph.RichEditor.exec('underline');
+    else if (isMd()) Glyph.CodeEditor.wrapSelection('<u>', '</u>', 'underlined');
+  }
+  function applyStrike() {
+    if (isRich()) Glyph.RichEditor.exec('strikeThrough');
+    else if (isMd()) Glyph.CodeEditor.wrapSelection('~~', '~~', 'strikethrough');
+  }
+  function applyInlineCode() {
+    if (isRich()) Glyph.RichEditor.toggleInlineCode();
+    else if (isMd()) {
+      const sel = els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd);
+      if (sel.includes('\n')) Glyph.CodeEditor.wrapSelection('```\n', '\n```', 'code');
+      else Glyph.CodeEditor.wrapSelection('`', '`', 'code');
+    }
+  }
+  function applyTextColor(color) {
+    lastTextColor = color || '';
+    els.colorBar.style.background = color || 'var(--fg-editor)';
+    if (isRich()) {
+      if (!color && !Glyph.RichEditor.hasNonEmptySelection()) {
+        S.color = '';
+        S.colorExplicit = false;
+        els.rt.style.color = '';
+        Glyph.Storage.scheduleMeta(S);
+      }
+      Glyph.RichEditor.setTextColor(color);
+    } else if (isMd() && els.ed.selectionStart !== els.ed.selectionEnd) {
+      if (color) Glyph.CodeEditor.wrapSelection(`<span style="color:${color}">`, '</span>');
+    } else {
+      S.color = color || '';
+      S.colorExplicit = Boolean(color);
+      applyViewLayout();
+      Glyph.Storage.scheduleMeta(S);
+    }
+  }
+  function applyHighlightColor(color) {
+    if (color) {
+      lastHighlightColor = color;
+      els.hlBar.style.background = color;
+    }
+    if (isRich()) {
+      Glyph.RichEditor.setHighlightColor(color);
+    } else if (isMd()) {
+      if (color) Glyph.CodeEditor.wrapSelection(`<mark style="background:${color}">`, '</mark>', 'highlighted');
+    }
+  }
+
+  /* ---------- Central Action Dispatcher (used by Shortcuts, Palette, Toolbar) ---------- */
+  function runActionById(actionId) {
+    switch (actionId) {
+      case 'file.newTab':
+      case 'file.newTabAlt':
+        createTab();
+        return true;
+      case 'file.open':
+        openFilesDialog();
+        return true;
+      case 'file.save':
+        saveTab();
+        return true;
+      case 'file.saveAs':
+        saveTabAs();
+        return true;
+      case 'tab.close':
+        closeTabById(S.activeId);
+        return true;
+      case 'tab.reopen':
+        reopenClosedTab();
+        return true;
+      case 'tab.next':
+      case 'tab.prev': {
+        const idx = S.tabs.findIndex((t) => t.id === S.activeId);
+        if (idx >= 0 && S.tabs.length > 1) {
+          const dir = actionId === 'tab.next' ? 1 : -1;
+          switchTab(S.tabs[(idx + dir + S.tabs.length) % S.tabs.length].id);
+        }
+        return true;
+      }
+      case 'view.commandPalette':
+        openPalette();
+        return true;
+      case 'view.sidebar':
+        toggleSidebar();
+        return true;
+      case 'view.zen':
+        toggleZenMode();
+        return true;
+      case 'view.theme':
+        toggleTheme();
+        return true;
+      case 'view.wordWrap':
+        setWordWrap(!S.wordWrap);
+        return true;
+      case 'view.mdCycle':
+        if (isMd()) {
+          const order = ['source', 'split', 'preview'];
+          setMdView(order[(order.indexOf(currentMdView()) + 1) % order.length]);
+          return true;
+        }
+        if (isRich()) {
+          Glyph.RichEditor.pastePlainNext();
+          return false; // allow native paste to continue if Ctrl+Shift+V
+        }
+        return false;
+      case 'view.zoomIn':
+        setZoom((S.zoom || 100) + 10);
+        return true;
+      case 'view.zoomOut':
+        setZoom((S.zoom || 100) - 10);
+        return true;
+      case 'view.zoomReset':
+        setZoom(100);
+        return true;
+      case 'edit.find':
+        Glyph.Find.open(false);
+        return true;
+      case 'edit.replace':
+        Glyph.Find.open(true);
+        return true;
+      case 'edit.findNext':
+        Glyph.Find.navigate(1);
+        return true;
+      case 'edit.findPrev':
+        Glyph.Find.navigate(-1);
+        return true;
+      case 'edit.goToLine':
+        openGoToLine();
+        return true;
+      case 'edit.comment':
+        if (!isRich() && !isTracker()) {
+          Glyph.CodeEditor.toggleComment(curTab().type);
+          return true;
+        }
+        return false;
+      case 'edit.deleteLine':
+        if (isRich()) {
+          Glyph.RichEditor.deleteLine();
+          return true;
+        }
+        if (!isTracker()) {
+          Glyph.CodeEditor.deleteLine();
+          return true;
+        }
+        return false;
+      case 'edit.selectLine':
+        if (!isRich() && !isTracker()) {
+          Glyph.CodeEditor.selectLine();
+          return true;
+        }
+        return false;
+      case 'edit.duplicate':
+        if (!isRich() && !isTracker()) {
+          Glyph.CodeEditor.duplicateSelectionOrLine();
+          return true;
+        }
+        return false;
+      case 'edit.formatJson':
+        formatJsonAction(false);
+        return true;
+      case 'edit.formatSql':
+        formatSqlAction();
+        return true;
+      case 'edit.singleLineSql':
+        singleLineSqlAction();
+        return true;
+      case 'edit.timestamp':
+        insertTimestamp();
+        return true;
+      case 'edit.emoji':
+        openEmojiPickerAt(null);
+        return true;
+      case 'ai.refine':
+        openAiRefine();
+        return true;
+      case 'ai.summarize':
+        openAiSummary();
+        return true;
+      case 'format.bold':
+        if (isMd() || isRich()) { applyBold(); return true; }
+        return false;
+      case 'format.italic':
+        if (isMd() || isRich()) { applyItalic(); return true; }
+        return false;
+      case 'format.underline':
+        if (isMd() || isRich()) { applyUnderline(); return true; }
+        return false;
+      case 'format.strike':
+        if (isMd() || isRich()) { applyStrike(); return true; }
+        return false;
+      case 'help.shortcuts':
+        openShortcutsEditor();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  function openShortcutsEditor() {
+    Glyph.UI.openShortcutsModal(() => {
+      S.customShortcuts = Glyph.Shortcuts.exportCustom();
+      syncShortcutTooltips();
+      Glyph.Storage.scheduleMeta(S);
+    });
+  }
+
+  /* ---------- Command Palette Registry ---------- */
+  function openPalette() {
+    const cmds = [
+      { category: 'File', label: 'New Tab', shortcut: scLabel('file.newTab'), run: () => createTab() },
+      { category: 'File', label: 'New TODO Tracker Tab', keywords: 'tracker todo board table tasks', run: () => createTrackerTab() },
+      { category: 'File', label: 'Open File(s)…', shortcut: scLabel('file.open'), run: openFilesDialog },
+      { category: 'File', label: 'Save', shortcut: scLabel('file.save'), run: () => saveTab() },
+      { category: 'File', label: 'Save As…', shortcut: scLabel('file.saveAs'), run: () => saveTabAs() },
+      { category: 'File', label: 'Close Current Tab', shortcut: scLabel('tab.close'), run: () => closeTabById(S.activeId) },
+      { category: 'File', label: 'Close Other Tabs…', run: () => closeOtherTabs(S.activeId) },
+      { category: 'File', label: 'Reopen Recently Closed Tab', shortcut: scLabel('tab.reopen'), run: reopenClosedTab },
+      { category: 'File', label: 'Duplicate Current Tab', run: () => duplicateTab(S.activeId) },
+      { category: 'File', label: 'Rename Current Tab', run: () => startInlineRename(S.activeId) },
+      { category: 'File', label: 'Export as Standalone HTML…', run: exportCurrentAsHtml },
+      { category: 'File', label: 'Export / Print as PDF…', run: exportCurrentAsPdf },
+
+      { category: 'Edit', label: 'Find', shortcut: scLabel('edit.find'), run: () => Glyph.Find.open(false) },
+      { category: 'Edit', label: 'Find and Replace', shortcut: scLabel('edit.replace'), run: () => Glyph.Find.open(true) },
+      { category: 'Edit', label: 'Go to Line…', shortcut: scLabel('edit.goToLine'), run: openGoToLine },
+      { category: 'Edit', label: 'Delete Line', shortcut: scLabel('edit.deleteLine'), keywords: 'remove line ctrl+d', run: () => runActionById('edit.deleteLine') },
+      { category: 'Edit', label: 'Select Line', shortcut: scLabel('edit.selectLine'), run: () => runActionById('edit.selectLine') },
+      { category: 'Edit', label: 'Toggle Line Comment', shortcut: scLabel('edit.comment'), run: () => !isRich() && !isTracker() && Glyph.CodeEditor.toggleComment(curTab().type) },
+      { category: 'Edit', label: 'Format JSON (Pretty Print)', shortcut: scLabel('edit.formatJson'), keywords: 'beautify json', run: () => formatJsonAction(false) },
+      { category: 'Edit', label: 'Minify JSON', keywords: 'compact json', run: () => formatJsonAction(true) },
+      { category: 'Edit', label: 'Format SQL Query', shortcut: scLabel('edit.formatSql'), keywords: 'beautify pretty sql', run: formatSqlAction },
+      { category: 'Edit', label: 'SQL: Make Each Query Single Line', shortcut: scLabel('edit.singleLineSql'), keywords: 'minify compact single line oneline sql', run: singleLineSqlAction },
+      { category: 'Edit', label: 'Format HTML / XML', keywords: 'beautify xml', run: formatHtmlXmlAction },
+      { category: 'Format', label: 'Insert Poll (WhatsApp Style)', keywords: 'poll checklist vote group rich', run: () => { if (isRich()) Glyph.RichEditor.insertPoll(); else if (isMd()) insertMarkdownPoll(); else Glyph.UI.toast('Switch to Rich Text or Markdown to insert a Poll', 'info'); } },
+      { category: 'Edit', label: 'Convert to UPPERCASE', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'upper'), 'Converted to UPPERCASE') },
+      { category: 'Edit', label: 'Convert to lowercase', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'lower'), 'Converted to lowercase') },
+      { category: 'Edit', label: 'Convert to Title Case', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'title'), 'Converted to Title Case') },
+      { category: 'Edit', label: 'Convert to Sentence case', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'sentence'), 'Converted to Sentence case') },
+      { category: 'Edit', label: 'Convert to camelCase', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'camel'), 'Converted to camelCase') },
+      { category: 'Edit', label: 'Convert to snake_case', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'snake'), 'Converted to snake_case') },
+      { category: 'Edit', label: 'Convert to kebab-case', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'kebab'), 'Converted to kebab-case') },
+      { category: 'Edit', label: 'Insert Emoji…', shortcut: scLabel('edit.emoji'), keywords: 'smiley icon symbol', run: () => openEmojiPickerAt(null) },
+      { category: 'AI', label: 'AI Refine Text (Google Gemini)…', shortcut: scLabel('ai.refine'), keywords: 'gemini polish grammar rewrite improve', run: () => openAiRefine() },
+      { category: 'AI', label: 'AI Summarize Document (Google Gemini)…', shortcut: scLabel('ai.summarize'), keywords: 'gemini summary tldr bullets takeaways', run: () => openAiSummary() },
+      { category: 'AI', label: 'Configure Google Gemini Free API Key…', keywords: 'ai key settings model', run: () => Glyph.AI.openAiSettingsModal() },
+      { category: 'Help', label: 'Check for Updates (GitHub Releases)…', keywords: 'update upgrade deb apt version', run: openUpdateChecker },
+      { category: 'Edit', label: 'Sort Lines (A → Z)', run: () => transformSelectionOrDoc((s) => s.split('\n').sort((a, b) => a.localeCompare(b)).join('\n'), 'Lines sorted A → Z') },
+      { category: 'Edit', label: 'Sort Lines (Z → A)', run: () => transformSelectionOrDoc((s) => s.split('\n').sort((a, b) => b.localeCompare(a)).join('\n'), 'Lines sorted Z → A') },
+      { category: 'Edit', label: 'Remove Duplicate Lines', run: () => transformSelectionOrDoc((s) => [...new Set(s.split('\n'))].join('\n'), 'Duplicate lines removed') },
+      { category: 'Edit', label: 'Trim Trailing Whitespace', run: () => transformSelectionOrDoc((s) => s.split('\n').map((l) => l.trimEnd()).join('\n'), 'Trailing spaces trimmed') },
+      { category: 'Edit', label: 'Base64 Encode', run: () => transformSelectionOrDoc((s) => btoa(unescape(encodeURIComponent(s))), 'Encoded to Base64') },
+      { category: 'Edit', label: 'Base64 Decode', run: () => transformSelectionOrDoc((s) => decodeURIComponent(escape(atob(s.trim()))), 'Decoded from Base64') },
+      { category: 'Edit', label: 'Insert Date & Time', shortcut: scLabel('edit.timestamp'), run: insertTimestamp },
+
+      { category: 'View', label: 'Toggle Light / Dark Theme', shortcut: scLabel('view.theme'), run: toggleTheme },
+      { category: 'View', label: 'Toggle Sidebar (Tabs / Outline / Recent)', shortcut: scLabel('view.sidebar'), run: toggleSidebar },
+      { category: 'View', label: 'Toggle Focus / Zen Mode', shortcut: scLabel('view.zen'), run: toggleZenMode },
+      { category: 'View', label: 'Toggle Word Wrap', shortcut: scLabel('view.wordWrap'), run: () => setWordWrap(!S.wordWrap) },
+      { category: 'View', label: 'Toggle Line Numbers', run: () => setLineNumbers(!S.lineNumbers) },
+      { category: 'View', label: 'Toggle Spell Checker', keywords: 'spelling dictionary grammar', run: () => setSpellCheck(!(S.spellCheck !== false)) },
+      { category: 'View', label: 'Markdown View: Source Only', run: () => setMdView('source') },
+      { category: 'View', label: 'Markdown View: Split (Source + Preview)', run: () => setMdView('split') },
+      { category: 'View', label: 'Markdown View: Preview Only', run: () => setMdView('preview') },
+      { category: 'View', label: 'Zoom In', shortcut: scLabel('view.zoomIn'), run: () => setZoom((S.zoom || 100) + 10) },
+      { category: 'View', label: 'Zoom Out', shortcut: scLabel('view.zoomOut'), run: () => setZoom((S.zoom || 100) - 10) },
+      { category: 'View', label: 'Reset Zoom (100%)', shortcut: scLabel('view.zoomReset'), run: () => setZoom(100) },
+      { category: 'Settings', label: 'Customize Syntax Colors & Settings…', run: openSettings },
+      { category: 'Settings', label: 'Customize Keyboard Shortcuts…', shortcut: scLabel('help.shortcuts'), keywords: 'keybindings rebind hotkeys', run: openShortcutsEditor }
+    ];
+
+    for (const [key, info] of Object.entries(Glyph.Syntax.LANGUAGES)) {
+      cmds.push({
+        category: 'Language',
+        label: `Set Mode: ${info.label}`,
+        keywords: `syntax highlight ${key} ${info.badge}`,
+        run: () => changeTabType(key)
+      });
+    }
+
+    for (const pal of Glyph.Syntax.SYNTAX_PALETTES) {
+      cmds.push({
+        category: 'Syntax',
+        label: `Syntax Palette: ${pal.name}`,
+        keywords: 'colors theme highlight',
+        run: () => {
+          S.syntaxTheme = pal.id;
+          applyThemeAndPalette();
+          Glyph.Storage.scheduleMeta(S);
+          Glyph.UI.toast(`Syntax theme: ${pal.name}`, 'info');
+        }
+      });
+    }
+
+    for (const t of S.tabs) {
+      cmds.push({
+        category: 'Tab',
+        label: t.name,
+        keywords: t.path || '',
+        run: () => switchTab(t.id)
+      });
+    }
+
+    for (const r of S.recentFiles) {
+      cmds.push({
+        category: 'Recent',
+        label: r.name,
+        keywords: r.path,
+        run: () => openFileByPath(r.path)
+      });
+    }
+
+    Glyph.UI.openCommandPalette(cmds);
+  }
+
+  /* ---------- Settings & Toggles ---------- */
+  function toggleTheme() {
+    S.theme = S.theme === 'dark' ? 'light' : 'dark';
+    applyThemeAndPalette();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function toggleSidebar() {
+    S.sidebarOpen = !S.sidebarOpen;
+    renderSidebar();
+    if (!isRich() && !isTracker()) Glyph.CodeEditor.syncOverlayBox();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function setMdView(v) {
+    const t = curTab();
+    if (!t) return;
+    S.view = v;
+    t.view = v;
+    applyViewLayout();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function setWordWrap(on) {
+    S.wordWrap = Boolean(on);
+    applyViewLayout();
+    Glyph.CodeEditor.updateGutter(true);
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function setLineNumbers(on) {
+    S.lineNumbers = Boolean(on);
+    applyViewLayout();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function applySpellCheck() {
+    const enabled = S.spellCheck !== false;
+    const t = curTab();
+    const proseCodeMode = Boolean(t && (t.type === 'plain' || t.type === 'md'));
+    if (els.rt) els.rt.spellcheck = enabled;
+    if (els.ed) els.ed.spellcheck = enabled && proseCodeMode;
+    if (els.trk) els.trk.spellcheck = enabled;
+    if (global.api && global.api.setSpellCheckEnabled) {
+      global.api.setSpellCheckEnabled(enabled);
+    }
+  }
+
+  function setSpellCheck(on) {
+    S.spellCheck = Boolean(on);
+    applySpellCheck();
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`Spell checker ${S.spellCheck ? 'enabled' : 'disabled'}`, 'info');
+  }
+
+  function openSettings() {
+    Glyph.UI.openSettingsModal(S, {
+      setTheme(th) {
+        S.theme = th;
+        applyThemeAndPalette();
+        Glyph.Storage.scheduleMeta(S);
+      },
+      setSyntaxTheme(pal) {
+        S.syntaxTheme = pal;
+        applyThemeAndPalette();
+        Glyph.Storage.scheduleMeta(S);
+      },
+      setCustomSyntaxToken(varName, hex) {
+        S.customSyntax = S.customSyntax || {};
+        S.customSyntax[varName] = hex;
+        applyThemeAndPalette();
+        Glyph.Storage.scheduleMeta(S);
+      },
+      resetCustomSyntax() {
+        S.customSyntax = {};
+        applyThemeAndPalette();
+        Glyph.Storage.scheduleMeta(S);
+      },
+      setWordWrap,
+      setLineNumbers,
+      setSpellCheck,
+      setAutoClose(on) {
+        S.autoClose = Boolean(on);
+        Glyph.Storage.scheduleMeta(S);
+      },
+      setAutoDisk(on) {
+        S.autoDisk = Boolean(on);
+        els.sbDiskCheck.checked = S.autoDisk;
+        Glyph.Storage.scheduleMeta(S);
+      },
+      setAutoCheckUpdates(on) {
+        S.autoCheckUpdates = Boolean(on);
+        Glyph.Storage.scheduleMeta(S);
+      },
+      openAiSettings() {
+        Glyph.AI.openAiSettingsModal();
+      },
+      openUpdates: openUpdateChecker,
+      onShortcutsChanged() {
+        S.customShortcuts = Glyph.Shortcuts.exportCustom();
+        syncShortcutTooltips();
+        Glyph.Storage.scheduleMeta(S);
+      }
+    });
+  }
+
+  function openGoToLine() {
+    if (isRich() || isTracker()) {
+      Glyph.UI.toast('Go to Line works in Code, Markdown, and Plain Text modes', 'info');
+      return;
+    }
+    const pos = Glyph.CodeEditor.getCursorLineCol();
+    Glyph.UI.openGoToLineModal(pos.line, pos.lineCount, (line) => {
+      Glyph.CodeEditor.jumpToLine(line);
+      updateCursorPosOnly();
+    });
+  }
+
+  function openRecentFilesDropdown() {
+    const recents = (S.recentFiles || []).slice(0, 10);
+    const openPaths = new Set(S.tabs.map((t) => t.path).filter(Boolean));
+    const listHtml = recents.length
+      ? recents
+          .map((r) => {
+            const type = Glyph.Syntax.detectTypeFromName(r.name);
+            const lang = Glyph.Syntax.LANGUAGES[type] || Glyph.Syntax.LANGUAGES.plain;
+            const isOpen = openPaths.has(r.path);
+            const dirPath = String(r.path || '').replace(/[^\\/]+$/, '').replace(/[\\/]$/, '');
+            return `
+              <button type="button" class="recent-item" data-brand-recent="${esc(r.path)}" title="${esc(r.path)}">
+                <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+                <span class="recent-item-meta">
+                  <span class="recent-item-name">${esc(r.name)}</span>
+                  <span class="recent-item-path">${esc(dirPath || r.path)}</span>
+                </span>
+                ${isOpen ? '<span class="recent-open-tag">Open</span>' : ''}
+              </button>
+            `;
+          })
+          .join('')
+      : '<div class="sb-empty" style="padding:16px 10px">No recent saved files yet.<br>Open or save a file to see it here.</div>';
+
+    const html = `
+      <div class="popover-title" style="display:flex;align-items:center;justify-content:space-between">
+        <span>Recent Files (${recents.length})</span>
+        ${recents.length ? '<button type="button" class="shortcut-reset-btn" data-brand-act="clear">Clear</button>' : ''}
+      </div>
+      <div style="max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:2px">${listHtml}</div>
+      <div class="popover-divider"></div>
+      <button type="button" class="popover-menu-item" data-brand-act="open">
+        <span>Open File…</span>
+        <span class="shortcut">${esc(scLabel('file.open'))}</span>
+      </button>
+      <button type="button" class="popover-menu-item" data-brand-act="newTracker">
+        <span>New TODO Tracker</span>
+        <span class="shortcut">TRK</span>
+      </button>
+    `;
+
+    const pop = Glyph.UI.openPopover(
+      els.btnRecentBrand,
+      html,
+      (popEl, close) => {
+        els.btnRecentBrand.classList.add('open');
+        popEl.addEventListener('click', (e) => {
+          const item = e.target.closest('[data-brand-recent]');
+          if (item) {
+            close();
+            const fp = item.dataset.brandRecent;
+            const existing = S.tabs.find((t) => t.path === fp);
+            if (existing) switchTab(existing.id);
+            else openFileByPath(fp);
+            return;
+          }
+          const act = e.target.closest('[data-brand-act]');
+          if (!act) return;
+          const kind = act.dataset.brandAct;
+          close();
+          if (kind === 'open') openFilesDialog();
+          else if (kind === 'newTracker') createTrackerTab();
+          else if (kind === 'clear') {
+            S.recentFiles = [];
+            renderSidebar();
+            Glyph.Storage.scheduleMeta(S);
+            Glyph.UI.toast('Recent files list cleared', 'info');
+          }
+        });
+      },
+      'recent-popover',
+      () => {
+        els.btnRecentBrand.classList.remove('open');
+      }
+    );
+    if (!pop) {
+      els.btnRecentBrand.classList.remove('open');
+    }
+  }
+
+  /* ---------- Event Wiring ---------- */
+  function bindEvents() {
+    els.selType.innerHTML = Object.entries(Glyph.Syntax.LANGUAGES)
+      .map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`)
+      .join('');
+    els.selFont.innerHTML = FONTS.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
+    els.selSize.innerHTML = FONT_SIZES.map((n) => `<option value="${n}">${n}px</option>`).join('');
+
+    document.querySelectorAll('.toolbar button').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+    });
+
+    els.btnRecentBrand.addEventListener('click', openRecentFilesDropdown);
+    els.btnUpdatePill.addEventListener('click', openUpdateChecker);
+    els.btnAddTab.addEventListener('click', () => createTab());
+    els.btnCmdPalette.addEventListener('click', openPalette);
+    els.btnSidebar.addEventListener('click', toggleSidebar);
+    els.btnZen.addEventListener('click', toggleZenMode);
+    els.btnZenExit.addEventListener('click', toggleZenMode);
+    els.btnSettings.addEventListener('click', openSettings);
+    els.btnTheme.addEventListener('click', toggleTheme);
+
+    els.btnTabsList.addEventListener('click', () => {
+      const html = S.tabs
+        .map((t) => {
+          const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+          return `<button type="button" class="popover-menu-item" data-jump-tab="${t.id}">
+            <span style="display:flex;align-items:center;gap:7px;min-width:0">
+              <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}${!t.saved ? ' •' : ''}</span>
+            </span>
+            ${t.id === S.activeId ? '<span class="shortcut">Active</span>' : ''}
+          </button>`;
+        })
+        .join('');
+      Glyph.UI.openPopover(els.btnTabsList, html, (pop, close) => {
+        pop.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-jump-tab]');
+          if (!btn) return;
+          close();
+          switchTab(btn.dataset.jumpTab);
+        });
+      });
+    });
+
+    els.tabsScroll.addEventListener('click', (e) => {
+      const closeBtn = e.target.closest('[data-close-id]');
+      if (closeBtn) {
+        e.stopPropagation();
+        closeTabById(closeBtn.dataset.closeId);
+        return;
+      }
+      const tabEl = e.target.closest('.tab');
+      if (tabEl) switchTab(tabEl.dataset.id);
+    });
+
+    els.tabsScroll.addEventListener('auxclick', (e) => {
+      if (e.button === 1) {
+        const tabEl = e.target.closest('.tab');
+        if (tabEl) {
+          e.preventDefault();
+          closeTabById(tabEl.dataset.id);
+        }
+      }
+    });
+
+    els.tabsScroll.addEventListener('dblclick', (e) => {
+      const tabEl = e.target.closest('.tab');
+      if (tabEl) startInlineRename(tabEl.dataset.id);
+      else createTab();
+    });
+
+    els.tabsScroll.addEventListener('contextmenu', (e) => {
+      const tabEl = e.target.closest('.tab');
+      if (!tabEl) return;
+      e.preventDefault();
+      showTabContextMenu(tabEl.dataset.id, e.clientX, e.clientY);
+    });
+
+    els.tabsScroll.addEventListener(
+      'wheel',
+      (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) els.tabsScroll.scrollLeft += e.deltaY;
+      },
+      { passive: true }
+    );
+
+    els.tabsScroll.addEventListener('dragstart', (e) => {
+      const tabEl = e.target.closest('.tab');
+      if (!tabEl) return;
+      draggingTabId = tabEl.dataset.id;
+      tabEl.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/glyph-tab', draggingTabId);
+    });
+    els.tabsScroll.addEventListener('dragover', (e) => {
+      if (!draggingTabId) return;
+      const tabEl = e.target.closest('.tab');
+      if (!tabEl || tabEl.dataset.id === draggingTabId) return;
+      e.preventDefault();
+      els.tabsScroll.querySelectorAll('.tab').forEach((t) => t.classList.remove('drag-over-left', 'drag-over-right'));
+      const r = tabEl.getBoundingClientRect();
+      tabEl.classList.add(e.clientX < r.left + r.width / 2 ? 'drag-over-left' : 'drag-over-right');
+    });
+    els.tabsScroll.addEventListener('drop', (e) => {
+      if (!draggingTabId) return;
+      e.preventDefault();
+      const targetEl = e.target.closest('.tab');
+      if (!targetEl || targetEl.dataset.id === draggingTabId) return;
+      const fromIdx = S.tabs.findIndex((t) => t.id === draggingTabId);
+      let toIdx = S.tabs.findIndex((t) => t.id === targetEl.dataset.id);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const r = targetEl.getBoundingClientRect();
+      const after = e.clientX >= r.left + r.width / 2;
+      const [moved] = S.tabs.splice(fromIdx, 1);
+      toIdx = S.tabs.findIndex((t) => t.id === targetEl.dataset.id);
+      S.tabs.splice(after ? toIdx + 1 : toIdx, 0, moved);
+      renderTabs();
+      renderSidebar();
+      Glyph.Storage.scheduleMeta(S);
+    });
+    els.tabsScroll.addEventListener('dragend', () => {
+      draggingTabId = null;
+      els.tabsScroll.querySelectorAll('.tab').forEach((t) => t.classList.remove('dragging', 'drag-over-left', 'drag-over-right'));
+    });
+
+    els.btnOpen.addEventListener('click', openFilesDialog);
+    els.btnSave.addEventListener('click', () => saveTab());
+    els.btnSaveAs.addEventListener('click', () => saveTabAs());
+    els.btnUndo.addEventListener('click', () => {
+      if (isTracker()) Glyph.Tracker.undo();
+      else if (isRich()) { focusEditor(); document.execCommand('undo'); }
+      else Glyph.CodeEditor.undo();
+    });
+    els.btnRedo.addEventListener('click', () => {
+      if (isTracker()) Glyph.Tracker.redo();
+      else if (isRich()) { focusEditor(); document.execCommand('redo'); }
+      else Glyph.CodeEditor.redo();
+    });
+    els.selType.addEventListener('change', (e) => changeTabType(e.target.value));
+
+    els.btnHeading.addEventListener('click', () => {
+      const html = `
+        <button type="button" class="popover-menu-item" data-h="0"><span>Normal text</span></button>
+        <button type="button" class="popover-menu-item" data-h="1"><span style="font-size:16px;font-weight:700">Heading 1</span></button>
+        <button type="button" class="popover-menu-item" data-h="2"><span style="font-size:14.5px;font-weight:700">Heading 2</span></button>
+        <button type="button" class="popover-menu-item" data-h="3"><span style="font-size:13px;font-weight:650">Heading 3</span></button>
+        ${isRich() ? `
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-align="justifyLeft"><span>Align Left</span></button>
+        <button type="button" class="popover-menu-item" data-align="justifyCenter"><span>Align Center</span></button>
+        <button type="button" class="popover-menu-item" data-align="justifyRight"><span>Align Right</span></button>
+        <button type="button" class="popover-menu-item" data-hr="1"><span>Insert Horizontal Divider</span></button>
+        ` : `
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-md-ins="link"><span>Insert Link</span></button>
+        <button type="button" class="popover-menu-item" data-md-ins="table"><span>Insert Markdown Table</span></button>
+        <button type="button" class="popover-menu-item" data-md-ins="codeblock"><span>Insert Code Block</span></button>
+        <button type="button" class="popover-menu-item" data-md-ins="hr"><span>Insert Horizontal Rule</span></button>
+        `}
+      `;
+      Glyph.UI.openPopover(els.btnHeading, html, (pop, close) => {
+        pop.addEventListener('click', (e) => {
+          const btn = e.target.closest('button');
+          if (!btn) return;
+          close();
+          if (btn.dataset.h !== undefined) {
+            const lvl = Number(btn.dataset.h);
+            if (isRich()) Glyph.RichEditor.formatBlock(lvl ? 'h' + lvl : 'p');
+            else if (isMd()) Glyph.CodeEditor.setHeadingPrefix(lvl);
+          } else if (btn.dataset.align) {
+            Glyph.RichEditor.exec(btn.dataset.align);
+          } else if (btn.dataset.hr) {
+            Glyph.RichEditor.insertHr();
+          } else if (btn.dataset.mdIns === 'link') {
+            Glyph.CodeEditor.wrapSelection('[', '](https://example.com)', 'link text');
+          } else if (btn.dataset.mdIns === 'table') {
+            const tbl = '\n| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |\n';
+            Glyph.CodeEditor.replaceRange(els.ed.selectionStart, els.ed.selectionEnd, tbl);
+          } else if (btn.dataset.mdIns === 'codeblock') {
+            Glyph.CodeEditor.wrapSelection('```sql\n', '\n```', 'SELECT * FROM users;');
+          } else if (btn.dataset.mdIns === 'hr') {
+            Glyph.CodeEditor.replaceRange(els.ed.selectionStart, els.ed.selectionEnd, '\n---\n');
+          }
+        });
+      });
+    });
+
+    els.btnBold.addEventListener('click', applyBold);
+    els.btnItalic.addEventListener('click', applyItalic);
+    els.btnUnderline.addEventListener('click', applyUnderline);
+    els.btnStrike.addEventListener('click', applyStrike);
+    els.btnCode.addEventListener('click', applyInlineCode);
+    els.btnUl.addEventListener('click', () => (isRich() ? Glyph.RichEditor.exec('insertUnorderedList') : Glyph.CodeEditor.toggleLineList('ul')));
+    els.btnOl.addEventListener('click', () => (isRich() ? Glyph.RichEditor.exec('insertOrderedList') : Glyph.CodeEditor.toggleLineList('ol')));
+    els.btnCheck.addEventListener('click', () => (isRich() ? Glyph.RichEditor.insertChecklistItem() : Glyph.CodeEditor.toggleLineList('task')));
+    els.btnPoll.addEventListener('click', () => {
+      if (isRich()) Glyph.RichEditor.insertPoll();
+      else if (isMd()) insertMarkdownPoll();
+    });
+    els.btnQuote.addEventListener('click', () => (isRich() ? Glyph.RichEditor.formatBlock('blockquote') : Glyph.CodeEditor.toggleBlockquote()));
+    els.btnClearFmt.addEventListener('click', () => Glyph.RichEditor.clearFormatting());
+
+    els.btnColor.addEventListener('click', () => {
+      Glyph.UI.openColorPopover(els.btnColor, {
+        title: isRich() ? 'Text Color' : isMd() ? 'Text Color (Selection or Editor)' : 'Editor Text Color',
+        swatches: Glyph.UI.TEXT_SWATCHES,
+        currentColor: lastTextColor || '#8b7bff',
+        resetLabel: 'Default (Auto)',
+        onPick: (c) => applyTextColor(c),
+        onReset: () => applyTextColor('')
+      });
+    });
+
+    els.btnHighlight.addEventListener('click', () => {
+      Glyph.UI.openColorPopover(els.btnHighlight, {
+        title: 'Highlight Color',
+        swatches: Glyph.UI.HIGHLIGHT_SWATCHES,
+        currentColor: lastHighlightColor,
+        resetLabel: 'No Highlight',
+        onPick: (c) => applyHighlightColor(c),
+        onReset: () => applyHighlightColor('')
+      });
+    });
+
+    els.selFont.addEventListener('change', (e) => {
+      const f = e.target.value;
+      if (isRich() && Glyph.RichEditor.hasNonEmptySelection()) {
+        Glyph.RichEditor.setFontFamily(f);
+      } else if (isMd() && els.ed.selectionStart !== els.ed.selectionEnd) {
+        Glyph.CodeEditor.wrapSelection(`<span style="font-family:'${f}'">`, '</span>');
+      } else {
+        if (isRich()) S.richFont = f;
+        else S.font = f;
+        applyTypography();
+        Glyph.Storage.scheduleMeta(S);
+        focusEditor();
+      }
+    });
+
+    els.selSize.addEventListener('change', (e) => {
+      const px = Number(e.target.value);
+      if (isRich() && Glyph.RichEditor.hasNonEmptySelection()) {
+        Glyph.RichEditor.setFontSize(px);
+      } else if (isMd() && els.ed.selectionStart !== els.ed.selectionEnd) {
+        Glyph.CodeEditor.wrapSelection(`<span style="font-size:${px}px">`, '</span>');
+      } else {
+        S.fsize = px;
+        applyTypography();
+        Glyph.Storage.scheduleMeta(S);
+        focusEditor();
+      }
+    });
+
+    els.btnComment.addEventListener('click', () => Glyph.CodeEditor.toggleComment(curTab().type));
+    els.btnFormat.addEventListener('click', formatCurrentCode);
+    els.btnSqlSingle.addEventListener('click', singleLineSqlAction);
+    els.btnSyntaxPal.addEventListener('click', openSettings);
+    els.segMd.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => setMdView(btn.dataset.view));
+    });
+    els.btnAi.addEventListener('click', openAiMenuPopover);
+    els.btnWrap.addEventListener('click', () => setWordWrap(!S.wordWrap));
+    els.btnLineNum.addEventListener('click', () => setLineNumbers(!S.lineNumbers));
+    els.btnFind.addEventListener('click', () => Glyph.Find.open(false));
+
+    // More Tools & Export Menu
+    els.btnMore.addEventListener('click', () => {
+      const html = `
+        <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="expHtml"><span>Export Styled HTML…</span></button>
+        <button type="button" class="popover-menu-item" data-m="expPdf"><span>Export / Print PDF…</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="fmtJson"><span>Format JSON</span><span class="shortcut">${esc(scLabel('edit.formatJson'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="minJson"><span>Minify JSON</span></button>
+        <button type="button" class="popover-menu-item" data-m="fmtSql"><span>Format SQL</span><span class="shortcut">${esc(scLabel('edit.formatSql'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="singleSql"><span>SQL: Single Line per Query</span><span class="shortcut">${esc(scLabel('edit.singleLineSql'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="fmtHtml"><span>Format HTML / XML</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="sortAsc"><span>Sort Lines (A → Z)</span></button>
+        <button type="button" class="popover-menu-item" data-m="sortDesc"><span>Sort Lines (Z → A)</span></button>
+        <button type="button" class="popover-menu-item" data-m="dedup"><span>Remove Duplicate Lines</span></button>
+        <button type="button" class="popover-menu-item" data-m="trim"><span>Trim Trailing Spaces</span></button>
+        <button type="button" class="popover-menu-item" data-m="upper"><span>UPPERCASE</span></button>
+        <button type="button" class="popover-menu-item" data-m="lower"><span>lowercase</span></button>
+        <button type="button" class="popover-menu-item" data-m="title"><span>Title Case</span></button>
+        <button type="button" class="popover-menu-item" data-m="stamp"><span>Insert Timestamp</span><span class="shortcut">${esc(scLabel('edit.timestamp'))}</span></button>
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="reopen"><span>Reopen Closed Tab</span><span class="shortcut">${esc(scLabel('tab.reopen'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="shortcuts"><span>Customize Shortcuts…</span><span class="shortcut">${esc(scLabel('help.shortcuts'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="updates"><span>Check for Updates…</span></button>
+      `;
+      Glyph.UI.openPopover(els.btnMore, html, (pop, close) => {
+        pop.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-m]');
+          if (!btn) return;
+          const m = btn.dataset.m;
+          close();
+          if (m === 'newTracker') createTrackerTab();
+          else if (m === 'expHtml') exportCurrentAsHtml();
+          else if (m === 'expPdf') exportCurrentAsPdf();
+          else if (m === 'fmtJson') formatJsonAction(false);
+          else if (m === 'minJson') formatJsonAction(true);
+          else if (m === 'fmtSql') formatSqlAction();
+          else if (m === 'singleSql') singleLineSqlAction();
+          else if (m === 'fmtHtml') formatHtmlXmlAction();
+          else if (m === 'sortAsc') transformSelectionOrDoc((s) => s.split('\n').sort((a, b) => a.localeCompare(b)).join('\n'), 'Sorted A → Z');
+          else if (m === 'sortDesc') transformSelectionOrDoc((s) => s.split('\n').sort((a, b) => b.localeCompare(a)).join('\n'), 'Sorted Z → A');
+          else if (m === 'dedup') transformSelectionOrDoc((s) => [...new Set(s.split('\n'))].join('\n'), 'Removed duplicate lines');
+          else if (m === 'trim') transformSelectionOrDoc((s) => s.split('\n').map((l) => l.trimEnd()).join('\n'), 'Trailing spaces trimmed');
+          else if (m === 'upper') transformSelectionOrDoc((s) => s.toUpperCase(), 'Converted to UPPERCASE');
+          else if (m === 'lower') transformSelectionOrDoc((s) => s.toLowerCase(), 'Converted to lowercase');
+          else if (m === 'title') transformSelectionOrDoc((s) => s.replace(/\b\w/g, (c) => c.toUpperCase()), 'Converted to Title Case');
+          else if (m === 'stamp') insertTimestamp();
+          else if (m === 'reopen') reopenClosedTab();
+          else if (m === 'shortcuts') openShortcutsEditor();
+          else if (m === 'updates') openUpdateChecker();
+        });
+      });
+    });
+
+    // Sidebar controls
+    document.querySelectorAll('.sidebar-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        S.sidebarTab = btn.dataset.sb;
+        renderSidebar();
+        Glyph.Storage.scheduleMeta(S);
+      });
+    });
+    els.sidebarSearch.addEventListener('input', renderSidebar);
+    els.sidebarBody.addEventListener('click', (e) => {
+      const tabItem = e.target.closest('[data-sb-tab]');
+      if (tabItem) { switchTab(tabItem.dataset.sbTab); return; }
+      const recentItem = e.target.closest('[data-recent-path]');
+      if (recentItem) { openFileByPath(recentItem.dataset.recentPath); return; }
+      const olItem = e.target.closest('.outline-item');
+      if (olItem) {
+        const line = olItem.dataset.olLine;
+        const slug = olItem.dataset.olSlug;
+        const secId = olItem.dataset.olSec;
+        const nodeIdx = olItem.dataset.olNode;
+        if (isTracker() && secId) {
+          Glyph.Tracker.scrollToSection(secId);
+        } else if (isRich() && nodeIdx !== '') {
+          els.rt.querySelectorAll('h1, h2, h3')[Number(nodeIdx)]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+          if (line && !(isMd() && currentMdView() === 'preview')) {
+            Glyph.CodeEditor.jumpToLine(Number(line));
+            updateCursorPosOnly();
+          }
+          if (slug && isMd() && currentMdView() !== 'source') {
+            els.pv.querySelector('#md-' + CSS.escape(slug))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+      }
+    });
+
+    els.bannerActions.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-bact]');
+      if (!btn) return;
+      const t = curTab();
+      if (!t) return;
+      const act = btn.dataset.bact;
+      if (act === 'dismiss') {
+        t.externallyModified = false;
+        t.fileMissing = false;
+        renderBanner();
+      } else if (act === 'saveas') {
+        await saveTabAs(t);
+      } else if (act === 'reload' && t.path && global.api) {
+        const res = await global.api.readFile(t.path);
+        if (res && res.ok) {
+          t.content = t.type === 'text' ? Glyph.RichEditor.plainTextToHtml(res.file.content) : normalizeLf(res.file.content);
+          t.mtime = res.file.mtime;
+          t.saved = true;
+          t.externallyModified = false;
+          renderAll();
+          Glyph.Storage.scheduleDraft(t, S);
+          Glyph.UI.toast('Reloaded from disk', 'success');
+        }
+      }
+    });
+
+    // Editor input & cursor listeners (lightweight cursor-only updates on navigation!)
+    els.ed.addEventListener('input', handleContentEdited);
+    els.rt.addEventListener('input', handleContentEdited);
+    els.ed.addEventListener('keyup', updateCursorPosOnly);
+    els.ed.addEventListener('click', updateCursorPosOnly);
+    els.ed.addEventListener('select', updateCursorPosOnly);
+    els.rt.addEventListener('keyup', updateCursorPosOnly);
+    els.rt.addEventListener('mouseup', updateCursorPosOnly);
+
+    els.pv.addEventListener('click', async (e) => {
+      const copyBtn = e.target.closest('.md-copy-btn');
+      if (copyBtn) {
+        const code = decodeURIComponent(copyBtn.dataset.copyCode || '');
+        try {
+          await navigator.clipboard.writeText(code);
+          copyBtn.textContent = 'Copied ✓';
+          setTimeout(() => (copyBtn.textContent = 'Copy'), 1500);
+        } catch {
+          Glyph.UI.toast('Could not copy to clipboard', 'error');
+        }
+        return;
+      }
+      const link = e.target.closest('a[href]');
+      if (link) {
+        e.preventDefault();
+        const href = link.getAttribute('href') || '';
+        if (href.startsWith('#')) {
+          const targetSlug = Glyph.Syntax.slugify(href.slice(1));
+          els.pv.querySelector('#md-' + CSS.escape(targetSlug))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (/^(https?|mailto):/i.test(href)) {
+          if (global.api && global.api.openExternal) global.api.openExternal(href);
+          else global.open(href, '_blank', 'noopener');
+        }
+      }
+    });
+
+    els.pv.addEventListener('change', (e) => {
+      const cb = e.target.closest('input[type="checkbox"][data-task-idx]');
+      if (!cb || !isMd()) return;
+      const idx = Number(cb.dataset.taskIdx);
+      const t = curTab();
+      const updated = Glyph.Markdown.toggleTaskInSource(t.content, idx, cb.checked);
+      if (updated !== t.content) {
+        const prevScroll = els.ed.scrollTop;
+        const pvScroll = els.pv.scrollTop;
+        t.content = updated;
+        els.ed.value = updated;
+        Glyph.CodeEditor.syncTabContentExternal(updated);
+        els.ed.scrollTop = prevScroll;
+        t.saved = false;
+        renderTabs();
+        Glyph.CodeEditor.paint('md', Glyph.Find.getState().matches, Glyph.Find.getState().activeIdx, true);
+        Glyph.Markdown.renderToElement(updated, els.pv);
+        els.pv.scrollTop = pvScroll;
+        Glyph.Storage.scheduleDraft(t, S);
+      }
+    });
+
+    els.pv.addEventListener(
+      'scroll',
+      () => {
+        if (isSyncingScroll || !isMd() || currentMdView() !== 'split') return;
+        const maxPv = els.pv.scrollHeight - els.pv.clientHeight;
+        const maxEd = els.ed.scrollHeight - els.ed.clientHeight;
+        if (maxPv > 0 && maxEd > 0) {
+          isSyncingScroll = true;
+          els.ed.scrollTop = (els.pv.scrollTop / maxPv) * maxEd;
+          Glyph.CodeEditor.syncScroll(true);
+          requestAnimationFrame(() => (isSyncingScroll = false));
+        }
+      },
+      { passive: true }
+    );
+
+    els.splitHandle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      els.splitHandle.classList.add('dragging');
+      const rect = els.workspace.getBoundingClientRect();
+      const onMove = (mv) => {
+        const ratio = Math.max(0.2, Math.min(0.8, (mv.clientX - rect.left) / rect.width));
+        S.splitRatio = ratio;
+        els.editorPane.style.flex = `0 0 ${(ratio * 100).toFixed(2)}%`;
+        Glyph.CodeEditor.syncOverlayBox();
+      };
+      const onUp = () => {
+        els.splitHandle.classList.remove('dragging');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        Glyph.CodeEditor.updateGutter(true);
+        Glyph.Storage.scheduleMeta(S);
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+    els.splitHandle.addEventListener('dblclick', () => {
+      S.splitRatio = 0.5;
+      applyViewLayout();
+      Glyph.Storage.scheduleMeta(S);
+    });
+
+    els.sbLang.addEventListener('click', () => {
+      const html = Object.entries(Glyph.Syntax.LANGUAGES)
+        .map(
+          ([k, v]) => `
+          <button type="button" class="popover-menu-item" data-pick-lang="${k}">
+            <span style="display:flex;align-items:center;gap:8px">
+              <span class="tab-badge" style="--badge-color:${v.badgeColor}">${v.badge}</span>
+              <span>${esc(v.label)}</span>
+            </span>
+            ${curTab() && curTab().type === k ? '<span class="shortcut">✓</span>' : ''}
+          </button>`
+        )
+        .join('');
+      Glyph.UI.openPopover(els.sbLang, html, (pop, close) => {
+        pop.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-pick-lang]');
+          if (!btn) return;
+          close();
+          changeTabType(btn.dataset.pickLang);
+        });
+      });
+    });
+
+    els.sbPos.addEventListener('click', openGoToLine);
+    els.sbEol.addEventListener('click', () => {
+      const t = curTab();
+      if (!t || t.type === 'text' || t.type === 'tracker') return;
+      t.eol = t.eol === 'CRLF' ? 'LF' : 'CRLF';
+      t.saved = false;
+      updateStatsNow();
+      renderTabs();
+      Glyph.Storage.scheduleMeta(S);
+      Glyph.UI.toast(`Line endings set to ${t.eol}`, 'info');
+    });
+    els.sbZoom.addEventListener('click', () => setZoom(100));
+    els.sbDiskCheck.addEventListener('change', (e) => {
+      S.autoDisk = e.target.checked;
+      Glyph.Storage.scheduleMeta(S);
+    });
+
+    // Drag-and-drop OS files
+    let dragDepth = 0;
+    document.addEventListener('dragenter', (e) => {
+      if (draggingTabId) return;
+      if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) {
+        dragDepth++;
+        els.dropOverlay.classList.remove('hide');
+      }
+    });
+    document.addEventListener('dragover', (e) => {
+      if (draggingTabId) return;
+      if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault();
+    });
+    document.addEventListener('dragleave', () => {
+      if (dragDepth > 0) {
+        dragDepth--;
+        if (dragDepth === 0) els.dropOverlay.classList.add('hide');
+      }
+    });
+    document.addEventListener('drop', async (e) => {
+      if (draggingTabId) return;
+      dragDepth = 0;
+      els.dropOverlay.classList.add('hide');
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      const loaded = [];
+      for (const file of e.dataTransfer.files) {
+        const fp = global.api && global.api.getPathForFile ? global.api.getPathForFile(file) : '';
+        if (fp && global.api && global.api.readFile) {
+          const res = await global.api.readFile(fp);
+          if (res && res.ok) loaded.push(res.file);
+          else loaded.push({ name: file.name, error: (res && res.error) || 'Could not read file' });
+        } else {
+          loaded.push({ name: file.name, path: null, content: await file.text() });
+        }
+      }
+      ingestOpenedFiles(loaded);
+    });
+
+    document.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          setZoom((S.zoom || 100) + (e.deltaY < 0 ? 10 : -10));
+        }
+      },
+      { passive: false }
+    );
+
+    // Global Customizable Keyboard Shortcut Handler
+    const EDITOR_ONLY_ACTIONS = new Set([
+      'edit.deleteLine', 'edit.selectLine', 'edit.comment', 'edit.duplicate',
+      'format.bold', 'format.italic', 'format.underline', 'format.strike'
+    ]);
+
+    document.addEventListener('keydown', (e) => {
+      if (document.body.dataset.recordingShortcut === '1') return;
+
+      if (e.key === 'Escape' && document.body.classList.contains('zen-mode')) {
+        toggleZenMode();
+        return;
+      }
+
+      // Tracker Undo / Redo when focus is outside a text input (e.g. after deleting/moving a row or section)
+      if (isTracker() && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        const inTextInput = e.target && e.target.matches && e.target.matches('input:not([type="checkbox"]), textarea');
+        if (!inTextInput) {
+          const lk = e.key.toLowerCase();
+          if (lk === 'z' && !e.shiftKey) {
+            if (Glyph.Tracker.undo()) { e.preventDefault(); return; }
+          } else if (lk === 'y' || (lk === 'z' && e.shiftKey)) {
+            if (Glyph.Tracker.redo()) { e.preventDefault(); return; }
+          }
+        }
+      }
+
+      const matchedAction = Glyph.Shortcuts.matchEvent(e);
+      if (matchedAction) {
+        const inAuxUi = e.target && e.target.closest && e.target.closest('.modal-backdrop, .find-widget, .sidebar, .popover');
+        if (inAuxUi && EDITOR_ONLY_ACTIONS.has(matchedAction)) {
+          return;
+        }
+        const handled = runActionById(matchedAction);
+        if (handled) {
+          e.preventDefault();
+          return;
+        }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        openPalette();
+        return;
+      }
+
+      // Ctrl+1..9 quick tab jump
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const i = Number(e.key) - 1;
+        if (S.tabs[i]) {
+          e.preventDefault();
+          switchTab(S.tabs[i].id);
+        }
+      }
+    });
+
+    // Crash-safe persistence hooks
+    window.addEventListener('blur', () => {
+      captureCurrentTabCursor();
+      Glyph.Storage.flushAsync(S);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        captureCurrentTabCursor();
+        Glyph.Storage.flushAsync(S);
+      }
+    });
+    window.addEventListener('beforeunload', () => {
+      captureCurrentTabCursor();
+      Glyph.Storage.flushSync(S);
+    });
+
+    if (global.api) {
+      if (global.api.onOpenFiles) global.api.onOpenFiles((files) => ingestOpenedFiles(files));
+      if (global.api.onContextMenu) global.api.onContextMenu((params) => showEditorContextMenu(params));
+      if (global.api.onRequestFlush) {
+        global.api.onRequestFlush(() => {
+          captureCurrentTabCursor();
+          Glyph.Storage.flushForClose(S);
+        });
+      }
+    }
+
+    // Fallback contextmenu handler when running in plain browser or tests without Electron preload IPC
+    document.addEventListener('contextmenu', (e) => {
+      if (global.api && global.api.isElectron && global.api.onContextMenu) return;
+      if (e.target.closest('.tabs-scroll')) return;
+      const inEditable = Boolean(e.target.closest('#ed, #rt') || (e.target.tagName === 'INPUT' && !['checkbox', 'radio', 'color', 'date'].includes(e.target.type)));
+      const inPreview = Boolean(e.target.closest('#pv'));
+      if (!inEditable && !inPreview) return;
+      e.preventDefault();
+      showEditorContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        isEditable: inEditable,
+        selectionText: (global.getSelection() || '').toString()
+      });
+    });
+  }
+
+  /* ---------- Bootstrap ---------- */
+  async function boot() {
+    cacheDom();
+
+    // Top-left app icon: matching Glyph document + caret icon + recent files chevron
+    $('#brand-icon').innerHTML = Glyph.Icons.glyphDoc;
+    els.brandChev.innerHTML = Glyph.Icons.chevDown;
+    els.btnAddTab.innerHTML = Glyph.Icons.plus;
+    els.btnTabsList.innerHTML = Glyph.Icons.listTabs;
+    els.btnSidebar.innerHTML = Glyph.Icons.sidebar;
+    els.btnZen.innerHTML = Glyph.Icons.zen;
+    els.btnSettings.innerHTML = Glyph.Icons.settings;
+    els.btnOpen.innerHTML = Glyph.Icons.open;
+    els.btnSave.innerHTML = Glyph.Icons.save;
+    els.btnSaveAs.innerHTML = Glyph.Icons.saveAs;
+    els.btnUndo.innerHTML = Glyph.Icons.undo;
+    els.btnRedo.innerHTML = Glyph.Icons.redo;
+    els.btnHeading.innerHTML = Glyph.Icons.heading + Glyph.Icons.chevDown;
+    els.btnBold.innerHTML = Glyph.Icons.bold;
+    els.btnItalic.innerHTML = Glyph.Icons.italic;
+    els.btnUnderline.innerHTML = Glyph.Icons.underline;
+    els.btnStrike.innerHTML = Glyph.Icons.strike;
+    els.btnCode.innerHTML = Glyph.Icons.code;
+    els.btnUl.innerHTML = Glyph.Icons.ul;
+    els.btnOl.innerHTML = Glyph.Icons.ol;
+    els.btnCheck.innerHTML = Glyph.Icons.checkList;
+    els.btnPoll.innerHTML = Glyph.Icons.poll;
+    els.btnQuote.innerHTML = Glyph.Icons.quote;
+    els.btnClearFmt.innerHTML = Glyph.Icons.clearFmt;
+    els.btnComment.innerHTML = Glyph.Icons.comment;
+    els.btnFormat.innerHTML = Glyph.Icons.wand;
+    els.btnSqlSingle.innerHTML = Glyph.Icons.singleLine;
+    els.btnSyntaxPal.innerHTML = Glyph.Icons.palette;
+    els.btnAi.innerHTML = Glyph.Icons.sparkle + '<span>AI</span>';
+    els.btnWrap.innerHTML = Glyph.Icons.wrap;
+    els.btnLineNum.innerHTML = Glyph.Icons.lineNum;
+    els.btnFind.innerHTML = Glyph.Icons.search;
+    els.btnMore.innerHTML = Glyph.Icons.more;
+    $('#seg-btn-source').innerHTML = Glyph.Icons.source + '<span>Source</span>';
+    $('#seg-btn-split').innerHTML = Glyph.Icons.split + '<span>Split</span>';
+    $('#seg-btn-preview').innerHTML = Glyph.Icons.eye + '<span>Preview</span>';
+    $('#drop-icon').innerHTML = Glyph.Icons.upload;
+    els.findPrev.innerHTML = Glyph.Icons.chevUp;
+    els.findNext.innerHTML = Glyph.Icons.chevDown;
+    els.findClose.innerHTML = Glyph.Icons.close;
+    els.findToggleReplace.innerHTML = Glyph.Icons.chevRight;
+
+    Glyph.CodeEditor.init(
+      {
+        ed: els.ed,
+        hl: els.hl,
+        hlInner: els.hlInner,
+        wrapEl: els.editorWrap,
+        gutterEl: els.gutter,
+        gutterInner: els.gutterInner,
+        activeLineEl: els.activeLineBar
+      },
+      {
+        getType: () => (curTab() ? curTab().type : 'plain'),
+        getAutoClose: () => S.autoClose,
+        onSelectionChange: updateCursorPosOnly,
+        onScroll: (ed) => {
+          if (isSyncingScroll || !isMd() || currentMdView() !== 'split') return;
+          const maxEd = ed.scrollHeight - ed.clientHeight;
+          const maxPv = els.pv.scrollHeight - els.pv.clientHeight;
+          if (maxEd > 0 && maxPv > 0) {
+            isSyncingScroll = true;
+            els.pv.scrollTop = (ed.scrollTop / maxEd) * maxPv;
+            requestAnimationFrame(() => (isSyncingScroll = false));
+          }
+        }
+      }
+    );
+
+    Glyph.RichEditor.init(els.rt, {
+      onEdit: handleContentEdited,
+      onStateChange: syncRichToolbarButtons
+    });
+
+    Glyph.Tracker.init(els.trk, {
+      onEdit: handleTrackerEdited
+    });
+
+    Glyph.Find.init(
+      {
+        widget: els.findWidget,
+        query: els.findQuery,
+        replaceRow: els.findReplaceRow,
+        replace: els.findReplace,
+        count: els.findCount,
+        btnToggleReplace: els.findToggleReplace,
+        btnCase: els.findCase,
+        btnWord: els.findWord,
+        btnRegex: els.findRegex,
+        btnEscape: els.findEscape,
+        btnPrev: els.findPrev,
+        btnNext: els.findNext,
+        btnRepOne: els.findRepOne,
+        btnRepAll: els.findRepAll,
+        btnClose: els.findClose
+      },
+      {
+        isRich,
+        isTracker,
+        getRichEl: () => els.rt,
+        getTrackerEl: () => els.trk,
+        getCodeEl: () => els.ed,
+        onVisualUpdate: (hits, curIdx) => {
+          const t = curTab();
+          if (t && t.type !== 'text' && t.type !== 'tracker') {
+            Glyph.CodeEditor.paint(t.type, hits, curIdx, true);
+          }
+        },
+        onRichEdited: handleContentEdited,
+        onFocusEditor: focusEditor,
+        onToast: Glyph.UI.toast
+      }
+    );
+
+    Glyph.Storage.onStatus((status) => {
+      els.sbSessionDot.classList.toggle('saving', status === 'saving');
+      els.sbSessionText.textContent =
+        status === 'saving' ? 'Saving session…' : status === 'error' ? 'Storage warning' : 'Session saved';
+    });
+
+    Glyph.Shortcuts.onChange((custom) => {
+      S.customShortcuts = custom;
+      syncShortcutTooltips();
+      Glyph.Storage.scheduleMeta(S);
+    });
+
+    bindEvents();
+
+    const loaded = await Glyph.Storage.load();
+    if (loaded && typeof loaded === 'object') {
+      const { tabs, ...prefs } = loaded;
+      Object.assign(S, prefs);
+      // Clear legacy auto-saved #ffffff / #000000 default color so Dark=white / Light=black works cleanly
+      if (S.color && !S.colorExplicit && /^#(?:fff|ffffff|000|000000)$/i.test(String(S.color).trim())) {
+        S.color = '';
+      }
+      if (S.color) {
+        lastTextColor = S.color;
+        els.colorBar.style.background = S.color;
+      }
+      if (Array.isArray(tabs) && tabs.length) {
+        S.tabs = tabs.map((t, i) => ({
+          id: t.id || genId(),
+          name: t.name || `Untitled-${i + 1}`,
+          path: t.path || null,
+          type: Glyph.Syntax.LANGUAGES[t.type] ? t.type : 'plain',
+          content:
+            t.type === 'text' && t.diskLoaded && !/\.html?$/i.test(t.path || '')
+              ? Glyph.RichEditor.plainTextToHtml(t.content || '')
+              : t.type === 'text' && t.diskLoaded && /\.html?$/i.test(t.path || '')
+                ? (() => {
+                    const doc = new DOMParser().parseFromString(t.content || '', 'text/html');
+                    Glyph.Markdown.sanitizeDom(doc.body);
+                    return doc.body.innerHTML;
+                  })()
+                : t.content || '',
+          saved: Boolean(t.saved),
+          pinned: Boolean(t.pinned),
+          eol: t.eol || 'LF',
+          mtime: t.mtime || null,
+          view: t.view || null,
+          scrollTop: t.scrollTop || 0,
+          selStart: t.selStart || 0,
+          selEnd: t.selEnd || 0,
+          externallyModified: Boolean(t.externallyModified),
+          fileMissing: Boolean(t.fileMissing)
+        }));
+      }
+    }
+
+    Glyph.Shortcuts.loadCustom(S.customShortcuts);
+
+    if (!S.tabs.length) {
+      S.tabs.push({
+        id: genId(),
+        name: 'Untitled-1',
+        path: null,
+        type: 'plain',
+        content: '',
+        saved: true,
+        pinned: false,
+        eol: 'LF',
+        mtime: null,
+        view: null,
+        scrollTop: 0,
+        selStart: 0,
+        selEnd: 0
+      });
+      S.activeId = S.tabs[0].id;
+    } else if (
+      S.tabs.length === 1 &&
+      !S.tabs[0].path &&
+      S.tabs[0].saved &&
+      !(S.tabs[0].content || '').trim() &&
+      /^Untitled-\d+$/i.test(S.tabs[0].name || '')
+    ) {
+      // Fresh app start with a single empty untitled tab always resets cleanly to Untitled-1
+      S.tabs[0].name = 'Untitled-1';
+    }
+
+    applyThemeAndPalette();
+    renderAll();
+
+    // Pull any files passed on cold-start launch (double-click from Files / CLI) AFTER session restore
+    if (global.api && typeof global.api.takePendingFiles === 'function') {
+      try {
+        const launchFiles = await global.api.takePendingFiles();
+        if (Array.isArray(launchFiles) && launchFiles.length) {
+          ingestOpenedFiles(launchFiles);
+        }
+      } catch {}
+    }
+
+    focusEditor();
+
+    // Non-blocking silent update check on launch (only when GitHub repo is configured)
+    setTimeout(checkUpdatesSilentlyOnBoot, 4500);
+  }
+
+  Glyph.App = {
+    getState: () => S,
+    createTab,
+    createTrackerTab,
+    switchTab,
+    closeTabById,
+    closeOtherTabs,
+    reopenClosedTab,
+    changeTabType,
+    setMdView,
+    toggleTheme,
+    setWordWrap,
+    setSpellCheck,
+    openEmojiPickerAt,
+    showEditorContextMenu,
+    convertCaseString,
+    openAiRefine,
+    openAiSummary,
+    openUpdateChecker,
+    openSettings,
+    openShortcutsEditor,
+    openPalette,
+    openRecentFilesDropdown,
+    formatJsonAction,
+    formatSqlAction,
+    singleLineSqlAction,
+    formatHtmlXmlAction,
+    transformSelectionOrDoc,
+    applyTextColor,
+    runActionById
+  };
+
+  document.addEventListener('DOMContentLoaded', boot);
+})(window);

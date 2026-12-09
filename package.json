@@ -1,0 +1,54 @@
+{
+  "name": "glyph",
+  "version": "1.0.0",
+  "description": "Glyph - a modern desktop text editor",
+  "author": { "name": "Sri Ranjit M", "email": "sri@example.com" },
+  "homepage": "https://github.com/sriranjit/glyph",
+  "license": "MIT",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:linux": "electron-builder --linux",
+    "dist:linux:dir": "electron-builder --linux dir",
+    "dist:win": "electron-builder --win",
+    "dist:win:portable": "electron-builder --win portable -c.win.signAndEditExecutable=false",
+    "apt:build": "bash scripts/build-apt-repo.sh"
+  },
+  "glyphUpdate": {
+    "owner": "sriranjit",
+    "repo": "glyph"
+  },
+  "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.0.0" },
+  "build": {
+    "appId": "com.glyph.editor",
+    "productName": "Glyph",
+    "executableName": "glyph",
+    "afterPack": "build/afterPack.js",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "build/icon.png", "build/icon.svg", "package.json"],
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Utility",
+      "icon": "build/icon.png",
+      "synopsis": "Modern desktop text editor",
+      "maintainer": "Sri Ranjit M <sri@example.com>",
+      "desktop": {
+        "Name": "Glyph",
+        "Comment": "Modern desktop text, Markdown & code editor",
+        "StartupWMClass": "glyph",
+        "StartupNotify": "false"
+      }
+    },
+    "deb": {
+      "afterInstall": "build/afterInstall.sh"
+    },
+    "win": {
+      "target": ["nsis", "portable"],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

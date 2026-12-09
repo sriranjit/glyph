@@ -1,0 +1,1689 @@
+'use strict';
+
+(function (global) {
+  const Glyph = (global.Glyph = global.Glyph || {});
+
+  let ed = null;
+  let hl = null;
+  let hlInner = null;
+  let wrapEl = null;
+  let gutterEl = null;
+  let gutterInner = null;
+  let activeLineEl = null;
+  let mirrorEl = null;
+  let opts = {};
+
+  // Performance & viewport virtualization state
+  let paintRaf = 0;
+  let paintTimer = 0;
+  let pendingPaintArgs = null;
+  let scrollRaf = 0;
+  let lastOverlayMode = false;
+
+  // Cached line geometry for O(1) cursor/gutter updates (zero substring allocations on keystroke!)
+  let cachedText = '';
+  let cachedLineStarts = [0];
+  let cachedLineCount = 1;
+  let lastOverlayLineCount = -1;
+  let cachedWrapHeights = null;
+  let cachedWrapTops = null;
+  let cachedWrapWidth = -1;
+  let cachedCharWidth = 0;
+  let cachedFontKey = '';
+  let cachedLineHeight = 0;
+  let cachedPadTop = 0;
+  let cachedClientHeight = 700;
+  let cachedScrollTop = 0;
+  let cachedScrollLeft = 0;
+  let lastSbWidth = -1;
+  let lastGutterElWidth = -1;
+  let renderedStartY = 0;
+  let gutterStartY = 0;
+  let lastRenderedGutterSig = '';
+  let lastRenderedWindowSig = '';
+
+  // Fast per-tab delta Undo/Redo history (instant even on multi-MB files & survives tab switches!)
+  const tabHistories = new Map();
+  let activeTabId = '__default__';
+  let isApplyingHistory = false;
+  let pendingBeforeInput = null;
+  let isTripleClickSelecting = false;
+  let gutterAnchorLine = -1;
+  let lineSelAnchor = -1;
+  let lineSelFocus = -1;
+
+  const VIEWPORT_THRESHOLD_LINES = 200;
+  const LARGE_FILE_CHARS = 35000;
+  const WRAP_MEASURE_MAX_LINES = 600;
+  const WRAP_MEASURE_MAX_CHARS = 60000;
+  const WRAPPED_OVERLAY_MAX_CHARS = 150000;
+  const BUFFER_LINES = 35;
+  const MAX_UNDO_ENTRIES = 250;
+  const MAX_UNDO_BYTES = 30000000;
+  const COALESCE_MS = 450;
+
+  function getHistory(tabId = activeTabId) {
+    let h = tabHistories.get(tabId);
+    if (!h) {
+      h = {
+        undo: [],
+        redo: [],
+        lastVal: ed ? ed.value : '',
+        lastSelStart: ed ? ed.selectionStart || 0 : 0,
+        lastSelEnd: ed ? ed.selectionEnd || 0 : 0,
+        totalBytes: 0
+      };
+      tabHistories.set(tabId, h);
+    }
+    return h;
+  }
+
+  function trimHistoryBytes(h) {
+    while (h.undo.length > MAX_UNDO_ENTRIES || (h.undo.length > 8 && h.totalBytes > MAX_UNDO_BYTES)) {
+      const dropped = h.undo.shift();
+      if (dropped) h.totalBytes -= (dropped.oldText.length + dropped.newText.length);
+    }
+    if (h.totalBytes < 0) h.totalBytes = 0;
+  }
+
+  function pushUndoEntry(h, start, oldText, newText, selBefore, selAfter, allowCoalesce) {
+    if (oldText === newText) return;
+    const now = Date.now();
+    const prev = h.undo.length ? h.undo[h.undo.length - 1] : null;
+    if (allowCoalesce && prev && now - prev.ts <= COALESCE_MS) {
+      // Coalesce consecutive single-character typing on the same line
+      if (
+        prev.oldText === '' &&
+        oldText === '' &&
+        newText.length === 1 &&
+        newText !== '\n' &&
+        prev.newText.length < 64 &&
+        prev.start + prev.newText.length === start &&
+        !(prev.newText.endsWith(' ') && newText !== ' ')
+      ) {
+        prev.newText += newText;
+        prev.selAfter = selAfter;
+        prev.ts = now;
+        h.totalBytes += newText.length;
+        h.redo.length = 0;
+        return;
+      }
+      // Coalesce consecutive single-character backspaces
+      if (
+        prev.newText === '' &&
+        newText === '' &&
+        oldText.length === 1 &&
+        oldText !== '\n' &&
+        prev.oldText.length < 64 &&
+        start + 1 === prev.start
+      ) {
+        prev.start = start;
+        prev.oldText = oldText + prev.oldText;
+        prev.selAfter = selAfter;
+        prev.ts = now;
+        h.totalBytes += oldText.length;
+        h.redo.length = 0;
+        return;
+      }
+    }
+    h.undo.push({
+      start,
+      oldText,
+      newText,
+      selBefore,
+      selAfter,
+      ts: now
+    });
+    h.totalBytes += oldText.length + newText.length;
+    h.redo.length = 0;
+    trimHistoryBytes(h);
+  }
+
+  function computeMinimalDelta(oldStr, newStr, hint) {
+    const oldLen = oldStr.length;
+    const newLen = newStr.length;
+
+    // O(edit size) fast path using beforeinput selection bounds (instant on 10MB files!)
+    if (hint && typeof hint.start === 'number' && typeof hint.end === 'number') {
+      const hs = Math.max(0, Math.min(hint.start, oldLen));
+      const he = Math.max(hs, Math.min(hint.end, oldLen));
+      const diff = newLen - oldLen;
+      const it = hint.inputType || '';
+
+      if (it === 'deleteContentBackward' && hs === he && diff < 0) {
+        const delStart = Math.max(0, hs + diff);
+        const delEnd = hs;
+        if (
+          (delStart === 0 || oldStr.charCodeAt(delStart - 1) === newStr.charCodeAt(delStart - 1)) &&
+          (delEnd === oldLen || oldStr.charCodeAt(delEnd) === newStr.charCodeAt(delStart))
+        ) {
+          return { start: delStart, oldText: oldStr.slice(delStart, delEnd), newText: '' };
+        }
+      } else if (it === 'deleteContentForward' && hs === he && diff < 0) {
+        const delEnd = Math.min(oldLen, hs - diff);
+        if (
+          (hs === 0 || oldStr.charCodeAt(hs - 1) === newStr.charCodeAt(hs - 1)) &&
+          (delEnd === oldLen || oldStr.charCodeAt(delEnd) === newStr.charCodeAt(hs))
+        ) {
+          return { start: hs, oldText: oldStr.slice(hs, delEnd), newText: '' };
+        }
+      } else {
+        const insLen = diff + (he - hs);
+        if (insLen >= 0 && hs + insLen <= newLen) {
+          const leftOk = hs === 0 || oldStr.charCodeAt(hs - 1) === newStr.charCodeAt(hs - 1);
+          const rightOk = he === oldLen || oldStr.charCodeAt(he) === newStr.charCodeAt(hs + insLen);
+          const tailOk = oldLen - he === 0 || oldStr.charCodeAt(oldLen - 1) === newStr.charCodeAt(newLen - 1);
+          if (leftOk && rightOk && tailOk) {
+            return {
+              start: hs,
+              oldText: oldStr.slice(hs, he),
+              newText: newStr.slice(hs, hs + insLen)
+            };
+          }
+        }
+      }
+    }
+
+    // Exact common-prefix / common-suffix fallback
+    let start = 0;
+    const minLen = Math.min(oldLen, newLen);
+    while (start < minLen && oldStr.charCodeAt(start) === newStr.charCodeAt(start)) start++;
+    let oldEnd = oldLen;
+    let newEnd = newLen;
+    while (oldEnd > start && newEnd > start && oldStr.charCodeAt(oldEnd - 1) === newStr.charCodeAt(newEnd - 1)) {
+      oldEnd--;
+      newEnd--;
+    }
+    return {
+      start,
+      oldText: oldStr.slice(start, oldEnd),
+      newText: newStr.slice(start, newEnd)
+    };
+  }
+
+  function recordNativeInput() {
+    if (!ed || isApplyingHistory) return;
+    const h = getHistory();
+    const curVal = ed.value;
+    if (curVal === h.lastVal) {
+      pendingBeforeInput = null;
+      return;
+    }
+    const hint = pendingBeforeInput;
+    pendingBeforeInput = null;
+    const delta = computeMinimalDelta(h.lastVal, curVal, hint);
+    const selBefore = hint ? [hint.start, hint.end] : [h.lastSelStart, h.lastSelEnd];
+    const selAfter = [ed.selectionStart || 0, ed.selectionEnd || 0];
+    pushUndoEntry(h, delta.start, delta.oldText, delta.newText, selBefore, selAfter, true);
+    h.lastVal = curVal;
+    h.lastSelStart = selAfter[0];
+    h.lastSelEnd = selAfter[1];
+  }
+
+  function setActiveTab(tabId, content, selStart = 0, selEnd = 0, scrollTop = 0) {
+    activeTabId = tabId || '__default__';
+    const text = typeof content === 'string' ? content : '';
+    cachedScrollTop = scrollTop || 0;
+    cachedScrollLeft = 0;
+    if (ed) {
+      isApplyingHistory = true;
+      ed.value = text;
+      const maxPos = text.length;
+      const s = Math.max(0, Math.min(selStart || 0, maxPos));
+      const e = Math.max(s, Math.min(selEnd || s, maxPos));
+      ed.setSelectionRange(s, e);
+      if (scrollTop > 0) {
+        requestAnimationFrame(() => {
+          if (ed) ed.scrollTop = scrollTop;
+        });
+      }
+      isApplyingHistory = false;
+      const h = getHistory(activeTabId);
+      if (h.lastVal !== text) {
+        h.undo.length = 0;
+        h.redo.length = 0;
+        h.totalBytes = 0;
+        h.lastVal = text;
+      }
+      h.lastSelStart = s;
+      h.lastSelEnd = e;
+    }
+  }
+
+  function syncTabContentExternal(content) {
+    const text = typeof content === 'string' ? content : '';
+    const h = getHistory();
+    if (h.lastVal !== text) {
+      const sel = ed ? [ed.selectionStart || 0, ed.selectionEnd || 0] : [0, 0];
+      const delta = computeMinimalDelta(h.lastVal, text, null);
+      pushUndoEntry(h, delta.start, delta.oldText, delta.newText, [h.lastSelStart, h.lastSelEnd], sel, false);
+      h.lastVal = text;
+      h.lastSelStart = sel[0];
+      h.lastSelEnd = sel[1];
+    }
+  }
+
+  function clearTabHistory(tabId) {
+    if (tabId) tabHistories.delete(tabId);
+  }
+
+  function applyHistoryEntry(entry, isUndo) {
+    if (!ed || !entry) return false;
+    const h = getHistory();
+    const curVal = ed.value;
+    const replaceStart = entry.start;
+    const expectedOld = isUndo ? entry.newText : entry.oldText;
+    const nextText = isUndo ? entry.oldText : entry.newText;
+    const replaceEnd = replaceStart + expectedOld.length;
+    const targetSel = isUndo ? entry.selBefore : entry.selAfter;
+
+    isApplyingHistory = true;
+    try {
+      if (replaceStart === 0 && replaceEnd === curVal.length) {
+        ed.value = nextText;
+      } else if (replaceEnd <= curVal.length) {
+        ed.setRangeText(nextText, replaceStart, replaceEnd, 'preserve');
+      } else {
+        // Fallback safety
+        ed.value = curVal.slice(0, replaceStart) + nextText + curVal.slice(Math.min(replaceEnd, curVal.length));
+      }
+      const maxPos = ed.value.length;
+      const s = Math.max(0, Math.min(targetSel[0] || 0, maxPos));
+      const e = Math.max(0, Math.min(targetSel[1] || 0, maxPos));
+      ed.setSelectionRange(s, e);
+      if (document.activeElement !== ed) {
+        if (maxPos > 100000) requestAnimationFrame(() => ed && ed.focus({ preventScroll: true }));
+        else ed.focus({ preventScroll: true });
+      }
+      h.lastVal = ed.value;
+      h.lastSelStart = s;
+      h.lastSelEnd = e;
+      rebuildLineIndex(ed.value);
+      scrollOffsetIntoViewIfNeeded(s);
+      ed.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      isApplyingHistory = false;
+    }
+    updateCursorVisuals();
+    return true;
+  }
+
+  function undo() {
+    if (!ed) return false;
+    const h = getHistory();
+    if (!h.undo.length) return false;
+    const entry = h.undo.pop();
+    h.totalBytes = Math.max(0, h.totalBytes - (entry.oldText.length + entry.newText.length));
+    h.redo.push(entry);
+    return applyHistoryEntry(entry, true);
+  }
+
+  function redo() {
+    if (!ed) return false;
+    const h = getHistory();
+    if (!h.redo.length) return false;
+    const entry = h.redo.pop();
+    h.undo.push(entry);
+    h.totalBytes += entry.oldText.length + entry.newText.length;
+    return applyHistoryEntry(entry, false);
+  }
+
+  function init(elements, callbacks) {
+    ed = elements.ed;
+    hl = elements.hl;
+    hlInner = elements.hlInner;
+    wrapEl = elements.wrapEl;
+    gutterEl = elements.gutterEl;
+    gutterInner = elements.gutterInner;
+    activeLineEl = elements.activeLineEl;
+    opts = callbacks || {};
+
+    ed.addEventListener('beforeinput', (e) => {
+      if (isApplyingHistory) return;
+      pendingBeforeInput = {
+        start: ed.selectionStart || 0,
+        end: ed.selectionEnd || 0,
+        inputType: e.inputType || ''
+      };
+    });
+    ed.addEventListener('input', recordNativeInput);
+    ed.addEventListener('scroll', onScroll, { passive: true });
+    ed.addEventListener('keydown', onKeyDown);
+    ed.addEventListener('keyup', () => {
+      const h = getHistory();
+      h.lastSelStart = ed.selectionStart || 0;
+      h.lastSelEnd = ed.selectionEnd || 0;
+      updateCursorVisuals();
+    });
+
+    // Issue 10: Triple-click selects whole line cleanly WITHOUT trailing \n
+    const trimTrailingNewline = () => {
+      if (!ed) return;
+      const s = ed.selectionStart;
+      const end = ed.selectionEnd;
+      if (end > s && ed.value.charCodeAt(end - 1) === 10) {
+        ed.setSelectionRange(s, end - 1);
+        updateCursorVisuals();
+        if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+      }
+    };
+
+    ed.addEventListener('mousedown', (e) => {
+      lineSelAnchor = -1;
+      lineSelFocus = -1;
+      isTripleClickSelecting = e.detail === 3;
+      if (isTripleClickSelecting) {
+        queueMicrotask(trimTrailingNewline);
+      }
+    });
+
+    ed.addEventListener('mouseup', (e) => {
+      if (e.detail === 3 || isTripleClickSelecting) {
+        isTripleClickSelecting = false;
+        trimTrailingNewline();
+      }
+      const h = getHistory();
+      h.lastSelStart = ed.selectionStart || 0;
+      h.lastSelEnd = ed.selectionEnd || 0;
+    });
+
+    ed.addEventListener('click', (e) => {
+      // Ctrl+Click on URLs opens them in default browser
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        const url = getUrlAtCursor();
+        if (url) {
+          e.preventDefault();
+          if (global.api && global.api.openExternal) global.api.openExternal(url);
+          else global.open(url, '_blank', 'noopener');
+          return;
+        }
+      }
+      updateCursorVisuals();
+    });
+    ed.addEventListener('select', updateCursorVisuals);
+
+    // Issue 2: Fallback URL paste when clipboard provides text/uri-list without text/plain
+    ed.addEventListener('paste', (e) => {
+      const cd = e.clipboardData || global.clipboardData;
+      if (!cd) return;
+      const plain = cd.getData('text/plain');
+      if (!plain) {
+        const uriList = (cd.getData('text/uri-list') || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l && !l.startsWith('#'))
+          .join('\n');
+        if (uriList) {
+          e.preventDefault();
+          const s = ed.selectionStart || 0;
+          const end = ed.selectionEnd || 0;
+          replaceRange(s, end, uriList, s + uriList.length, s + uriList.length);
+        }
+      }
+    });
+
+    // Click line number in gutter to select that exact line (without trailing \n)
+    if (gutterEl) {
+      gutterEl.addEventListener('mousedown', (e) => {
+        const lnEl = e.target.closest('.gutter-ln');
+        if (!lnEl || !ed) return;
+        e.preventDefault();
+        rebuildLineIndex(ed.value);
+        const lineIdx = Number(lnEl.dataset.ln);
+        if (Number.isNaN(lineIdx) || lineIdx < 0 || lineIdx >= cachedLineCount) return;
+
+        let fromLine = lineIdx;
+        let toLine = lineIdx;
+        if (e.shiftKey && gutterAnchorLine >= 0 && gutterAnchorLine < cachedLineCount) {
+          fromLine = Math.min(gutterAnchorLine, lineIdx);
+          toLine = Math.max(gutterAnchorLine, lineIdx);
+        } else {
+          gutterAnchorLine = lineIdx;
+        }
+        const s = cachedLineStarts[fromLine];
+        const end = toLine + 1 < cachedLineCount ? cachedLineStarts[toLine + 1] - 1 : ed.value.length;
+        ed.focus();
+        ed.setSelectionRange(s, end);
+        updateCursorVisuals();
+        if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+      });
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      let resizeRaf = 0;
+      const ro = new ResizeObserver((entries) => {
+        if (entries && entries[0] && entries[0].contentRect) {
+          cachedClientHeight = entries[0].contentRect.height || cachedClientHeight;
+        }
+        if (resizeRaf) cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = 0;
+          syncOverlayBox();
+          cachedClientHeight = ed.clientHeight || cachedClientHeight;
+          cachedWrapWidth = -1;
+          cachedWrapHeights = null;
+          cachedWrapTops = null;
+          cachedLineHeight = 0;
+          cachedPadTop = 0;
+          lastRenderedGutterSig = '';
+          lastRenderedWindowSig = '';
+          if (pendingPaintArgs) {
+            paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, true);
+          } else {
+            updateGutter(true);
+            updateActiveLine();
+          }
+        });
+      });
+      ro.observe(ed);
+    }
+  }
+
+  function rebuildLineIndex(val) {
+    if (val === cachedText) return;
+    cachedText = val;
+    const starts = [0];
+    let pos = 0;
+    let idx;
+    while ((idx = val.indexOf('\n', pos)) !== -1) {
+      starts.push(idx + 1);
+      pos = idx + 1;
+    }
+    cachedLineStarts = starts;
+    cachedLineCount = starts.length;
+    cachedWrapHeights = null;
+    cachedWrapTops = null;
+  }
+
+  function getLineLength(i) {
+    const start = cachedLineStarts[i];
+    const end = i + 1 < cachedLineCount ? cachedLineStarts[i + 1] - 1 : cachedText.length;
+    return Math.max(0, end - start);
+  }
+
+  /** Fast O(log N) binary search for line index at character offset (zero allocations!) */
+  function getLineIndexAt(offset) {
+    const starts = cachedLineStarts;
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] <= offset) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return Math.max(0, hi);
+  }
+
+  function getUrlAtCursor() {
+    if (!ed) return '';
+    const v = ed.value;
+    const pos = ed.selectionStart || 0;
+    const ls = v.lastIndexOf('\n', pos - 1) + 1;
+    let le = v.indexOf('\n', pos);
+    if (le < 0) le = v.length;
+    const line = v.slice(ls, le);
+    const col = pos - ls;
+    const urlRe = /https?:\/\/[^\s<>"'`)\]]+/gi;
+    let m;
+    while ((m = urlRe.exec(line)) !== null) {
+      if (col >= m.index && col <= m.index + m[0].length) {
+        return m[0].replace(/[.,;:!?]+$/, '');
+      }
+    }
+    return '';
+  }
+
+  function getLineCount() {
+    if (!ed) return 1;
+    rebuildLineIndex(ed.value);
+    return cachedLineCount;
+  }
+
+  function getLineStart(lineIdx) {
+    if (!ed) return 0;
+    rebuildLineIndex(ed.value);
+    const clamped = Math.max(0, Math.min(lineIdx, cachedLineCount - 1));
+    return cachedLineStarts[clamped] || 0;
+  }
+
+  function getCursorLineCol() {
+    if (!ed) return { line: 1, col: 1, lineCount: 1 };
+    rebuildLineIndex(ed.value);
+    const pos = ed.selectionStart || 0;
+    const idx = getLineIndexAt(pos);
+    return {
+      line: idx + 1,
+      col: pos - cachedLineStarts[idx] + 1,
+      lineCount: cachedLineCount
+    };
+  }
+
+  /**
+   * Keep syntax overlay width 100% pixel-identical to textarea clientWidth
+   * so wrapped lines never drift when a scrollbar appears or resizes.
+   */
+  function syncOverlayBox() {
+    if (!ed || !hl) return;
+    const sbWidth = Math.max(0, ed.offsetWidth - ed.clientWidth);
+    if (sbWidth !== lastSbWidth) {
+      lastSbWidth = sbWidth;
+      hl.style.right = sbWidth + 'px';
+    }
+  }
+
+  function getLineHeightPx(force = false) {
+    if (!ed) return 25;
+    if (!force && cachedLineHeight > 0) return cachedLineHeight;
+    const cs = getComputedStyle(ed);
+    const lh = parseFloat(cs.lineHeight);
+    cachedLineHeight = !Number.isNaN(lh) && lh > 0 ? lh : parseFloat(cs.fontSize || '15') * 1.65;
+    return cachedLineHeight;
+  }
+
+  function getPaddingTopPx(force = false) {
+    if (!ed) return 10;
+    if (!force && cachedPadTop > 0) return cachedPadTop;
+    cachedPadTop = parseFloat(getComputedStyle(ed).paddingTop) || 10;
+    return cachedPadTop;
+  }
+
+  function syncScrollFromDom() {
+    if (!ed) return;
+    cachedScrollTop = ed.scrollTop;
+    cachedScrollLeft = ed.scrollLeft;
+    cachedClientHeight = ed.clientHeight || cachedClientHeight;
+  }
+
+  function invalidateMetrics() {
+    cachedLineHeight = 0;
+    cachedPadTop = 0;
+    cachedFontKey = '';
+    cachedCharWidth = 0;
+    cachedWrapWidth = -1;
+    cachedWrapHeights = null;
+    cachedWrapTops = null;
+    lastRenderedGutterSig = '';
+    lastRenderedWindowSig = '';
+    if (ed && ed.value.length <= LARGE_FILE_CHARS) {
+      syncScrollFromDom();
+    }
+  }
+
+  function ensureMirror() {
+    if (mirrorEl) return mirrorEl;
+    mirrorEl = document.createElement('div');
+    mirrorEl.style.cssText =
+      'position:fixed;top:-99999px;left:-99999px;visibility:hidden;pointer-events:none;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;box-sizing:border-box;';
+    document.body.appendChild(mirrorEl);
+    return mirrorEl;
+  }
+
+  function measureCharWidth(cs) {
+    const key = cs.fontFamily + '|' + cs.fontSize;
+    if (key === cachedFontKey && cachedCharWidth > 0) return cachedCharWidth;
+    const m = ensureMirror();
+    m.style.fontFamily = cs.fontFamily;
+    m.style.fontSize = cs.fontSize;
+    m.style.lineHeight = cs.lineHeight;
+    m.style.width = 'auto';
+    m.style.whiteSpace = 'pre';
+    m.textContent = 'MMMMMMMMMM';
+    const w = m.getBoundingClientRect().width / 10;
+    m.style.whiteSpace = 'pre-wrap';
+    cachedFontKey = key;
+    cachedCharWidth = w > 2 ? w : parseFloat(cs.fontSize || '15') * 0.62;
+    return cachedCharWidth;
+  }
+
+  function computeWrappedHeightsIfNeeded() {
+    const isWrap = wrapEl && wrapEl.classList.contains('word-wrap');
+    if (!isWrap || cachedLineCount > WRAP_MEASURE_MAX_LINES || cachedText.length > WRAP_MEASURE_MAX_CHARS) {
+      cachedWrapHeights = null;
+      cachedWrapTops = null;
+      return false;
+    }
+
+    const cs = getComputedStyle(ed);
+    const padL = parseFloat(cs.paddingLeft) || 12;
+    const padR = parseFloat(cs.paddingRight) || 16;
+    const innerW = Math.max(40, ed.clientWidth - padL - padR);
+    if (cachedWrapHeights && Math.abs(innerW - cachedWrapWidth) <= 1) {
+      return true;
+    }
+
+    const lh = getLineHeightPx();
+    const cw = measureCharWidth(cs);
+    const safeCols = Math.max(8, Math.floor((innerW / cw) * 0.82));
+    const longIndices = [];
+    for (let i = 0; i < cachedLineCount; i++) {
+      if (getLineLength(i) > safeCols) longIndices.push(i);
+    }
+
+    const heights = new Float32Array(cachedLineCount);
+    heights.fill(lh);
+
+    if (longIndices.length > 0) {
+      const m = ensureMirror();
+      m.style.fontFamily = cs.fontFamily;
+      m.style.fontSize = cs.fontSize;
+      m.style.lineHeight = cs.lineHeight;
+      m.style.tabSize = cs.tabSize;
+      m.style.width = innerW + 'px';
+
+      let mHtml = '';
+      for (let k = 0; k < longIndices.length; k++) {
+        const li = longIndices[k];
+        const s = cachedLineStarts[li];
+        const e = li + 1 < cachedLineCount ? cachedLineStarts[li + 1] - 1 : cachedText.length;
+        mHtml += '<div>' + Glyph.Syntax.escHtml(cachedText.slice(s, e)) + '</div>';
+      }
+      m.innerHTML = mHtml;
+      const children = m.children;
+      for (let k = 0; k < longIndices.length; k++) {
+        const h = children[k] ? children[k].offsetHeight : lh;
+        heights[longIndices[k]] = Math.max(lh, h);
+      }
+    }
+
+    const tops = new Float32Array(cachedLineCount);
+    let y = 0;
+    for (let i = 0; i < cachedLineCount; i++) {
+      tops[i] = y;
+      y += heights[i];
+    }
+
+    cachedWrapHeights = heights;
+    cachedWrapTops = tops;
+    cachedWrapWidth = innerW;
+    return true;
+  }
+
+  /** Viewport-windowed gutter rendering: fast O(visibleLines) even for 50,000+ lines! */
+  function updateGutter(force = false) {
+    if (!gutterEl || !gutterInner || !ed) return;
+    if (gutterEl.classList.contains('hide')) return;
+
+    rebuildLineIndex(ed.value);
+    const lineCount = cachedLineCount;
+    const curLine = getLineIndexAt(ed.selectionStart || 0);
+    const lh = getLineHeightPx();
+
+    // Auto-size gutter width only when digit count changes
+    const digits = Math.max(2, String(lineCount).length);
+    const desiredW = Math.round(Math.max(40, digits * 8.5 + 20));
+    if (desiredW !== lastGutterElWidth) {
+      lastGutterElWidth = desiredW;
+      gutterEl.style.width = desiredW + 'px';
+    }
+
+    const hasWrap = computeWrappedHeightsIfNeeded();
+
+    if (hasWrap && cachedWrapHeights && cachedWrapTops) {
+      // Viewport-windowed even with wrap!
+      const scrollTop = cachedScrollTop;
+      const viewBottom = scrollTop + cachedClientHeight + 200;
+      const viewTop = Math.max(0, scrollTop - 200);
+      let start = 0;
+      while (start < lineCount - 1 && cachedWrapTops[start] + cachedWrapHeights[start] < viewTop) start++;
+      let end = start;
+      while (end < lineCount && cachedWrapTops[end] < viewBottom) end++;
+
+      const sig = `W:${lineCount}:${start}:${end}:${cachedWrapWidth}`;
+      gutterStartY = cachedWrapTops[start] || 0;
+      if (force || sig !== lastRenderedGutterSig) {
+        gutterInner.style.paddingTop = '';
+        gutterInner.style.height = '';
+        let html = '';
+        for (let i = start; i < end; i++) {
+          html += `<div class="gutter-ln${i === curLine ? ' current' : ''}" data-ln="${i}" style="height:${cachedWrapHeights[i]}px">${i + 1}</div>`;
+        }
+        gutterInner.innerHTML = html;
+        lastRenderedGutterSig = sig;
+      } else {
+        highlightCurrentGutterLine(curLine);
+      }
+      gutterInner.style.transform = `translateY(${gutterStartY - scrollTop}px)`;
+      return;
+    }
+
+    // Fixed-height virtualized gutter (O(visibleLines) + tiny ~2,500px layer, ZERO forced layout reads!)
+    const visCount = Math.ceil((cachedClientHeight || 700) / lh);
+    const start = Math.max(0, Math.floor(cachedScrollTop / lh) - BUFFER_LINES);
+    const end = Math.min(lineCount, start + visCount + BUFFER_LINES * 2);
+
+    const sig = `F:${lineCount}:${start}:${end}:${lh.toFixed(1)}`;
+    gutterStartY = start * lh;
+    if (force || sig !== lastRenderedGutterSig) {
+      gutterInner.style.paddingTop = '';
+      gutterInner.style.height = '';
+      let html = '';
+      for (let i = start; i < end; i++) {
+        html += `<div class="gutter-ln${i === curLine ? ' current' : ''}" data-ln="${i}" style="height:${lh}px">${i + 1}</div>`;
+      }
+      gutterInner.innerHTML = html;
+      lastRenderedGutterSig = sig;
+    } else {
+      highlightCurrentGutterLine(curLine);
+    }
+    gutterInner.style.transform = `translateY(${gutterStartY - cachedScrollTop}px)`;
+  }
+
+  function highlightCurrentGutterLine(curLine) {
+    if (!gutterInner) return;
+    const prev = gutterInner.querySelector('.gutter-ln.current');
+    if (prev) {
+      if (Number(prev.dataset.ln) === curLine) return;
+      prev.classList.remove('current');
+    }
+    const next = gutterInner.querySelector(`.gutter-ln[data-ln="${curLine}"]`);
+    if (next) next.classList.add('current');
+  }
+
+  function updateActiveLine() {
+    if (!activeLineEl || !ed || !wrapEl.classList.contains('code-mode')) return;
+    rebuildLineIndex(ed.value);
+    const curLine = getLineIndexAt(ed.selectionStart || 0);
+    const padTop = getPaddingTopPx();
+    const lh = getLineHeightPx();
+
+    if (cachedWrapTops && cachedWrapHeights && curLine < cachedWrapTops.length) {
+      activeLineEl.style.top = (padTop + cachedWrapTops[curLine] - cachedScrollTop) + 'px';
+      activeLineEl.style.height = cachedWrapHeights[curLine] + 'px';
+    } else {
+      activeLineEl.style.top = (padTop + curLine * lh - cachedScrollTop) + 'px';
+      activeLineEl.style.height = lh + 'px';
+    }
+  }
+
+  function updateCursorVisuals() {
+    if (!ed) return;
+    rebuildLineIndex(ed.value);
+    if (gutterEl && !gutterEl.classList.contains('hide')) {
+      highlightCurrentGutterLine(getLineIndexAt(ed.selectionStart || 0));
+    }
+    updateActiveLine();
+  }
+
+  function syncScroll(readDom = false) {
+    if (!ed) return;
+    if (readDom) {
+      cachedScrollTop = ed.scrollTop;
+      cachedScrollLeft = ed.scrollLeft;
+    }
+    if (hlInner) {
+      hlInner.style.transform = `translate(${-cachedScrollLeft}px, ${renderedStartY - cachedScrollTop}px)`;
+    }
+    if (gutterInner) {
+      gutterInner.style.transform = `translateY(${gutterStartY - cachedScrollTop}px)`;
+    }
+    updateActiveLine();
+  }
+
+  function onScroll() {
+    syncScroll(true);
+    if (!scrollRaf) {
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        updateGutter(false);
+        if (pendingPaintArgs && canUseViewportVirtualization()) {
+          renderOverlayContent(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, false, false);
+        }
+      });
+    }
+    if (typeof opts.onScroll === 'function') {
+      opts.onScroll(ed);
+    }
+  }
+
+  function canUseViewportVirtualization() {
+    if (!ed || !wrapEl) return false;
+    const isWrap = wrapEl.classList.contains('word-wrap');
+    return !isWrap && cachedLineCount >= VIEWPORT_THRESHOLD_LINES;
+  }
+
+  /** Filter global find matches into a local slice [sliceStart, sliceEnd) */
+  function sliceFindMatches(findMatches, currentFindIdx, sliceStart, sliceEnd) {
+    if (!Array.isArray(findMatches) || !findMatches.length) {
+      return { local: null, localCur: -1 };
+    }
+    const local = [];
+    let localCur = -1;
+    // Binary search first match with end > sliceStart
+    let lo = 0, hi = findMatches.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (findMatches[mid].end <= sliceStart) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < findMatches.length; i++) {
+      const m = findMatches[i];
+      if (m.start >= sliceEnd) break;
+      const s = Math.max(0, m.start - sliceStart);
+      const e = Math.min(sliceEnd - sliceStart, m.end - sliceStart);
+      if (i === currentFindIdx) localCur = local.length;
+      local.push({ start: s, end: e });
+    }
+    return { local, localCur };
+  }
+
+  function renderOverlayContent(type, findMatches, currentFindIdx, contentChanged, checkBox = false) {
+    if (!ed || !hlInner || !wrapEl) return;
+    const val = ed.value;
+    rebuildLineIndex(val);
+
+    const hasSyntax = Glyph.Syntax.hasHighlight(type);
+    const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
+    const isWrap = wrapEl.classList.contains('word-wrap');
+    const tooLargeForWrappedOverlay = isWrap && val.length > WRAPPED_OVERLAY_MAX_CHARS;
+    const useOverlay = (hasSyntax || hasFind) && !tooLargeForWrappedOverlay;
+
+    if (useOverlay !== lastOverlayMode) {
+      wrapEl.classList.toggle('overlay-on', useOverlay);
+      lastOverlayMode = useOverlay;
+    }
+    if (!useOverlay) {
+      hlInner.style.paddingTop = '';
+      hlInner.style.minHeight = '';
+      lastOverlayLineCount = cachedLineCount;
+      return;
+    }
+
+    if (checkBox || cachedLineCount !== lastOverlayLineCount) {
+      lastOverlayLineCount = cachedLineCount;
+      if (val.length > LARGE_FILE_CHARS) {
+        requestAnimationFrame(syncOverlayBox);
+      } else {
+        syncOverlayBox();
+      }
+    }
+    const lh = getLineHeightPx();
+
+    // Fast Viewport Virtualization for large non-wrapped files (ZERO forced layout reads!)
+    if (canUseViewportVirtualization()) {
+      const lineCount = cachedLineCount;
+      const visCount = Math.ceil((cachedClientHeight || 700) / lh);
+      const startLine = Math.max(0, Math.floor(cachedScrollTop / lh) - BUFFER_LINES);
+      const endLine = Math.min(lineCount, startLine + visCount + BUFFER_LINES * 2);
+
+      const sig = `${type}:${startLine}:${endLine}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}`;
+      if (!contentChanged && sig === lastRenderedWindowSig) {
+        return;
+      }
+      lastRenderedWindowSig = sig;
+
+      const sliceStart = cachedLineStarts[startLine];
+      const sliceEnd = endLine < lineCount ? cachedLineStarts[endLine] : val.length;
+      const sliceText = val.slice(sliceStart, sliceEnd);
+      const { local, localCur } = sliceFindMatches(findMatches, currentFindIdx, sliceStart, sliceEnd);
+
+      renderedStartY = startLine * lh;
+      hlInner.style.paddingTop = '';
+      hlInner.style.minHeight = '';
+      hlInner.innerHTML = Glyph.Syntax.highlight(sliceText, type, local, localCur) + '\n ';
+      syncScroll(false);
+      return;
+    }
+
+    renderedStartY = 0;
+    hlInner.style.paddingTop = '';
+    hlInner.style.minHeight = '';
+    lastRenderedWindowSig = '';
+
+    hlInner.innerHTML = Glyph.Syntax.highlight(val, type, findMatches, currentFindIdx) + '\n ';
+    syncScroll(false);
+  }
+
+  function paintNow(type, findMatches, currentFindIdx, forceGutter = false) {
+    if (paintRaf) { cancelAnimationFrame(paintRaf); paintRaf = 0; }
+    if (paintTimer) { clearTimeout(paintTimer); paintTimer = 0; }
+    pendingPaintArgs = { type, findMatches, currentFindIdx };
+    const val = ed ? ed.value : '';
+    rebuildLineIndex(val);
+    // Avoid forced synchronous Blink layout on huge files right after ed.value mutation!
+    if (forceGutter && val.length <= LARGE_FILE_CHARS) syncScrollFromDom();
+    renderOverlayContent(type, findMatches, currentFindIdx, true, forceGutter);
+    updateGutter(forceGutter);
+    updateActiveLine();
+  }
+
+  /**
+   * Smart scheduled paint:
+   * - Small/medium docs or virtualized docs: single coalesced requestAnimationFrame (< 2ms!)
+   * - Huge wrapped docs (> 35KB): short adaptive debounce so rapid typing never drops frames!
+   */
+  function paint(type, findMatches, currentFindIdx, immediate = false) {
+    pendingPaintArgs = { type, findMatches, currentFindIdx };
+    if (immediate) {
+      paintNow(type, findMatches, currentFindIdx);
+      return;
+    }
+
+    const len = ed ? ed.value.length : 0;
+    const isWrap = wrapEl && wrapEl.classList.contains('word-wrap');
+    const needsDebounce = isWrap && len > LARGE_FILE_CHARS;
+
+    if (needsDebounce) {
+      if (paintTimer) clearTimeout(paintTimer);
+      paintTimer = setTimeout(() => {
+        paintTimer = 0;
+        if (pendingPaintArgs) {
+          paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx);
+        }
+      }, len > 120000 ? 110 : 45);
+      return;
+    }
+
+    if (!paintRaf) {
+      paintRaf = requestAnimationFrame(() => {
+        paintRaf = 0;
+        if (pendingPaintArgs) {
+          paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx);
+        }
+      });
+    }
+  }
+
+  /* ---------- Fast Undo-Safe Text Mutation Helper (Zero execCommand lag!) ---------- */
+  function replaceRange(start, end, text, selectStart, selectEnd, mutOpts) {
+    if (!ed) return;
+    const shouldFocus = !mutOpts || mutOpts.focus !== false;
+    const h = getHistory();
+    const curVal = ed.value;
+    const s = Math.max(0, Math.min(start, curVal.length));
+    const e = Math.max(s, Math.min(end, curVal.length));
+    const rep = String(text ?? '');
+    const selBefore = [ed.selectionStart || 0, ed.selectionEnd || 0];
+    const outStart = typeof selectStart === 'number' ? selectStart : s + rep.length;
+    const outEnd = typeof selectEnd === 'number' ? selectEnd : outStart;
+    const oldSlice = curVal.slice(s, e);
+
+    pushUndoEntry(h, s, oldSlice, rep, selBefore, [outStart, outEnd], false);
+
+    isApplyingHistory = true;
+    try {
+      if (shouldFocus) ed.focus();
+      if (s === 0 && e === curVal.length) {
+        ed.value = rep;
+      } else {
+        ed.setRangeText(rep, s, e, 'preserve');
+      }
+      const maxPos = ed.value.length;
+      const clampedS = Math.max(0, Math.min(outStart, maxPos));
+      const clampedE = Math.max(0, Math.min(outEnd, maxPos));
+      ed.setSelectionRange(clampedS, clampedE);
+      h.lastVal = ed.value;
+      h.lastSelStart = clampedS;
+      h.lastSelEnd = clampedE;
+      ed.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      isApplyingHistory = false;
+    }
+    updateCursorVisuals();
+  }
+
+  /** Delete current line (or all lines touched by selection) — Ctrl+D */
+  function deleteLine() {
+    if (!ed) return;
+    ed.focus();
+    const v = ed.value;
+    if (!v.length) return;
+    const selStart = ed.selectionStart || 0;
+    let selEnd = ed.selectionEnd || 0;
+    // If multi-line selection ends right at col 0 of a line, don't delete that trailing line too
+    if (selEnd > selStart && v.charCodeAt(selEnd - 1) === 10) {
+      selEnd--;
+    }
+
+    const lineStart = v.lastIndexOf('\n', selStart - 1) + 1;
+    const col = selStart - lineStart;
+    let lineEnd = v.indexOf('\n', selEnd);
+    if (lineEnd < 0) lineEnd = v.length;
+
+    let delStart = lineStart;
+    let delEnd = lineEnd;
+    let nextCaret = lineStart;
+
+    if (lineEnd < v.length && v.charCodeAt(lineEnd) === 10) {
+      // Remove line + its trailing newline
+      delEnd = lineEnd + 1;
+      const nextLineEnd = v.indexOf('\n', delEnd);
+      const nextLineLen = (nextLineEnd < 0 ? v.length : nextLineEnd) - delEnd;
+      nextCaret = lineStart + Math.min(col, nextLineLen);
+    } else if (lineStart > 0) {
+      // Last line in file: also remove preceding newline so no phantom empty line stays
+      delStart = lineStart - 1;
+      const prevLineStart = v.lastIndexOf('\n', delStart - 1) + 1;
+      const prevLineLen = delStart - prevLineStart;
+      nextCaret = prevLineStart + Math.min(col, prevLineLen);
+    } else {
+      // Only line in file
+      delStart = 0;
+      delEnd = v.length;
+      nextCaret = 0;
+    }
+
+    replaceRange(delStart, delEnd, '', nextCaret, nextCaret);
+  }
+
+  /** Select current line cleanly WITHOUT trailing \n — Ctrl+L */
+  function selectLine() {
+    if (!ed) return;
+    ed.focus();
+    const v = ed.value;
+    const s = ed.selectionStart || 0;
+    const e = ed.selectionEnd || 0;
+    const ls = v.lastIndexOf('\n', s - 1) + 1;
+    let le = v.indexOf('\n', e);
+    if (le < 0) le = v.length;
+
+    // If current line is already fully selected, extend selection to include the next line (still without trailing \n!)
+    if (s === ls && e === le && le < v.length) {
+      let nextLe = v.indexOf('\n', le + 1);
+      if (nextLe < 0) nextLe = v.length;
+      ed.setSelectionRange(ls, nextLe);
+    } else {
+      ed.setSelectionRange(ls, le);
+    }
+    updateCursorVisuals();
+    if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+  }
+
+  function wrapSelection(prefix, suffix, placeholder = 'text') {
+    ed.focus();
+    const s = ed.selectionStart;
+    const e = ed.selectionEnd;
+    const val = ed.value;
+    const sel = val.slice(s, e);
+
+    if (
+      sel &&
+      s >= prefix.length &&
+      val.slice(s - prefix.length, s) === prefix &&
+      val.slice(e, e + suffix.length) === suffix
+    ) {
+      replaceRange(s - prefix.length, e + suffix.length, sel, s - prefix.length, e - prefix.length);
+      return;
+    }
+
+    const inner = sel || placeholder;
+    replaceRange(s, e, prefix + inner + suffix, s + prefix.length, s + prefix.length + inner.length);
+  }
+
+  function toggleLineList(kind) {
+    ed.focus();
+    const v = ed.value;
+    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    let e = v.indexOf('\n', ed.selectionEnd);
+    if (e < 0) e = v.length;
+
+    const lines = v.slice(s, e).split('\n');
+    const matchRe =
+      kind === 'ul' ? /^\s*[-*+] (?!\[[ xX]\])/ :
+      kind === 'ol' ? /^\s*\d+\. / :
+      /^\s*[-*+] \[[ xX]\] /;
+    const allHave = lines.every((l) => !l.trim() || matchRe.test(l));
+    let num = 0;
+
+    const out = lines
+      .map((line) => {
+        const m = line.match(/^(\s*)(?:(?:[-*+]\s+\[[ xX]\]\s+)|(?:[-*+]\s+)|(?:\d+\.\s+))?(.*)$/);
+        const indent = m[1] || '';
+        const body = m[2] || '';
+        if (allHave) return indent + body;
+        if (kind === 'ul') return `${indent}- ${body}`;
+        if (kind === 'ol') return `${indent}${++num}. ${body}`;
+        return `${indent}- [ ] ${body}`;
+      })
+      .join('\n');
+
+    replaceRange(s, e, out, s, s + out.length);
+  }
+
+  function toggleBlockquote() {
+    ed.focus();
+    const v = ed.value;
+    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    let e = v.indexOf('\n', ed.selectionEnd);
+    if (e < 0) e = v.length;
+    const lines = v.slice(s, e).split('\n');
+    const allQuoted = lines.every((l) => /^\s*>\s?/.test(l));
+    const out = lines
+      .map((l) => (allQuoted ? l.replace(/^(\s*)>\s?/, '$1') : '> ' + l))
+      .join('\n');
+    replaceRange(s, e, out, s, s + out.length);
+  }
+
+  function setHeadingPrefix(level) {
+    ed.focus();
+    const v = ed.value;
+    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    let e = v.indexOf('\n', ed.selectionEnd);
+    if (e < 0) e = v.length;
+    const line = v.slice(s, e);
+    const cleaned = line.replace(/^#{1,6}\s+/, '');
+    const out = level > 0 ? '#'.repeat(level) + ' ' + cleaned : cleaned;
+    replaceRange(s, e, out, s + out.length, s + out.length);
+  }
+
+  function toggleComment(type) {
+    const lang = Glyph.Syntax.LANGUAGES[type];
+    const token = lang && lang.comment;
+    if (!token) return;
+    ed.focus();
+    const v = ed.value;
+    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    let e = v.indexOf('\n', ed.selectionEnd);
+    if (e < 0) e = v.length;
+    const lines = v.slice(s, e).split('\n');
+
+    if (token.includes(' ')) {
+      const parts = token.split(' ');
+      if (parts[1]) {
+        const open = parts[0] + ' ';
+        const close = ' ' + parts[1];
+        const block = v.slice(s, e);
+        if (block.trim().startsWith(parts[0]) && block.trim().endsWith(parts[1])) {
+          const out = block
+            .replace(new RegExp('^(\\s*)' + escapeReg(parts[0]) + '\\s?'), '$1')
+            .replace(new RegExp('\\s?' + escapeReg(parts[1]) + '(\\s*)$'), '$1');
+          replaceRange(s, e, out, s, s + out.length);
+        } else {
+          const out = open + block + close;
+          replaceRange(s, e, out, s, s + out.length);
+        }
+        return;
+      }
+    }
+
+    const rawPrefix = token.trim();
+    const prefRe = new RegExp('^(\\s*)' + escapeReg(rawPrefix) + ' ?');
+    const nonEmpty = lines.filter((l) => l.trim().length > 0);
+    const allCommented = nonEmpty.length > 0 && nonEmpty.every((l) => prefRe.test(l));
+
+    const out = lines
+      .map((l) => {
+        if (!l.trim()) return l;
+        return allCommented ? l.replace(prefRe, '$1') : l.replace(/^(\s*)/, '$1' + token);
+      })
+      .join('\n');
+    replaceRange(s, e, out, s, s + out.length);
+  }
+
+  function indentLines(outdent) {
+    ed.focus();
+    const v = ed.value;
+    const selStart = ed.selectionStart;
+    const selEnd = ed.selectionEnd;
+
+    if (!outdent && selStart === selEnd) {
+      replaceRange(selStart, selEnd, '  ', selStart + 2, selStart + 2);
+      return;
+    }
+
+    const s = v.lastIndexOf('\n', selStart - 1) + 1;
+    let e = v.indexOf('\n', selEnd);
+    if (e < 0) e = v.length;
+    if (selEnd > selStart && v[selEnd - 1] === '\n') {
+      e = selEnd - 1;
+    }
+    const lines = v.slice(s, e).split('\n');
+    const out = lines
+      .map((l) => (outdent ? l.replace(/^(?:  |\t)/, '') : '  ' + l))
+      .join('\n');
+    replaceRange(s, e, out, s, s + out.length);
+  }
+
+  function moveLines(dir) {
+    ed.focus();
+    const v = ed.value;
+    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    let e = v.indexOf('\n', ed.selectionEnd);
+    if (e < 0) e = v.length;
+
+    if (dir < 0) {
+      if (s === 0) return;
+      const prevStart = v.lastIndexOf('\n', s - 2) + 1;
+      const prevLine = v.slice(prevStart, s - 1);
+      const block = v.slice(s, e);
+      const out = block + '\n' + prevLine;
+      replaceRange(prevStart, e, out, prevStart, prevStart + block.length);
+    } else {
+      if (e >= v.length) return;
+      let nextEnd = v.indexOf('\n', e + 1);
+      if (nextEnd < 0) nextEnd = v.length;
+      const block = v.slice(s, e);
+      const nextLine = v.slice(e + 1, nextEnd);
+      const out = nextLine + '\n' + block;
+      const newStart = s + nextLine.length + 1;
+      replaceRange(s, nextEnd, out, newStart, newStart + block.length);
+    }
+  }
+
+  function duplicateSelectionOrLine() {
+    ed.focus();
+    const s = ed.selectionStart;
+    const e = ed.selectionEnd;
+    const v = ed.value;
+    if (s !== e) {
+      const sel = v.slice(s, e);
+      const startsAtLineStart = s === 0 || v[s - 1] === '\n';
+      const endsAtLineEnd = e === v.length || v[e] === '\n';
+      if (startsAtLineStart && endsAtLineEnd) {
+        replaceRange(e, e, '\n' + sel, e + 1, e + 1 + sel.length);
+      } else {
+        replaceRange(e, e, sel, e, e + sel.length);
+      }
+      return;
+    }
+    const ls = v.lastIndexOf('\n', s - 1) + 1;
+    let le = v.indexOf('\n', s);
+    if (le < 0) le = v.length;
+    const line = v.slice(ls, le);
+    replaceRange(le, le, '\n' + line, le + 1 + (s - ls), le + 1 + (s - ls));
+  }
+
+  /** Compute visual Y (relative to top of scrollable content) of any character offset, wrap-aware! */
+  function getVisualOffsetY(offset) {
+    if (!ed) return 0;
+    rebuildLineIndex(ed.value);
+    const pos = Math.max(0, Math.min(offset, ed.value.length));
+    const lineIdx = getLineIndexAt(pos);
+    const lh = getLineHeightPx();
+    const padTop = getPaddingTopPx();
+    const isWrap = wrapEl && wrapEl.classList.contains('word-wrap');
+
+    if (!isWrap) {
+      return padTop + lineIdx * lh;
+    }
+
+    // Wrap ON: try exact cached wrap tops first + sub-line offset if line wraps
+    if (cachedWrapTops && lineIdx < cachedWrapTops.length) {
+      let y = padTop + cachedWrapTops[lineIdx];
+      if (cachedWrapHeights && cachedWrapHeights[lineIdx] > lh * 1.3) {
+        const lineStart = cachedLineStarts[lineIdx];
+        if (pos > lineStart) {
+          const cs = getComputedStyle(ed);
+          const padL = parseFloat(cs.paddingLeft) || 12;
+          const padR = parseFloat(cs.paddingRight) || 16;
+          const innerW = Math.max(40, ed.clientWidth - padL - padR);
+          const m = ensureMirror();
+          m.style.fontFamily = cs.fontFamily;
+          m.style.fontSize = cs.fontSize;
+          m.style.lineHeight = cs.lineHeight;
+          m.style.tabSize = cs.tabSize;
+          m.style.width = innerW + 'px';
+          m.innerHTML = Glyph.Syntax.escHtml(ed.value.slice(lineStart, pos)) + '<span id="__glyph_m">\u200B</span>';
+          const marker = m.firstElementChild;
+          if (marker) y += marker.offsetTop;
+        }
+      }
+      return y;
+    }
+
+    // Fast O(lineIdx) zero-DOM wrap row estimate for huge wrapped files (< 0.3ms for 50,000 lines!)
+    const cs = getComputedStyle(ed);
+    const padL = parseFloat(cs.paddingLeft) || 12;
+    const padR = parseFloat(cs.paddingRight) || 16;
+    const innerW = Math.max(40, ed.clientWidth - padL - padR);
+    const cw = measureCharWidth(cs);
+    const cols = Math.max(8, Math.floor(innerW / cw));
+    let rows = 0;
+    for (let i = 0; i < lineIdx; i++) {
+      const len = getLineLength(i);
+      rows += len <= cols ? 1 : Math.ceil(len / cols);
+    }
+    const subCol = pos - cachedLineStarts[lineIdx];
+    rows += Math.floor(subCol / cols);
+    return padTop + rows * lh;
+  }
+
+  function scrollOffsetIntoViewIfNeeded(offset) {
+    if (!ed) return;
+    // Use cached scroll & viewport metrics (NEVER read ed.scrollTop/clientHeight right after mutating ed.value -> avoids 400ms forced layout!)
+    const isWrap = wrapEl && wrapEl.classList.contains('word-wrap');
+    if (isWrap && cachedText.length > WRAPPED_OVERLAY_MAX_CHARS) {
+      // On huge wrapped files, approximate row cheaply without DOM reads
+      const lineIdx = getLineIndexAt(offset);
+      const lh = getLineHeightPx();
+      const approxY = getPaddingTopPx() + lineIdx * lh;
+      const viewTop = cachedScrollTop;
+      const viewH = cachedClientHeight || 700;
+      if (approxY < viewTop + lh || approxY > viewTop + viewH - lh * 2) {
+        const nextTop = Math.max(0, approxY - viewH * 0.45);
+        cachedScrollTop = nextTop;
+        requestAnimationFrame(() => {
+          if (ed) { ed.scrollTop = nextTop; syncScroll(false); }
+        });
+      }
+      return;
+    }
+    const y = getVisualOffsetY(offset);
+    const lh = getLineHeightPx();
+    const viewTop = cachedScrollTop;
+    const viewH = cachedClientHeight || 700;
+    if (y < viewTop + lh || y > viewTop + viewH - lh * 2) {
+      const nextTop = Math.max(0, y - viewH * 0.45);
+      cachedScrollTop = nextTop;
+      requestAnimationFrame(() => {
+        if (ed) { ed.scrollTop = nextTop; syncScroll(false); }
+      });
+    }
+  }
+
+  /** Center a match or offset cleanly in the viewport (handles wrap, overlay exact mark, and horizontal scroll!) */
+  function scrollMatchToCenter(start, end, selectInTextarea = true) {
+    if (!ed) return;
+    rebuildLineIndex(ed.value);
+    if (selectInTextarea) {
+      ed.setSelectionRange(start, end);
+    }
+
+    const lh = getLineHeightPx();
+    const viewH = ed.clientHeight || cachedClientHeight || 700;
+    const isWrap = wrapEl && wrapEl.classList.contains('word-wrap');
+    let targetY = null;
+    let targetH = lh;
+
+    // 1. If overlay is rendered with the exact .fm-cur mark, read its pixel-exact Y directly!
+    if (lastOverlayMode && hlInner) {
+      const curMark = hlInner.querySelector('.fm-cur');
+      if (curMark) {
+        const markRect = curMark.getBoundingClientRect();
+        const innerRect = hlInner.getBoundingClientRect();
+        const padTop = getPaddingTopPx();
+        targetY = padTop + renderedStartY + (markRect.top - innerRect.top);
+        targetH = markRect.height || lh;
+      }
+    }
+
+    // 2. Fallback: exact wrap-aware visual Y (works even when overlay is off or virtualized!)
+    if (targetY === null) {
+      targetY = getVisualOffsetY(start);
+    }
+
+    // Center vertically in the visible editor pane
+    ed.scrollTop = Math.max(0, targetY - (viewH - targetH) / 2);
+
+    // Center horizontally when word-wrap is OFF and match is off-screen
+    if (!isWrap) {
+      const lineIdx = getLineIndexAt(start);
+      const col = start - cachedLineStarts[lineIdx];
+      const cs = getComputedStyle(ed);
+      const cw = measureCharWidth(cs);
+      const padL = parseFloat(cs.paddingLeft) || 12;
+      const x = padL + col * cw;
+      const viewW = ed.clientWidth || 800;
+      if (x < ed.scrollLeft + 24 || x > ed.scrollLeft + viewW - 60) {
+        ed.scrollLeft = Math.max(0, x - viewW * 0.4);
+      }
+    }
+
+    syncScroll(true);
+    updateGutter(false);
+    if (pendingPaintArgs && canUseViewportVirtualization()) {
+      renderOverlayContent(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, false, false);
+    }
+    updateCursorVisuals();
+  }
+
+  function jumpToLine(lineNum) {
+    if (!ed) return;
+    rebuildLineIndex(ed.value);
+    const target = Math.max(1, Math.min(Number(lineNum) || 1, cachedLineCount));
+    const offset = cachedLineStarts[target - 1] || 0;
+    ed.focus();
+    scrollMatchToCenter(offset, offset, true);
+  }
+
+  /* ---------- Smart Keydown Handling ---------- */
+  const PAIRS = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`' };
+  const CLOSERS = new Set([')', ']', '}', '"', "'", '`']);
+
+  function getWholeLineBounds(fromLine, toLine) {
+    const lo = Math.max(0, Math.min(fromLine, toLine));
+    const hi = Math.min(cachedLineCount - 1, Math.max(fromLine, toLine));
+    const start = cachedLineStarts[lo];
+    const end = hi + 1 < cachedLineCount ? cachedLineStarts[hi + 1] - 1 : ed.value.length;
+    return { start, end };
+  }
+
+  /** Whole-line selection via Ctrl+Shift+ArrowUp / Ctrl+Shift+ArrowDown (never leaves partial lines!) */
+  function selectWholeLinesByDirection(dir) {
+    if (!ed) return;
+    rebuildLineIndex(ed.value);
+    if (!cachedLineCount) return;
+
+    const s = ed.selectionStart || 0;
+    const end = ed.selectionEnd || 0;
+
+    // Check if we are continuing an active whole-line selection
+    let continuing = false;
+    if (lineSelAnchor >= 0 && lineSelFocus >= 0 && lineSelAnchor < cachedLineCount && lineSelFocus < cachedLineCount) {
+      const expected = getWholeLineBounds(lineSelAnchor, lineSelFocus);
+      if (s === expected.start && end === expected.end) {
+        continuing = true;
+      }
+    }
+
+    if (continuing) {
+      lineSelFocus = Math.max(0, Math.min(cachedLineCount - 1, lineSelFocus + dir));
+    } else {
+      const startLine = getLineIndexAt(s);
+      const endOffset = end > s && ed.value.charCodeAt(end - 1) === 10 ? end - 1 : end;
+      const endLine = getLineIndexAt(endOffset);
+      const wholeBounds = getWholeLineBounds(startLine, endLine);
+      const alreadyWhole = s === wholeBounds.start && end === wholeBounds.end && (end > s || wholeBounds.start === wholeBounds.end);
+
+      if (alreadyWhole) {
+        if (dir > 0) {
+          lineSelAnchor = startLine;
+          lineSelFocus = Math.min(cachedLineCount - 1, endLine + 1);
+        } else {
+          lineSelAnchor = endLine;
+          lineSelFocus = Math.max(0, startLine - 1);
+        }
+      } else {
+        // Snap partial / caret line selection to the FULL line(s) immediately!
+        if (dir > 0) {
+          lineSelAnchor = startLine;
+          lineSelFocus = endLine;
+        } else {
+          lineSelAnchor = endLine;
+          lineSelFocus = startLine;
+        }
+      }
+    }
+
+    const bounds = getWholeLineBounds(lineSelAnchor, lineSelFocus);
+    const direction = lineSelFocus < lineSelAnchor ? 'backward' : 'forward';
+    ed.focus();
+    ed.setSelectionRange(bounds.start, bounds.end, direction);
+    const focusOffset = lineSelFocus < lineSelAnchor ? bounds.start : bounds.end;
+    scrollOffsetIntoViewIfNeeded(focusOffset);
+    updateCursorVisuals();
+    if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+  }
+
+  function onKeyDown(e) {
+    // Ctrl+Shift+ArrowUp / ArrowDown: Whole-line selection (without partial-line cutoff or trailing \n!)
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      selectWholeLinesByDirection(e.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+
+    // Reset whole-line anchor on any other non-modifier key
+    if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) {
+      lineSelAnchor = -1;
+      lineSelFocus = -1;
+    }
+
+    // Fast per-tab Undo / Redo (zero Chromium EditCommand lag!)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+        return;
+      }
+    }
+
+    const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+    const autoClose = typeof opts.getAutoClose === 'function' ? opts.getAutoClose() : true;
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      indentLines(e.shiftKey);
+      return;
+    }
+
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      moveLines(e.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && ed.selectionStart === ed.selectionEnd) {
+      const p = ed.selectionStart;
+      const ls = ed.value.lastIndexOf('\n', p - 1) + 1;
+      const lineBefore = ed.value.slice(ls, p);
+      const nextChar = ed.value[p] || '';
+
+      if (type === 'md') {
+        const taskM = lineBefore.match(/^(\s*)([-*+])\s+\[[ xX]\]\s(.*)$/);
+        if (taskM) {
+          e.preventDefault();
+          if (!taskM[3].trim()) replaceRange(ls, p, '', ls, ls);
+          else replaceRange(p, p, `\n${taskM[1]}${taskM[2]} [ ] `, p + taskM[1].length + 7, p + taskM[1].length + 7);
+          return;
+        }
+        const listM = lineBefore.match(/^(\s*)(?:([-*+])|(\d+)\.)\s(.*)$/);
+        if (listM) {
+          e.preventDefault();
+          if (!listM[4].trim()) {
+            replaceRange(ls, p, '', ls, ls);
+          } else {
+            const marker = listM[3] ? `${Number(listM[3]) + 1}. ` : `${listM[2]} `;
+            const ins = `\n${listM[1]}${marker}`;
+            replaceRange(p, p, ins, p + ins.length, p + ins.length);
+          }
+          return;
+        }
+        const bqM = lineBefore.match(/^(\s*>\s?)(.*)$/);
+        if (bqM) {
+          e.preventDefault();
+          if (!bqM[2].trim()) replaceRange(ls, p, '', ls, ls);
+          else replaceRange(p, p, `\n${bqM[1]}`, p + bqM[1].length + 1, p + bqM[1].length + 1);
+          return;
+        }
+      }
+
+      const indentM = lineBefore.match(/^(\s+)/);
+      const baseIndent = indentM ? indentM[1] : '';
+      const trimmed = lineBefore.trimEnd();
+      const opensBlock = trimmed.endsWith('{') || (type === 'py' && trimmed.endsWith(':'));
+
+      if (opensBlock && nextChar === '}') {
+        e.preventDefault();
+        const ins = `\n${baseIndent}  \n${baseIndent}`;
+        const caret = p + 1 + baseIndent.length + 2;
+        replaceRange(p, p, ins, caret, caret);
+        return;
+      }
+      if (baseIndent || opensBlock) {
+        e.preventDefault();
+        const extra = opensBlock ? '  ' : '';
+        const ins = `\n${baseIndent}${extra}`;
+        replaceRange(p, p, ins, p + ins.length, p + ins.length);
+        return;
+      }
+    }
+
+    if (autoClose && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const s = ed.selectionStart;
+      const end = ed.selectionEnd;
+
+      if (e.key === 'Backspace' && s === end && s > 0) {
+        const prev = ed.value[s - 1];
+        const next = ed.value[s];
+        if (PAIRS[prev] && PAIRS[prev] === next) {
+          e.preventDefault();
+          replaceRange(s - 1, s + 1, '', s - 1, s - 1);
+          return;
+        }
+      }
+
+      if (CLOSERS.has(e.key) && s === end && ed.value[s] === e.key) {
+        e.preventDefault();
+        ed.setSelectionRange(s + 1, s + 1);
+        return;
+      }
+
+      if (PAIRS[e.key]) {
+        const close = PAIRS[e.key];
+        if (s !== end) {
+          e.preventDefault();
+          const sel = ed.value.slice(s, end);
+          replaceRange(s, end, e.key + sel + close, s + 1, end + 1);
+          return;
+        }
+        const prevChar = ed.value[s - 1] || '';
+        const nextChar = ed.value[s] || '';
+        if (e.key === "'" && /\w/.test(prevChar)) return;
+        if (!nextChar || /[\s)\]},;:.]/.test(nextChar)) {
+          e.preventDefault();
+          replaceRange(s, s, e.key + close, s + 1, s + 1);
+          return;
+        }
+      }
+    }
+  }
+
+  function escapeReg(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  Glyph.CodeEditor = {
+    init,
+    paint,
+    paintNow,
+    invalidateMetrics,
+    syncOverlayBox,
+    syncScroll,
+    updateGutter,
+    updateActiveLine,
+    updateCursorVisuals,
+    getCursorLineCol,
+    getLineIndexAt,
+    getLineCount,
+    getLineStart,
+    setActiveTab,
+    syncTabContentExternal,
+    clearTabHistory,
+    canUndo: () => getHistory().undo.length > 0,
+    canRedo: () => getHistory().redo.length > 0,
+    undo,
+    redo,
+    replaceRange,
+    deleteLine,
+    selectLine,
+    selectWholeLinesByDirection,
+    wrapSelection,
+    toggleLineList,
+    toggleBlockquote,
+    setHeadingPrefix,
+    toggleComment,
+    indentLines,
+    moveLines,
+    duplicateSelectionOrLine,
+    scrollMatchToCenter,
+    jumpToLine,
+    getLineHeightPx,
+    getScrollTop: () => cachedScrollTop
+  };
+})(window);

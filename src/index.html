@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-syntax="one">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glyph</title>
+  <link rel="stylesheet" href="styles/theme.css">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <!-- 1. Top Chrome & Multi-Tab Bar -->
+  <header class="topbar">
+    <button type="button" class="brand brand-btn" id="btn-recent-brand" title="Recent Saved Files">
+      <div class="brand-icon" id="brand-icon"></div>
+      <span>Glyph</span>
+      <span class="brand-chev" id="brand-chev"></span>
+    </button>
+
+    <div class="tabs-scroll" id="tabs-scroll" role="tablist"></div>
+
+    <button type="button" class="tab-add" id="btn-add-tab" title="New Tab (Ctrl+N)"></button>
+    <div class="topbar-spacer"></div>
+
+    <div class="topbar-actions">
+      <button type="button" class="upd-badge-pill hide" id="btn-update-pill" title="A new version of Glyph is available"></button>
+      <button type="button" class="icon-btn" id="btn-tabs-list" title="All Open Tabs"></button>
+      <button type="button" class="cmd-trigger" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
+        <span>Commands</span>
+        <kbd>Ctrl+K</kbd>
+      </button>
+      <button type="button" class="icon-btn" id="btn-sidebar" title="Toggle Sidebar (Ctrl+\)"></button>
+      <button type="button" class="icon-btn" id="btn-zen" title="Focus / Zen Mode (F11)"></button>
+      <button type="button" class="icon-btn" id="btn-theme" title="Toggle Light / Dark Mode"></button>
+      <button type="button" class="icon-btn" id="btn-settings" title="Appearance, Syntax Colors & Settings"></button>
+    </div>
+  </header>
+
+  <!-- 2. Contextual Formatting & Tools Ribbon -->
+  <div class="toolbar" role="toolbar">
+    <div class="tb-group">
+      <button type="button" class="icon-btn" id="btn-open" title="Open File(s) (Ctrl+O)"></button>
+      <button type="button" class="icon-btn" id="btn-save" title="Save (Ctrl+S)"></button>
+      <button type="button" class="icon-btn" id="btn-save-as" title="Save As (Ctrl+Shift+S)"></button>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <div class="tb-group">
+      <button type="button" class="icon-btn" id="btn-undo" title="Undo (Ctrl+Z)"></button>
+      <button type="button" class="icon-btn" id="btn-redo" title="Redo (Ctrl+Y)"></button>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <div class="tb-group">
+      <select class="tb-select" id="sel-type" title="Document Mode / Syntax Language"></select>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <!-- Rich Text & Markdown Formatting -->
+    <div class="tb-group">
+      <button type="button" class="icon-btn" id="btn-heading" title="Headings, Alignment & Insert"></button>
+      <button type="button" class="icon-btn" id="btn-bold" title="Bold (Ctrl+B)"></button>
+      <button type="button" class="icon-btn" id="btn-italic" title="Italic (Ctrl+I)"></button>
+      <button type="button" class="icon-btn" id="btn-underline" title="Underline (Ctrl+U)"></button>
+      <button type="button" class="icon-btn" id="btn-strike" title="Strikethrough (Ctrl+Shift+X)"></button>
+      <button type="button" class="icon-btn" id="btn-code" title="Inline Code / Code Block"></button>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <!-- Lists & Color Controls -->
+    <div class="tb-group">
+      <button type="button" class="icon-btn" id="btn-ul" title="Bulleted List"></button>
+      <button type="button" class="icon-btn" id="btn-ol" title="Numbered List"></button>
+      <button type="button" class="icon-btn" id="btn-check" title="Checklist / To-Do"></button>
+      <button type="button" class="icon-btn" id="btn-poll" title="Insert Poll (WhatsApp Style)"></button>
+      <button type="button" class="icon-btn" id="btn-quote" title="Blockquote"></button>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <div class="tb-group">
+      <button type="button" class="color-btn" id="btn-color" title="Text Color">
+        <span class="color-glyph">
+          <span style="font-weight:700;font-size:13px">A</span>
+          <span class="color-bar" id="color-bar"></span>
+        </span>
+      </button>
+      <button type="button" class="color-btn" id="btn-highlight" title="Highlight Color">
+        <span class="color-glyph">
+          <span style="font-weight:700;font-size:11px;padding:0 2px;border-radius:2px;background:var(--accent-soft)">H</span>
+          <span class="color-bar" id="hl-bar" style="background:#facc15"></span>
+        </span>
+      </button>
+      <button type="button" class="icon-btn" id="btn-clear-fmt" title="Clear Formatting"></button>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <div class="tb-group">
+      <select class="tb-select" id="sel-font" title="Font Family" style="max-width:116px"></select>
+      <select class="tb-select" id="sel-size" title="Font Size" style="width:66px"></select>
+    </div>
+
+    <!-- Code Helpers (visible in SQL/Java/Terminal/Code modes) -->
+    <div class="tb-group">
+      <button type="button" class="icon-btn hide" id="btn-comment" title="Toggle Comment (Ctrl+/)"></button>
+      <button type="button" class="icon-btn hide" id="btn-format" title="Format Code"></button>
+      <button type="button" class="icon-btn hide" id="btn-sql-single" title="SQL: Make Each Query Single Line"></button>
+      <button type="button" class="icon-btn hide" id="btn-syntax-pal" title="Customize Syntax Colors"></button>
+    </div>
+
+    <!-- Markdown View Segmented Switcher -->
+    <div class="segmented hide" id="seg-md" role="group" aria-label="Markdown view mode">
+      <button type="button" id="seg-btn-source" data-view="source"></button>
+      <button type="button" id="seg-btn-split" data-view="split"></button>
+      <button type="button" id="seg-btn-preview" data-view="preview"></button>
+    </div>
+
+    <div class="tb-spacer"></div>
+
+    <div class="tb-group">
+      <button type="button" class="ai-toolbar-btn" id="btn-ai" title="Google Gemini AI — Refine & Summarize"></button>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <div class="tb-group">
+      <button type="button" class="icon-btn" id="btn-wrap" title="Toggle Word Wrap (Alt+Z)"></button>
+      <button type="button" class="icon-btn" id="btn-linenum" title="Toggle Line Numbers"></button>
+      <button type="button" class="icon-btn" id="btn-find" title="Find & Replace (Ctrl+F / Ctrl+H)"></button>
+      <button type="button" class="icon-btn" id="btn-more" title="Export & More Tools"></button>
+    </div>
+  </div>
+
+  <!-- 3. Main Shell: Sidebar + Workspace -->
+  <div class="shell">
+    <!-- Collapsible Left Sidebar -->
+    <aside class="sidebar hide" id="sidebar">
+      <div class="sidebar-tabs">
+        <button type="button" class="sidebar-tab active" data-sb="tabs">Open</button>
+        <button type="button" class="sidebar-tab" data-sb="outline">Outline</button>
+        <button type="button" class="sidebar-tab" data-sb="recent">Recent</button>
+      </div>
+      <div class="sidebar-search" id="sidebar-search-wrap">
+        <input type="text" id="sidebar-search" placeholder="Filter open tabs…">
+      </div>
+      <div class="sidebar-body" id="sidebar-body"></div>
+    </aside>
+
+    <!-- Workspace Column -->
+    <div class="workspace-col">
+      <!-- External Change / Missing File Info Banner -->
+      <div class="info-banner hide" id="info-banner">
+        <span class="banner-msg" id="banner-msg"></span>
+        <div id="banner-actions" style="display:flex;gap:6px"></div>
+      </div>
+
+      <!-- Editor + Split Divider + Markdown Preview -->
+      <div class="workspace" id="workspace">
+        <!-- Floating Find & Replace Widget -->
+        <div class="find-widget hide" id="find-widget" role="search">
+          <div class="find-row">
+            <button type="button" class="find-btn" id="find-toggle-replace" title="Toggle Replace (Ctrl+H)"></button>
+            <div class="find-input-wrap">
+              <input type="text" class="find-input" id="find-query" placeholder="Find…" autocomplete="off">
+            </div>
+            <button type="button" class="find-btn" id="find-case" title="Match Case">Aa</button>
+            <button type="button" class="find-btn" id="find-word" title="Whole Word">ab</button>
+            <button type="button" class="find-btn" id="find-regex" title="Regular Expression (supports \n, \t, $1 in Replace)">.*</button>
+            <button type="button" class="find-btn" id="find-escape" title="Escape Sequences (\n, \t, \r in Find & Replace)">\n</button>
+            <span class="find-count" id="find-count"></span>
+            <button type="button" class="find-btn" id="find-prev" title="Previous Match (Shift+Enter)"></button>
+            <button type="button" class="find-btn" id="find-next" title="Next Match (Enter)"></button>
+            <button type="button" class="find-btn" id="find-close" title="Close (Esc)"></button>
+          </div>
+          <div class="find-row hide" id="find-replace-row">
+            <span style="width:27px;flex-shrink:0"></span>
+            <div class="find-input-wrap">
+              <input type="text" class="find-input" id="find-replace" placeholder="Replace with…" autocomplete="off">
+            </div>
+            <button type="button" class="find-btn action" id="find-rep-one">Replace</button>
+            <button type="button" class="find-btn action" id="find-rep-all">All</button>
+          </div>
+        </div>
+
+        <!-- Editor Pane (Line Numbers Gutter + Syntax Overlay + Textarea / Rich Text) -->
+        <div class="editor-pane" id="editor-pane">
+          <div class="gutter hide" id="gutter" aria-hidden="true">
+            <div class="gutter-inner" id="gutter-inner"></div>
+          </div>
+          <div class="editor-wrap" id="editor-wrap">
+            <div class="active-line-bar" id="active-line-bar"></div>
+            <pre id="hl" aria-hidden="true"><div id="hl-inner"></div></pre>
+            <textarea id="ed" spellcheck="true" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Start typing…"></textarea>
+            <div id="rt" contenteditable="true" spellcheck="true"></div>
+            <div id="trk" class="trk-surface"></div>
+          </div>
+        </div>
+
+        <!-- Resizable Split Handle -->
+        <div class="split-handle hide" id="split-handle" title="Drag to resize · Double-click to reset"></div>
+
+        <!-- Markdown Preview Pane -->
+        <div id="pv" class="hide"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Status Bar -->
+  <footer class="statusbar">
+    <button type="button" class="sb-pill" id="sb-lang" title="Change Document Mode / Language">Plain Text</button>
+    <button type="button" class="sb-pill" id="sb-pos" title="Go to Line (Ctrl+G)">Ln 1, Col 1</button>
+    <span class="sb-pill hide" id="sb-sel"></span>
+    <span class="tb-spacer"></span>
+    <span class="sb-pill" id="sb-stats">0 words · 0 chars · 1 ln</span>
+    <button type="button" class="sb-pill" id="sb-eol" title="Toggle Line Endings (LF / CRLF)">LF</button>
+    <button type="button" class="sb-pill" id="sb-zoom" title="Click to Reset Zoom (Ctrl+0)">100%</button>
+    <label class="sb-toggle" title="Automatically write changes to linked files on disk">
+      <input type="checkbox" id="sb-disk-check">
+      <span>Auto-save file</span>
+    </label>
+    <span class="sb-pill" title="All open tabs & drafts are automatically saved to disk for crash/shutdown recovery">
+      <span class="sb-dot" id="sb-session-dot"></span>
+      <span id="sb-session-text">Session saved</span>
+    </span>
+  </footer>
+
+  <!-- Zen Mode Floating Exit Pill -->
+  <button type="button" class="zen-exit-pill hide" id="btn-zen-exit">Exit Zen Mode (Esc)</button>
+
+  <!-- Drag & Drop Overlay -->
+  <div class="drop-overlay hide" id="drop-overlay">
+    <div class="drop-card">
+      <div id="drop-icon" style="color:var(--accent)"></div>
+      <h3>Drop files to open in Glyph</h3>
+      <p>Supports Markdown, SQL, Java, Terminal scripts, Rich HTML, JSON, Python, and plain text</p>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <!-- Scripts (deterministic order, works cleanly over file:// in Electron & browsers) -->
+  <script src="vendor/marked.min.js"></script>
+  <script src="renderer/icons.js"></script>
+  <script src="renderer/syntax.js"></script>
+  <script src="renderer/markdown.js"></script>
+  <script src="renderer/storage.js"></script>
+  <script src="renderer/shortcuts.js"></script>
+  <script src="renderer/editor.js"></script>
+  <script src="renderer/rich.js"></script>
+  <script src="renderer/tracker.js"></script>
+  <script src="renderer/find.js"></script>
+  <script src="renderer/ui.js"></script>
+  <script src="renderer/ai.js"></script>
+  <script src="renderer/app.js"></script>
+</body>
+</html>
