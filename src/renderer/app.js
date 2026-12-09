@@ -88,6 +88,7 @@
       btnOl: $('#btn-ol'),
       btnCheck: $('#btn-check'),
       btnPoll: $('#btn-poll'),
+      btnTable: $('#btn-table'),
       btnQuote: $('#btn-quote'),
       btnColor: $('#btn-color'),
       colorBar: $('#color-bar'),
@@ -737,7 +738,7 @@
     [els.btnHeading, els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnCode, els.btnCheck, els.btnPoll, els.btnQuote, els.btnHighlight].forEach((b) => {
       b.classList.toggle('disabled', !canRichOrMd);
     });
-    [els.btnUl, els.btnOl, els.btnColor].forEach((b) => {
+    [els.btnUl, els.btnOl, els.btnTable, els.btnColor].forEach((b) => {
       b.classList.toggle('disabled', tracker);
     });
     els.btnClearFmt.classList.toggle('hide', !rich);
@@ -1394,6 +1395,114 @@
     const lines = sel ? sel.split('\n').map((l) => l.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
     const mdPoll = `\n> **Poll**\n` + lines.map((l) => `> - [ ] ${l}`).join('\n') + '\n';
     Glyph.CodeEditor.replaceRange(s, e, mdPoll, s + mdPoll.length, s + mdPoll.length);
+  }
+
+  function insertTextTable(rows = 3, cols = 3) {
+    const numRows = Math.max(2, Math.min(30, parseInt(rows, 10) || 3));
+    const numCols = Math.max(1, Math.min(16, parseInt(cols, 10) || 3));
+    const headers = Array.from({ length: numCols }, (_, i) => `Column ${i + 1}`);
+    const sep = Array.from({ length: numCols }, () => '---');
+    const bodyRows = Array.from({ length: numRows - 1 }, (_, r) =>
+      `| ${Array.from({ length: numCols }, (_, c) => `Cell ${r + 1}.${c + 1}`).join(' | ')} |`
+    );
+    const mdTable = `\n| ${headers.join(' | ')} |\n| ${sep.join(' | ')} |\n${bodyRows.join('\n')}\n`;
+    const s = els.ed.selectionStart;
+    const e = els.ed.selectionEnd;
+    Glyph.CodeEditor.replaceRange(s, e, mdTable, s + mdTable.length, s + mdTable.length);
+  }
+
+  function insertTableAction(rows = 3, cols = 3) {
+    if (isTracker()) {
+      Glyph.UI.toast('Tracker tab is already a structured table', 'info');
+      return;
+    }
+    if (isRich()) {
+      Glyph.RichEditor.insertTable(rows, cols);
+    } else {
+      insertTextTable(rows, cols);
+    }
+  }
+
+  function openTablePickerPopover(anchorEl) {
+    if (isTracker()) {
+      Glyph.UI.toast('Tracker tab is already a structured table', 'info');
+      return;
+    }
+    const maxR = 6;
+    const maxC = 8;
+    let cellsHtml = '';
+    for (let r = 1; r <= maxR; r++) {
+      for (let c = 1; c <= maxC; c++) {
+        cellsHtml += `<button type="button" class="tbl-pick-cell" data-r="${r}" data-c="${c}" aria-label="${r} rows by ${c} columns"></button>`;
+      }
+    }
+    const html = `
+      <div class="tbl-picker">
+        <div class="tbl-picker-head">
+          <span>Insert Table</span>
+          <span class="tbl-picker-dim" id="tbl-picker-dim">3 × 3</span>
+        </div>
+        <div class="tbl-picker-grid" id="tbl-picker-grid" style="grid-template-columns:repeat(${maxC}, 1fr)">${cellsHtml}</div>
+        <div class="tbl-picker-custom">
+          <label><span>Rows</span><input type="number" id="tbl-custom-r" min="2" max="30" value="3"></label>
+          <label><span>Cols</span><input type="number" id="tbl-custom-c" min="1" max="16" value="3"></label>
+          <button type="button" class="btn-primary" id="tbl-custom-go" style="height:26px;padding:0 10px;font-size:11.5px">Insert</button>
+        </div>
+      </div>
+    `;
+    Glyph.UI.openPopover(anchorEl || els.btnTable, html, (pop, close) => {
+      const grid = pop.querySelector('#tbl-picker-grid');
+      const dimEl = pop.querySelector('#tbl-picker-dim');
+      const inpR = pop.querySelector('#tbl-custom-r');
+      const inpC = pop.querySelector('#tbl-custom-c');
+      const btnGo = pop.querySelector('#tbl-custom-go');
+
+      const paint = (rows, cols) => {
+        const rr = Math.max(2, rows);
+        dimEl.textContent = `${rr} × ${cols}`;
+        grid.querySelectorAll('.tbl-pick-cell').forEach((cell) => {
+          const cr = Number(cell.dataset.r);
+          const cc = Number(cell.dataset.c);
+          cell.classList.toggle('active', cr <= rr && cc <= cols);
+        });
+      };
+      paint(3, 3);
+
+      grid.addEventListener('mouseover', (e) => {
+        const cell = e.target.closest('.tbl-pick-cell');
+        if (!cell) return;
+        const r = Math.max(2, Number(cell.dataset.r));
+        const c = Number(cell.dataset.c);
+        inpR.value = String(r);
+        inpC.value = String(c);
+        paint(r, c);
+      });
+
+      grid.addEventListener('click', (e) => {
+        const cell = e.target.closest('.tbl-pick-cell');
+        if (!cell) return;
+        const r = Math.max(2, Number(cell.dataset.r));
+        const c = Number(cell.dataset.c);
+        close();
+        insertTableAction(r, c);
+      });
+
+      const doCustom = () => {
+        const r = Math.max(2, Math.min(30, parseInt(inpR.value, 10) || 3));
+        const c = Math.max(1, Math.min(16, parseInt(inpC.value, 10) || 3));
+        close();
+        insertTableAction(r, c);
+      };
+      btnGo.addEventListener('click', doCustom);
+      [inpR, inpC].forEach((inp) => {
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            doCustom();
+          }
+        });
+      });
+    });
   }
 
   function formatHtmlXmlAction() {
@@ -2266,6 +2375,7 @@
       { category: 'Edit', label: 'SQL: Make Each Query Single Line', shortcut: scLabel('edit.singleLineSql'), keywords: 'minify compact single line oneline sql', run: singleLineSqlAction },
       { category: 'Edit', label: 'Format HTML / XML', keywords: 'beautify xml', run: formatHtmlXmlAction },
       { category: 'Format', label: 'Insert Poll (WhatsApp Style)', keywords: 'poll checklist vote group rich', run: () => { if (isRich()) Glyph.RichEditor.insertPoll(); else if (isMd()) insertMarkdownPoll(); else Glyph.UI.toast('Switch to Rich Text or Markdown to insert a Poll', 'info'); } },
+      { category: 'Format', label: 'Insert Table…', keywords: 'table grid rows columns spreadsheet rich markdown', run: () => openTablePickerPopover(els.btnTable) },
       { category: 'Edit', label: 'Convert to UPPERCASE', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'upper'), 'Converted to UPPERCASE') },
       { category: 'Edit', label: 'Convert to lowercase', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'lower'), 'Converted to lowercase') },
       { category: 'Edit', label: 'Convert to Title Case', run: () => transformSelectionOrDoc((s) => convertCaseString(s, 'title'), 'Converted to Title Case') },
@@ -2744,6 +2854,7 @@
       if (isRich()) Glyph.RichEditor.insertPoll();
       else if (isMd()) insertMarkdownPoll();
     });
+    els.btnTable.addEventListener('click', () => openTablePickerPopover(els.btnTable));
     els.btnQuote.addEventListener('click', () => (isRich() ? Glyph.RichEditor.formatBlock('blockquote') : Glyph.CodeEditor.toggleBlockquote()));
     els.btnClearFmt.addEventListener('click', () => Glyph.RichEditor.clearFormatting());
 
@@ -3245,6 +3356,7 @@
     els.btnOl.innerHTML = Glyph.Icons.ol;
     els.btnCheck.innerHTML = Glyph.Icons.checkList;
     els.btnPoll.innerHTML = Glyph.Icons.poll;
+    els.btnTable.innerHTML = Glyph.Icons.table;
     els.btnQuote.innerHTML = Glyph.Icons.quote;
     els.btnClearFmt.innerHTML = Glyph.Icons.clearFmt;
     els.btnComment.innerHTML = Glyph.Icons.comment;

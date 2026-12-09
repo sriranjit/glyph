@@ -140,6 +140,13 @@
     return { ok: false, needsKey: true, error: 'Connect your free Google Gemini API key in the Glyph desktop app.' };
   }
 
+  function subscribeChunks(cb) {
+    if (global.api && global.api.ai && global.api.ai.onChunk) {
+      return global.api.ai.onChunk(cb);
+    }
+    return () => {};
+  }
+
   function cancelRequest() {
     if (global.api && global.api.ai && global.api.ai.cancel) {
       global.api.ai.cancel().catch(() => {});
@@ -399,31 +406,56 @@
           const custom = customInput.value.trim();
           const instruction = custom || preset.prompt;
 
+          const reqId = 'ref_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
           isLoading = true;
           runBtn.disabled = true;
           setActionsEnabled(false);
           metaPill.textContent = 'Refining with Gemini Free Tier…';
           stage.innerHTML = `
-            <div class="ai-loading-box">
+            <div class="ai-loading-box" id="ai-stream-box">
               <div class="ai-loading-top">
                 <span class="ai-pulse-dot"></span>
-                <span>Gemini is refining your text…</span>
+                <span id="ai-stream-status">Gemini is refining your text…</span>
                 <button type="button" class="btn-secondary" id="ai-cancel-req" style="height:24px;padding:0 9px;font-size:11px;margin-left:auto">Cancel</button>
               </div>
-              <div class="ai-shimmer-line w92"></div>
-              <div class="ai-shimmer-line w80"></div>
-              <div class="ai-shimmer-line w96"></div>
-              <div class="ai-shimmer-line w64"></div>
+              <div id="ai-stream-body">
+                <div class="ai-shimmer-line w92"></div>
+                <div class="ai-shimmer-line w80"></div>
+                <div class="ai-shimmer-line w96"></div>
+                <div class="ai-shimmer-line w64"></div>
+              </div>
             </div>
           `;
           stage.querySelector('#ai-cancel-req')?.addEventListener('click', cancelRequest);
 
+          let streamPre = null;
+          const unsubChunk = subscribeChunks((chunk) => {
+            if (!chunk || chunk.reqId !== reqId || !isLoading) return;
+            if (chunk.model && modelPill) modelPill.textContent = chunk.model;
+            const statusLbl = stage.querySelector('#ai-stream-status');
+            if (statusLbl) statusLbl.textContent = `Streaming from ${chunk.model || 'Gemini'}…`;
+            metaPill.textContent = `${countWords(chunk.text)} words · ${(chunk.elapsedMs / 1000).toFixed(1)}s`;
+            if (!streamPre) {
+              const bodyEl = stage.querySelector('#ai-stream-body');
+              if (bodyEl) {
+                bodyEl.innerHTML = '<div class="ai-text-box ai-streaming-text"></div>';
+                streamPre = bodyEl.firstElementChild;
+              }
+            }
+            if (streamPre) {
+              streamPre.textContent = chunk.text;
+              stage.scrollTop = stage.scrollHeight;
+            }
+          });
+
           const res = await generate({
+            reqId,
             mode: 'refine',
             text: sourceText,
             instruction,
             docType
           });
+          unsubChunk();
 
           isLoading = false;
           runBtn.disabled = false;
@@ -605,6 +637,7 @@
             Glyph.UI.toast('Connect your free Google Gemini API key first', 'info');
             return;
           }
+          const reqId = 'sum_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
           isLoading = true;
           setActionsEnabled(false);
           metaPill.textContent = 'Summarizing with Gemini Free Tier…';
@@ -612,23 +645,47 @@
             <div class="ai-loading-box">
               <div class="ai-loading-top">
                 <span class="ai-pulse-dot"></span>
-                <span>Gemini is reading and summarizing your document…</span>
+                <span id="ai-sum-stream-status">Gemini is reading and summarizing your document…</span>
                 <button type="button" class="btn-secondary" id="ai-sum-cancel" style="height:24px;padding:0 9px;font-size:11px;margin-left:auto">Cancel</button>
               </div>
-              <div class="ai-shimmer-line w80"></div>
-              <div class="ai-shimmer-line w96"></div>
-              <div class="ai-shimmer-line w88"></div>
-              <div class="ai-shimmer-line w64"></div>
+              <div id="ai-sum-stream-body">
+                <div class="ai-shimmer-line w80"></div>
+                <div class="ai-shimmer-line w96"></div>
+                <div class="ai-shimmer-line w88"></div>
+                <div class="ai-shimmer-line w64"></div>
+              </div>
             </div>
           `;
           stage.querySelector('#ai-sum-cancel')?.addEventListener('click', cancelRequest);
 
+          let sumStreamEl = null;
+          const unsubChunk = subscribeChunks((chunk) => {
+            if (!chunk || chunk.reqId !== reqId || !isLoading) return;
+            if (chunk.model && modelPill) modelPill.textContent = chunk.model;
+            const statusLbl = stage.querySelector('#ai-sum-stream-status');
+            if (statusLbl) statusLbl.textContent = `Streaming from ${chunk.model || 'Gemini'}…`;
+            metaPill.textContent = `${countWords(chunk.text)} words · ${(chunk.elapsedMs / 1000).toFixed(1)}s`;
+            if (!sumStreamEl) {
+              const bodyEl = stage.querySelector('#ai-sum-stream-body');
+              if (bodyEl) {
+                bodyEl.innerHTML = '<div class="ai-text-box ai-streaming-text"></div>';
+                sumStreamEl = bodyEl.firstElementChild;
+              }
+            }
+            if (sumStreamEl) {
+              sumStreamEl.textContent = chunk.text;
+              stage.scrollTop = stage.scrollHeight;
+            }
+          });
+
           const res = await generate({
+            reqId,
             mode: 'summarize',
             text: sourceText,
             style: activeStyle,
             docType
           });
+          unsubChunk();
 
           isLoading = false;
           if (!res || !res.ok) {

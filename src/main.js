@@ -772,6 +772,7 @@ const FALLBACK_FREE_GEMINI_MODELS = [
   'gemini-2.5-flash-lite'
 ];
 const MODEL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // Refresh live catalog every 6 hours automatically
+const PER_MODEL_TIMEOUT_MS = 18000; // Fail over quickly if a Free-Tier endpoint stalls
 const NON_WRITING_MODEL_RE = /embedding|imagen|veo|tts|audio|live|robotics|computer-use|deep-research|aqa|bisection|vision|image|learnlm|nano|tuning|realtime/i;
 
 let activeAiAbort = null;
@@ -781,6 +782,49 @@ const modelDiscoveryCache = {
   activeModel: '',
   fetchedAt: 0
 };
+// Cache per-model thinkingConfig support ('budget0' | 'minimal' | 'none') to avoid repeated 400 retries
+const modelThinkingMode = new Map();
+
+function sendAiChunk(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('ai:chunk', payload);
+  }
+}
+
+function defaultThinkingModeForModel(cleanModel) {
+  const id = String(cleanModel || '').toLowerCase();
+  if (/^gemini-[3-9]|^gemini-\d{2}/.test(id)) return 'minimal';
+  if (/^gemini-2\.5|^gemini-flash(-lite)?-latest$/.test(id)) return 'budget0';
+  return 'none';
+}
+
+function buildThinkingConfig(mode) {
+  if (mode === 'minimal') return { thinkingLevel: 'MINIMAL' };
+  if (mode === 'budget0') return { thinkingBudget: 0 };
+  return null;
+}
+
+function createTimedSignal(parentSignal, timeoutMs) {
+  const ac = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ac.abort();
+  }, timeoutMs);
+  const onParentAbort = () => ac.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) ac.abort();
+    else parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  return {
+    signal: ac.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  };
+}
 
 function keySignature(apiKey) {
   const k = String(apiKey || '').trim();
@@ -877,20 +921,23 @@ async function discoverGeminiFreeModels(apiKey, { forceRefresh = false, signal }
 
   const collected = [];
   let pageToken = '';
-  for (let page = 0; page < 3; page++) {
-    const qs = pageToken ? `?pageSize=100&pageToken=${encodeURIComponent(pageToken)}` : '?pageSize=100';
+  for (let page = 0; page < 2; page++) {
+    const qs = pageToken ? `?pageSize=200&pageToken=${encodeURIComponent(pageToken)}` : '?pageSize=200';
     const url = `${GEMINI_API_BASE}/models${qs}`;
+    const timed = createTimedSignal(signal, 8000);
     let res;
     try {
       res = await fetch(url, {
         method: 'GET',
         headers: { 'x-goog-api-key': apiKey },
-        signal
+        signal: timed.signal
       });
     } catch (err) {
-      if (err && err.name === 'AbortError') throw err;
+      timed.cleanup();
+      if (err && err.name === 'AbortError' && !timed.didTimeout()) throw err;
       break;
     }
+    timed.cleanup();
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -941,105 +988,239 @@ async function discoverGeminiFreeModels(apiKey, { forceRefresh = false, signal }
   return ordered;
 }
 
-async function invokeSingleGeminiModel({ apiKey, model, systemInstruction, userPrompt, temperature = 0.35, signal }) {
-  const cleanModel = String(model).replace(/^models\//, '').trim();
-  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:generateContent`;
-
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-    generationConfig: {
-      temperature,
-      maxOutputTokens: 8192
-    }
-  };
-  if (systemInstruction) {
-    body.systemInstruction = { parts: [{ text: systemInstruction }] };
-  }
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
-    },
-    body: JSON.stringify(body),
-    signal
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const msg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
-    const err = new Error(msg);
-    err.httpStatus = res.status;
-    err.model = cleanModel;
-    if ((res.status === 400 && /api.?key/i.test(msg)) || res.status === 401) {
-      err.fatalAuth = true;
-      err.message = 'Invalid Gemini API key. Verify your free key from Google AI Studio.';
-    } else if (res.status === 403) {
-      err.fatalAuth = true;
-      err.message = 'API key permission denied. Check your Gemini API key in Google AI Studio.';
-    } else if (
-      res.status === 404 ||
-      res.status === 429 ||
-      res.status === 503 ||
-      res.status === 500 ||
-      (res.status === 400 && /model|not supported|not enabled|deprecated|retired/i.test(msg))
-    ) {
-      err.retryableModel = true;
-    }
-    throw err;
-  }
-
-  const candidate = data && data.candidates && data.candidates[0];
+function extractAnswerTextFromCandidate(candidate) {
   const parts = candidate && candidate.content && candidate.content.parts;
-  let text = '';
-  if (Array.isArray(parts)) {
-    const answerParts = parts.filter((p) => p && !p.thought && typeof p.text === 'string');
-    const chosen = answerParts.length ? answerParts : parts;
-    text = chosen.map((p) => (p && p.text) || '').join('').trim();
-  }
-  if (!text) {
-    const reason = (candidate && candidate.finishReason) || 'Empty response';
-    const err = new Error(`Gemini returned no text (${reason}).`);
-    err.httpStatus = 200;
-    err.model = cleanModel;
-    throw err;
-  }
-  return {
-    text,
-    model: cleanModel,
-    usage: (data && data.usageMetadata) || null
-  };
+  if (!Array.isArray(parts)) return '';
+  const answerParts = parts.filter((p) => p && !p.thought && typeof p.text === 'string');
+  return answerParts.map((p) => p.text || '').join('');
 }
 
-async function callGeminiAuto({ apiKey, systemInstruction, userPrompt, temperature = 0.35, signal, forceRefresh = false }) {
-  const sig = keySignature(apiKey);
-  let discovered = await discoverGeminiFreeModels(apiKey, { forceRefresh, signal });
+async function invokeSingleGeminiModel({
+  apiKey,
+  model,
+  systemInstruction,
+  userPrompt,
+  temperature = 0.35,
+  maxOutputTokens = 2048,
+  stream = false,
+  onChunk = null,
+  signal
+}) {
+  const cleanModel = String(model).replace(/^models\//, '').trim();
+  const initialMode = modelThinkingMode.has(cleanModel)
+    ? modelThinkingMode.get(cleanModel)
+    : defaultThinkingModeForModel(cleanModel);
+  const modesToTry = [initialMode];
+  if (initialMode === 'budget0') modesToTry.push('minimal', 'none');
+  else if (initialMode === 'minimal') modesToTry.push('budget0', 'none');
 
-  const buildCandidateList = (list) => {
-    const out = [];
-    const seen = new Set();
-    const cachedActive = modelDiscoveryCache.keySig === sig ? modelDiscoveryCache.activeModel : '';
-    if (!forceRefresh && cachedActive && list.includes(cachedActive)) {
-      seen.add(cachedActive);
-      out.push(cachedActive);
+  for (let mi = 0; mi < modesToTry.length; mi++) {
+    const tMode = modesToTry[mi];
+    const tCfg = buildThinkingConfig(tMode);
+    const generationConfig = { temperature, maxOutputTokens };
+    if (tCfg) generationConfig.thinkingConfig = tCfg;
+
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig
+    };
+    if (systemInstruction) {
+      body.systemInstruction = { parts: [{ text: systemInstruction }] };
     }
-    for (const m of list) {
-      if (!seen.has(m)) {
-        seen.add(m);
-        out.push(m);
+
+    const endpoint = stream
+      ? `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`
+      : `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:generateContent`;
+
+    const timed = createTimedSignal(signal, PER_MODEL_TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify(body),
+        signal: timed.signal
+      });
+    } catch (err) {
+      const wasTimeout = timed.didTimeout();
+      timed.cleanup();
+      if (wasTimeout) {
+        const te = new Error(`Model "${cleanModel}" timed out.`);
+        te.httpStatus = 504;
+        te.model = cleanModel;
+        te.retryableModel = true;
+        throw te;
+      }
+      throw err;
+    }
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      timed.cleanup();
+      const msg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
+
+      // If this model rejects thinkingBudget/thinkingLevel, immediately try fallback thinking mode on the SAME model!
+      if (res.status === 400 && /thinking|budget|level/i.test(msg) && mi < modesToTry.length - 1) {
+        continue;
+      }
+
+      const err = new Error(msg);
+      err.httpStatus = res.status;
+      err.model = cleanModel;
+      if ((res.status === 400 && /api.?key/i.test(msg)) || res.status === 401) {
+        err.fatalAuth = true;
+        err.message = 'Invalid Gemini API key. Verify your free key from Google AI Studio.';
+      } else if (res.status === 403) {
+        err.fatalAuth = true;
+        err.message = 'API key permission denied. Check your Gemini API key in Google AI Studio.';
+      } else if (
+        res.status === 404 ||
+        res.status === 429 ||
+        res.status === 503 ||
+        res.status === 500 ||
+        (res.status === 400 && /model|not supported|not enabled|deprecated|retired/i.test(msg))
+      ) {
+        err.retryableModel = true;
+      }
+      throw err;
+    }
+
+    // Remember the working thinkingConfig mode for this model so future calls have zero retries!
+    modelThinkingMode.set(cleanModel, tMode);
+
+    const contentType = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '') || '';
+    const isSse = stream && /text\/event-stream/i.test(contentType) && res.body && typeof res.body[Symbol.asyncIterator] === 'function';
+
+    if (isSse) {
+      // Clear initial-response timeout once stream starts flowing
+      timed.cleanup();
+      const decoder = new TextDecoder('utf-8');
+      let buf = '';
+      let fullText = '';
+      let usage = null;
+      let finishReason = '';
+
+      for await (const rawChunk of res.body) {
+        buf += typeof rawChunk === 'string' ? rawChunk : decoder.decode(rawChunk, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          let obj;
+          try { obj = JSON.parse(jsonStr); } catch { continue; }
+          if (obj.usageMetadata) usage = obj.usageMetadata;
+          const cand = obj.candidates && obj.candidates[0];
+          if (cand && cand.finishReason) finishReason = cand.finishReason;
+          const delta = extractAnswerTextFromCandidate(cand);
+          if (delta) {
+            fullText += delta;
+            if (typeof onChunk === 'function') onChunk({ delta, text: fullText, model: cleanModel });
+          }
+        }
+      }
+      const trimmed = fullText.trim();
+      if (!trimmed) {
+        const err = new Error(`Gemini returned no text (${finishReason || 'Empty response'}).`);
+        err.httpStatus = 200;
+        err.model = cleanModel;
+        throw err;
+      }
+      return { text: trimmed, model: cleanModel, usage };
+    }
+
+    // Standard JSON response (non-streaming or JSON fallback)
+    const data = await res.json().catch(() => ({}));
+    timed.cleanup();
+    const candidate = data && data.candidates && data.candidates[0];
+    let text = extractAnswerTextFromCandidate(candidate).trim();
+    if (!text) {
+      const parts = candidate && candidate.content && candidate.content.parts;
+      if (Array.isArray(parts)) {
+        text = parts.map((p) => (p && p.text) || '').join('').trim();
       }
     }
-    return out.slice(0, 8);
-  };
+    if (!text) {
+      const reason = (candidate && candidate.finishReason) || 'Empty response';
+      const err = new Error(`Gemini returned no text (${reason}).`);
+      err.httpStatus = 200;
+      err.model = cleanModel;
+      throw err;
+    }
+    if (typeof onChunk === 'function') onChunk({ delta: text, text, model: cleanModel });
+    return {
+      text,
+      model: cleanModel,
+      usage: (data && data.usageMetadata) || null
+    };
+  }
+}
 
-  let candidates = buildCandidateList(discovered);
-  let refreshedOnce = forceRefresh;
+async function callGeminiAuto({
+  apiKey,
+  preferredModel = '',
+  systemInstruction,
+  userPrompt,
+  temperature = 0.35,
+  maxOutputTokens = 2048,
+  stream = false,
+  onChunk = null,
+  signal,
+  forceRefresh = false
+}) {
+  const sig = keySignature(apiKey);
+  const cleanPreferred = String(preferredModel || '').replace(/^models\//, '').trim();
+
+  // Fast path: if we already know a working Free-Tier model (RAM cache or disk-persisted activeModel),
+  // invoke it IMMEDIATELY with zero blocking GET /v1beta/models round-trip!
+  const cachedWarm = modelDiscoveryCache.keySig === sig ? modelDiscoveryCache.activeModel : '';
+  const fastModel = !forceRefresh ? (cachedWarm || cleanPreferred) : '';
+  const tried = new Set();
   let lastErr = null;
   let sawRateLimit = false;
 
+  if (fastModel) {
+    tried.add(fastModel);
+    try {
+      const res = await invokeSingleGeminiModel({
+        apiKey,
+        model: fastModel,
+        systemInstruction,
+        userPrompt,
+        temperature,
+        maxOutputTokens,
+        stream,
+        onChunk,
+        signal
+      });
+      modelDiscoveryCache.keySig = sig;
+      modelDiscoveryCache.activeModel = res.model;
+      return res;
+    } catch (err) {
+      if (err && (err.name === 'AbortError' || err.fatalAuth)) throw err;
+      lastErr = err;
+      if (err && err.httpStatus === 429) sawRateLimit = true;
+      if (!err || !err.retryableModel) throw err;
+      if (err.httpStatus === 404) {
+        modelDiscoveryCache.activeModel = '';
+      }
+    }
+  }
+
+  // Lazy discovery path: only runs on first setup, forceRefresh, or when the fast-path model failed!
+  let refreshedOnce = forceRefresh || Boolean(lastErr && lastErr.httpStatus === 404);
+  let discovered = await discoverGeminiFreeModels(apiKey, { forceRefresh: refreshedOnce, signal });
+  let candidates = discovered.filter((m) => !tried.has(m)).slice(0, 8);
+
   for (let i = 0; i < candidates.length; i++) {
     const candidateModel = candidates[i];
+    if (tried.has(candidateModel)) continue;
+    tried.add(candidateModel);
     try {
       const res = await invokeSingleGeminiModel({
         apiKey,
@@ -1047,6 +1228,9 @@ async function callGeminiAuto({ apiKey, systemInstruction, userPrompt, temperatu
         systemInstruction,
         userPrompt,
         temperature,
+        maxOutputTokens,
+        stream,
+        onChunk,
         signal
       });
       modelDiscoveryCache.keySig = sig;
@@ -1059,13 +1243,12 @@ async function callGeminiAuto({ apiKey, systemInstruction, userPrompt, temperatu
       lastErr = err;
       if (err && err.httpStatus === 429) sawRateLimit = true;
 
-      // If cached model returned 404, refresh live catalog once so we never stay on retired models
       if (err && err.httpStatus === 404 && !refreshedOnce) {
         refreshedOnce = true;
         modelDiscoveryCache.activeModel = '';
         discovered = await discoverGeminiFreeModels(apiKey, { forceRefresh: true, signal });
-        const fresh = buildCandidateList(discovered).filter((m) => m !== candidateModel);
-        candidates = candidates.slice(0, i + 1).concat(fresh.filter((m) => !candidates.includes(m))).slice(0, 10);
+        const fresh = discovered.filter((m) => !tried.has(m) && !candidates.includes(m));
+        candidates = candidates.concat(fresh).slice(0, 10);
       }
 
       if (!err || !err.retryableModel) {
@@ -1136,6 +1319,8 @@ ipcMain.handle('ai:testKey', async (_e, opts) => {
       apiKey: key,
       userPrompt: 'Reply with only the single word: OK',
       temperature: 0,
+      maxOutputTokens: 16,
+      stream: false,
       forceRefresh: true
     });
     if (cur.apiKey && key === cur.apiKey) {
@@ -1155,7 +1340,7 @@ ipcMain.handle('ai:cancel', () => {
   return true;
 });
 
-ipcMain.handle('ai:generate', async (_e, req) => {
+ipcMain.handle('ai:generate', async (event, req) => {
   const st = loadAiStore();
   if (!st.apiKey) {
     return { ok: false, needsKey: true, error: 'Connect your free Google Gemini API key to use AI features.' };
@@ -1199,12 +1384,23 @@ ipcMain.handle('ai:generate', async (_e, req) => {
   }
 
   const t0 = Date.now();
+  const reqId = (req && req.reqId) || String(t0);
+  const maxOutputTokens = mode === 'summarize'
+    ? 2048
+    : Math.min(4096, Math.max(512, Math.ceil(inputText.length / 2) + 512));
   try {
     const result = await callGeminiAuto({
       apiKey: st.apiKey,
+      preferredModel: st.activeModel,
       systemInstruction,
       userPrompt,
       temperature,
+      maxOutputTokens,
+      stream: true,
+      onChunk: ({ text: partialText, model: liveModel }) => {
+        const target = event && event.sender && !event.sender.isDestroyed() ? event.sender : (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null);
+        if (target) target.send('ai:chunk', { reqId, text: partialText, model: liveModel, elapsedMs: Date.now() - t0 });
+      },
       signal: ac.signal
     });
     if (result.model && result.model !== st.activeModel) {

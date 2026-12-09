@@ -51,7 +51,12 @@ contextBridge.exposeInMainWorld('api', {
     clearKey: () => ipcRenderer.invoke('ai:clearKey'),
     testKey: (opts) => ipcRenderer.invoke('ai:testKey', opts),
     generate: (req) => ipcRenderer.invoke('ai:generate', req),
-    cancel: () => ipcRenderer.invoke('ai:cancel')
+    cancel: () => ipcRenderer.invoke('ai:cancel'),
+    onChunk: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('ai:chunk', listener);
+      return () => ipcRenderer.removeListener('ai:chunk', listener);
+    }
   },
 
   // App Info & GitHub Releases Auto-Updater

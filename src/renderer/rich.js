@@ -194,6 +194,14 @@
       poll.setAttribute('contenteditable', 'false');
       updatePollStats(poll);
     });
+
+    rootEl.querySelectorAll('.rt-table-wrap').forEach((wrap) => {
+      wrap.setAttribute('contenteditable', 'false');
+      wrap.querySelectorAll('th, td').forEach((cell) => {
+        cell.setAttribute('contenteditable', 'true');
+      });
+      updateTableMeta(wrap);
+    });
   }
 
   /* ---------- WhatsApp-Style Poll (.rt-poll) Helpers ---------- */
@@ -418,6 +426,199 @@
     return false;
   }
 
+  /* ---------- Interactive Editable Table (.rt-table-wrap) Helpers ---------- */
+  function updateTableMeta(wrap) {
+    if (!wrap) return;
+    const table = wrap.querySelector('table.rt-table');
+    if (!table) return;
+    const rows = table.querySelectorAll('tr').length;
+    const firstRow = table.querySelector('tr');
+    const cols = firstRow ? firstRow.children.length : 0;
+    const badge = wrap.querySelector('.rt-table-dims');
+    if (badge) badge.textContent = `${rows} × ${cols}`;
+  }
+
+  function createTableCell(tag, text = '') {
+    const cell = document.createElement(tag);
+    cell.setAttribute('contenteditable', 'true');
+    cell.setAttribute('data-placeholder', tag === 'th' ? 'Header' : '');
+    if (text) cell.textContent = text;
+    else cell.innerHTML = '<br>';
+    return cell;
+  }
+
+  function insertTable(rows = 3, cols = 3) {
+    if (!rt) return;
+    const numRows = Math.max(2, Math.min(30, parseInt(rows, 10) || 3));
+    const numCols = Math.max(1, Math.min(16, parseInt(cols, 10) || 3));
+    restoreSelection();
+    const sel = global.getSelection();
+
+    const wrap = document.createElement('div');
+    wrap.className = 'rt-table-wrap';
+    wrap.setAttribute('contenteditable', 'false');
+    wrap.dataset.tableId = 't_' + Date.now().toString(36);
+    wrap.innerHTML = `
+      <div class="rt-table-bar">
+        <span class="rt-table-icon">${Glyph.Icons.table}</span>
+        <span class="rt-table-title">Table</span>
+        <span class="rt-table-dims">${numRows} × ${numCols}</span>
+        <div class="rt-table-actions">
+          <button type="button" class="rt-tbl-btn" data-tbl-act="add-row" title="Add Row">+ Row</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="add-col" title="Add Column">+ Col</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="del-row" title="Remove Last Row">- Row</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="del-col" title="Remove Last Column">- Col</button>
+          <button type="button" class="rt-tbl-btn danger" data-tbl-act="del-table" title="Delete Table">×</button>
+        </div>
+      </div>
+      <div class="rt-table-scroll">
+        <table class="rt-table">
+          <thead><tr></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    `;
+
+    const theadRow = wrap.querySelector('thead tr');
+    const tbody = wrap.querySelector('tbody');
+    for (let c = 0; c < numCols; c++) {
+      theadRow.appendChild(createTableCell('th', `Header ${c + 1}`));
+    }
+    for (let r = 0; r < numRows - 1; r++) {
+      const tr = document.createElement('tr');
+      for (let c = 0; c < numCols; c++) {
+        tr.appendChild(createTableCell('td', ''));
+      }
+      tbody.appendChild(tr);
+    }
+
+    if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+      sel.getRangeAt(0).deleteContents();
+    }
+
+    const curBlock = sel && sel.anchorNode ? findDirectBlockInRt(sel.anchorNode) : null;
+    if (curBlock && curBlock.parentElement === rt) {
+      curBlock.insertAdjacentElement('afterend', wrap);
+      if (!cleanZeroWidth(curBlock.textContent || '').trim() && !curBlock.querySelector('input, img, hr, .rt-poll, .rt-table-wrap')) {
+        curBlock.remove();
+      }
+    } else {
+      rt.appendChild(wrap);
+    }
+
+    // Always keep an editable line after the table so the user is never trapped
+    if (!wrap.nextElementSibling) {
+      const after = document.createElement('div');
+      after.innerHTML = '<br>';
+      wrap.insertAdjacentElement('afterend', after);
+    }
+
+    updateTableMeta(wrap);
+    const firstCell = wrap.querySelector('thead th') || wrap.querySelector('tbody td');
+    if (firstCell) {
+      firstCell.focus();
+      const r = document.createRange();
+      r.selectNodeContents(firstCell);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      lastRange = r.cloneRange();
+    }
+    if (onEditCb) onEditCb();
+  }
+
+  function appendTableRow(wrap, focusFirst = true) {
+    const tbody = wrap && wrap.querySelector('tbody');
+    const headerRow = wrap && wrap.querySelector('thead tr');
+    if (!tbody || !headerRow) return null;
+    const cols = headerRow.children.length || 1;
+    const tr = document.createElement('tr');
+    for (let c = 0; c < cols; c++) {
+      tr.appendChild(createTableCell('td', ''));
+    }
+    tbody.appendChild(tr);
+    updateTableMeta(wrap);
+    if (focusFirst && tr.firstElementChild) {
+      tr.firstElementChild.focus();
+      placeCaretInElement(tr.firstElementChild, false);
+    }
+    if (onEditCb) onEditCb();
+    return tr;
+  }
+
+  function handleTableClick(e) {
+    const btn = e.target.closest('[data-tbl-act]');
+    if (!btn) return false;
+    const wrap = btn.closest('.rt-table-wrap');
+    if (!wrap || !rt.contains(wrap)) return false;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const act = btn.dataset.tblAct;
+    const table = wrap.querySelector('table.rt-table');
+    const theadRow = table && table.querySelector('thead tr');
+    const tbody = table && table.querySelector('tbody');
+    if (!table || !theadRow || !tbody) return true;
+
+    if (act === 'add-row') {
+      appendTableRow(wrap, true);
+      return true;
+    }
+
+    if (act === 'add-col') {
+      const nextIdx = theadRow.children.length + 1;
+      if (nextIdx > 16) return true;
+      const newTh = createTableCell('th', `Header ${nextIdx}`);
+      theadRow.appendChild(newTh);
+      tbody.querySelectorAll('tr').forEach((tr) => {
+        tr.appendChild(createTableCell('td', ''));
+      });
+      updateTableMeta(wrap);
+      newTh.focus();
+      const sel = global.getSelection();
+      if (sel) {
+        const r = document.createRange();
+        r.selectNodeContents(newTh);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    if (act === 'del-row') {
+      const rows = tbody.querySelectorAll('tr');
+      if (rows.length > 1) {
+        rows[rows.length - 1].remove();
+        updateTableMeta(wrap);
+        if (onEditCb) onEditCb();
+      }
+      return true;
+    }
+
+    if (act === 'del-col') {
+      if (theadRow.children.length > 1) {
+        theadRow.lastElementChild.remove();
+        tbody.querySelectorAll('tr').forEach((tr) => {
+          if (tr.lastElementChild) tr.lastElementChild.remove();
+        });
+        updateTableMeta(wrap);
+        if (onEditCb) onEditCb();
+      }
+      return true;
+    }
+
+    if (act === 'del-table') {
+      const next = wrap.nextElementSibling || wrap.previousElementSibling;
+      wrap.remove();
+      if (next && rt.contains(next)) placeCaretInElement(next, false);
+      else rt.focus();
+      if (onEditCb) onEditCb();
+      return true;
+    }
+
+    return false;
+  }
+
   /* ---------- Init & Event Listeners ---------- */
   function init(el, callbacks) {
     rt = el;
@@ -478,9 +679,10 @@
       }
     });
 
-    // Click handling: Poll buttons, Ctrl+Click links, and redirecting clicks inside .rt-todo into .rt-todo-text
+    // Click handling: Poll & Table buttons, Ctrl+Click links, and redirecting clicks inside .rt-todo into .rt-todo-text
     rt.addEventListener('click', (e) => {
       if (handlePollClick(e)) return;
+      if (handleTableClick(e)) return;
 
       // Ctrl+Click opens links in Rich Text externally
       const link = e.target.closest('a[href]');
@@ -994,6 +1196,27 @@
       return;
     }
 
+    // Inside a table body row -> delete that row cleanly (keep at least 1 body row)
+    const tblCell = (node.nodeType === 1 ? node : node.parentElement)?.closest('.rt-table td');
+    if (tblCell && rt.contains(tblCell)) {
+      const tr = tblCell.closest('tr');
+      const tbody = tr && tr.parentElement;
+      const wrap = tblCell.closest('.rt-table-wrap');
+      if (tbody && tbody.tagName === 'TBODY') {
+        if (tbody.querySelectorAll('tr').length > 1) {
+          const nextRow = tr.nextElementSibling || tr.previousElementSibling;
+          tr.remove();
+          updateTableMeta(wrap);
+          const nextCell = nextRow && nextRow.firstElementChild;
+          if (nextCell) { nextCell.focus(); placeCaretInElement(nextCell, false); }
+        } else {
+          tr.querySelectorAll('td').forEach((td) => { td.innerHTML = '<br>'; });
+        }
+        if (onEditCb) onEditCb();
+        return;
+      }
+    }
+
     const block = (node.nodeType === 1 ? node : node.parentElement)?.closest('.rt-todo, li, p, h1, h2, h3, blockquote') || findDirectBlockInRt(node);
     if (block && block !== rt && rt.contains(block)) {
       const next = block.nextElementSibling || block.previousElementSibling;
@@ -1246,6 +1469,54 @@
       return;
     }
 
+    /* --- 1b. Inside an interactive Rich Text Table (.rt-table th / td): Tab, Shift+Tab, ArrowUp/Down, Enter --- */
+    const tblCell = activeEl && activeEl.closest('.rt-table th, .rt-table td');
+    if (tblCell && rt.contains(tblCell)) {
+      const wrap = tblCell.closest('.rt-table-wrap');
+      const table = tblCell.closest('table.rt-table');
+      if (e.key === 'Tab' && table) {
+        e.preventDefault();
+        const cells = [...table.querySelectorAll('th, td')];
+        const idx = cells.indexOf(tblCell);
+        if (e.shiftKey) {
+          if (idx > 0) {
+            cells[idx - 1].focus();
+            placeCaretInElement(cells[idx - 1], true);
+          }
+        } else if (idx >= 0 && idx < cells.length - 1) {
+          cells[idx + 1].focus();
+          placeCaretInElement(cells[idx + 1], false);
+        } else if (idx === cells.length - 1) {
+          appendTableRow(wrap, true);
+        }
+        return;
+      }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.shiftKey && table) {
+        const allRows = [...table.querySelectorAll('tr')];
+        const curRow = tblCell.closest('tr');
+        const rIdx = allRows.indexOf(curRow);
+        const cIdx = [...curRow.children].indexOf(tblCell);
+        const nextRow = allRows[rIdx + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (nextRow && nextRow.children[cIdx]) {
+          e.preventDefault();
+          nextRow.children[cIdx].focus();
+          placeCaretInElement(nextRow.children[cIdx], true);
+        }
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey && tblCell.tagName === 'TH' && table) {
+        e.preventDefault();
+        const cIdx = [...tblCell.parentElement.children].indexOf(tblCell);
+        const firstBodyRow = table.querySelector('tbody tr');
+        if (firstBodyRow && firstBodyRow.children[cIdx]) {
+          firstBodyRow.children[cIdx].focus();
+          placeCaretInElement(firstBodyRow.children[cIdx], false);
+        }
+        return;
+      }
+      return;
+    }
+
     /* --- 2. Tab indentation --- */
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -1434,6 +1705,7 @@
     const sel = global.getSelection();
     const anchor = sel && sel.anchorNode;
     const inPollInline = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-poll-question, .rt-poll-opt-text');
+    const inTableCell = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-table th, .rt-table td');
 
     let plain = cleanZeroWidth(cd.getData('text/plain') || '');
     const uriList = (cd.getData('text/uri-list') || '')
@@ -1445,13 +1717,18 @@
       plain = uriList;
     }
 
-    const html = !nextPastePlain && !inPollInline ? cd.getData('text/html') : '';
-    const forcePlain = nextPastePlain || Boolean(inPollInline);
+    const html = !nextPastePlain && !inPollInline && !inTableCell ? cd.getData('text/html') : '';
+    const forcePlain = nextPastePlain || Boolean(inPollInline) || Boolean(inTableCell);
     nextPastePlain = false;
 
-    // Inside a poll question or option: always paste clean single-line text
+    // Inside a poll question/option or table cell: always paste clean text without breaking card DOM
     if (inPollInline) {
       document.execCommand('insertText', false, plain.replace(/\r?\n+/g, ' '));
+      if (onEditCb) onEditCb();
+      return;
+    }
+    if (inTableCell) {
+      document.execCommand('insertText', false, plain);
       if (onEditCb) onEditCb();
       return;
     }
@@ -1569,6 +1846,7 @@
     toggleInlineCode,
     insertChecklistItem,
     insertPoll,
+    insertTable,
     insertHr,
     clearFormatting,
     deleteLine,

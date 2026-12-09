@@ -232,7 +232,25 @@
             });
             return `\n### ${title}\n${opts.join('\n')}\n\n`;
           }
+          if (node.classList.contains('rt-table-wrap')) {
+            const tbl = node.querySelector('table');
+            return tbl ? walk(tbl) : '';
+          }
           return inner() + '\n';
+        case 'table': {
+          const rows = [...node.querySelectorAll('tr')];
+          if (!rows.length) return '';
+          const fmtRow = (tr) =>
+            '| ' +
+            [...tr.children]
+              .map((cell) => (cell.textContent || '').replace(/\u200B/g, '').replace(/\r?\n+/g, ' ').replace(/\|/g, '\\|').trim())
+              .join(' | ') +
+            ' |';
+          const headerCols = rows[0].children.length || 1;
+          const sep = '| ' + Array.from({ length: headerCols }, () => '---').join(' | ') + ' |';
+          const out = [fmtRow(rows[0]), sep, ...rows.slice(1).map(fmtRow)];
+          return '\n' + out.join('\n') + '\n\n';
+        }
         case 'p': return inner() + '\n\n';
         case 'span': {
           const color = node.style && node.style.color;
