@@ -2878,7 +2878,7 @@ button.sb-pill:hover {
 }
 .ai-setup-grid {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
+  grid-template-columns: 1fr;
   gap: 8px;
 }
 .ai-key-input-wrap {

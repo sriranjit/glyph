@@ -4,11 +4,7 @@
   const Glyph = (global.Glyph = global.Glyph || {});
   const esc = (s) => Glyph.Syntax.escHtml(s);
 
-  const GEMINI_MODELS = [
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Recommended · Free Tier)' },
-    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Fastest · High Quota)' },
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Classic Fast)' }
-  ];
+  const AUTO_MODEL_LABEL = 'Auto · Free Tier';
 
   const REFINE_PRESETS = [
     { id: 'polish', icon: '✨', label: 'Polish & Grammar', prompt: 'Fix grammar, spelling, punctuation, and awkward phrasing while preserving the exact meaning and voice.' },
@@ -107,7 +103,8 @@
     return {
       hasKey: Boolean(localStorage.getItem('glyph_gemini_key_fallback')),
       maskedKey: localStorage.getItem('glyph_gemini_key_fallback') ? 'AIza••••••••demo' : '',
-      model: localStorage.getItem('glyph_gemini_model_fallback') || GEMINI_MODELS[0].id
+      autoModel: true,
+      model: AUTO_MODEL_LABEL
     };
   }
 
@@ -117,9 +114,6 @@
     }
     if (opts && typeof opts.apiKey === 'string') {
       localStorage.setItem('glyph_gemini_key_fallback', opts.apiKey.trim());
-    }
-    if (opts && opts.model) {
-      localStorage.setItem('glyph_gemini_model_fallback', opts.model);
     }
     return getConfig();
   }
@@ -159,24 +153,21 @@
 
   /* ---------- Embedded Free Gemini API Key Setup Panel Builder ---------- */
   function buildSetupHtml(cfg) {
-    const modelOpts = GEMINI_MODELS.map(
-      (m) => `<option value="${m.id}"${cfg.model === m.id ? ' selected' : ''}>${esc(m.label)}</option>`
-    ).join('');
+    const activeLabel = cfg.model && cfg.model !== AUTO_MODEL_LABEL ? `Auto (${cfg.model})` : 'Auto · Free Tier';
     return `
       <div class="ai-setup-card" id="ai-setup-card">
         <div class="ai-setup-head">
-          <div class="ai-setup-badge">${Glyph.Icons.sparkle}<span>Google Gemini · Free Tier</span></div>
+          <div class="ai-setup-badge">${Glyph.Icons.sparkle}<span>Google Gemini · ${esc(activeLabel)}</span></div>
           <button type="button" class="ai-link-btn" id="ai-get-key-btn">Get Free API Key ↗</button>
         </div>
         <p class="ai-setup-desc">
-          Connect your personal free Google AI Studio key (no credit card required). Stored encrypted on your device only.
+          Connect your personal free Google AI Studio key (no credit card required). Glyph automatically selects and stays updated on the latest available Gemini Free Tier model.
         </p>
         <div class="ai-setup-grid">
           <div class="ai-key-input-wrap">
             <input type="password" id="ai-key-input" class="find-input" style="height:34px;padding-right:58px" placeholder="${cfg.hasKey ? 'Saved: ' + esc(cfg.maskedKey) + ' (enter new key to replace)' : 'Paste your Gemini API key (AIza…)'}" autocomplete="off">
             <button type="button" class="ai-eye-btn" id="ai-key-eye" title="Show / Hide key">Show</button>
           </div>
-          <select id="ai-model-sel" class="tb-select" style="height:34px">${modelOpts}</select>
         </div>
         <div class="ai-setup-actions">
           <button type="button" class="btn-primary ai-grad-btn" id="ai-save-key-btn" style="height:30px">Save & Connect</button>
@@ -192,7 +183,6 @@
     const getKeyBtn = container.querySelector('#ai-get-key-btn');
     const keyInp = container.querySelector('#ai-key-input');
     const eyeBtn = container.querySelector('#ai-key-eye');
-    const modelSel = container.querySelector('#ai-model-sel');
     const saveBtn = container.querySelector('#ai-save-key-btn');
     const testBtn = container.querySelector('#ai-test-key-btn');
     const clearBtn = container.querySelector('#ai-clear-key-btn');
@@ -211,11 +201,6 @@
       statusEl.className = 'ai-setup-status' + (kind ? ' ' + kind : '');
     };
 
-    modelSel?.addEventListener('change', async () => {
-      const next = await saveConfig({ model: modelSel.value });
-      if (onConfigUpdated) onConfigUpdated(next);
-    });
-
     saveBtn?.addEventListener('click', async () => {
       const val = (keyInp.value || '').trim();
       if (!val && !cfg.hasKey) {
@@ -224,28 +209,28 @@
         return;
       }
       saveBtn.disabled = true;
-      setStatus('Testing & saving…');
-      const testRes = await testKey({ apiKey: val || undefined, model: modelSel.value });
+      setStatus('Finding best Free Tier model & connecting…');
+      const testRes = await testKey({ apiKey: val || undefined });
       if (!testRes.ok) {
         saveBtn.disabled = false;
         setStatus(testRes.error || 'Key verification failed', 'err');
         return;
       }
-      const saved = await saveConfig({ apiKey: val || undefined, model: modelSel.value });
+      const saved = await saveConfig({ apiKey: val || undefined, activeModel: testRes.model });
       saveBtn.disabled = false;
       keyInp.value = '';
-      setStatus(`Connected (${testRes.latencyMs}ms) ✓`, 'ok');
-      Glyph.UI.toast('Google Gemini Free API connected!', 'success');
+      setStatus(`Connected · ${testRes.model} (${testRes.latencyMs}ms) ✓`, 'ok');
+      Glyph.UI.toast(`Google Gemini connected (${testRes.model})!`, 'success');
       if (onConfigUpdated) onConfigUpdated(saved);
     });
 
     testBtn?.addEventListener('click', async () => {
       const val = (keyInp.value || '').trim();
       testBtn.disabled = true;
-      setStatus('Testing connection…');
-      const res = await testKey({ apiKey: val || undefined, model: modelSel.value });
+      setStatus('Checking live Free Tier models…');
+      const res = await testKey({ apiKey: val || undefined });
       testBtn.disabled = false;
-      if (res.ok) setStatus(`Connected to ${res.model} (${res.latencyMs}ms) ✓`, 'ok');
+      if (res.ok) setStatus(`Connected · ${res.model} (${res.latencyMs}ms) ✓`, 'ok');
       else setStatus(res.error || 'Connection failed', 'err');
     });
 
@@ -298,7 +283,7 @@
             </div>
           </div>
           <div class="ai-studio-header-right">
-            <button type="button" class="icon-btn" id="ai-toggle-setup" title="Gemini API Key & Model Settings">${Glyph.Icons.settings}</button>
+            <button type="button" class="icon-btn" id="ai-toggle-setup" title="Gemini API Key Settings">${Glyph.Icons.settings}</button>
             <button type="button" class="icon-btn" data-modal-close title="Close (Esc)">${Glyph.Icons.closeLg}</button>
           </div>
         </div>
@@ -417,7 +402,7 @@
           isLoading = true;
           runBtn.disabled = true;
           setActionsEnabled(false);
-          metaPill.textContent = `Refining with ${cfg.model}…`;
+          metaPill.textContent = 'Refining with Gemini Free Tier…';
           stage.innerHTML = `
             <div class="ai-loading-box">
               <div class="ai-loading-top">
@@ -437,8 +422,7 @@
             mode: 'refine',
             text: sourceText,
             instruction,
-            docType,
-            model: cfg.model
+            docType
           });
 
           isLoading = false;
@@ -453,6 +437,10 @@
           }
 
           refinedText = res.text;
+          if (res.model) {
+            cfg.model = res.model;
+            if (modelPill) modelPill.textContent = res.model;
+          }
           lastMeta = `${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s`;
           renderResult();
         }
@@ -553,7 +541,7 @@
             </div>
           </div>
           <div class="ai-studio-header-right">
-            <button type="button" class="icon-btn" id="ai-sum-toggle-setup" title="Gemini API Key & Model Settings">${Glyph.Icons.settings}</button>
+            <button type="button" class="icon-btn" id="ai-sum-toggle-setup" title="Gemini API Key Settings">${Glyph.Icons.settings}</button>
             <button type="button" class="icon-btn" data-modal-close title="Close (Esc)">${Glyph.Icons.closeLg}</button>
           </div>
         </div>
@@ -619,7 +607,7 @@
           }
           isLoading = true;
           setActionsEnabled(false);
-          metaPill.textContent = `Summarizing with ${cfg.model}…`;
+          metaPill.textContent = 'Summarizing with Gemini Free Tier…';
           stage.innerHTML = `
             <div class="ai-loading-box">
               <div class="ai-loading-top">
@@ -639,8 +627,7 @@
             mode: 'summarize',
             text: sourceText,
             style: activeStyle,
-            docType,
-            model: cfg.model
+            docType
           });
 
           isLoading = false;
@@ -653,9 +640,13 @@
           }
 
           summaryMd = res.text;
+          if (res.model) {
+            cfg.model = res.model;
+            if (modelPill) modelPill.textContent = res.model;
+          }
           const sumWords = countWords(summaryMd);
           const reduction = origWords > 0 ? Math.max(0, Math.round((1 - sumWords / origWords) * 100)) : 0;
-          metaPill.textContent = `${sumWords} words (${reduction}% shorter) · ${(res.latencyMs / 1000).toFixed(1)}s`;
+          metaPill.textContent = `${sumWords} words (${reduction}% shorter) · ${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s`;
 
           const renderWrap = document.createElement('div');
           renderWrap.className = 'ai-summary-rendered';
@@ -722,7 +713,7 @@
   }
 
   Glyph.AI = {
-    GEMINI_MODELS,
+    AUTO_MODEL_LABEL,
     REFINE_PRESETS,
     SUMMARY_STYLES,
     computeWordDiffHtml,
