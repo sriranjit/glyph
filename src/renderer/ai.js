@@ -454,7 +454,7 @@
             }
             if (streamPre) {
               streamPre.textContent = chunk.text;
-              stage.scrollTop = stage.scrollHeight;
+              streamPre.scrollTop = streamPre.scrollHeight;
             }
           });
 
@@ -684,7 +684,7 @@
             }
             if (sumStreamEl) {
               sumStreamEl.textContent = chunk.text;
-              stage.scrollTop = stage.scrollHeight;
+              sumStreamEl.scrollTop = sumStreamEl.scrollHeight;
             }
           });
 
