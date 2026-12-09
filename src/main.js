@@ -791,17 +791,23 @@ function sendAiChunk(payload) {
   }
 }
 
-function defaultThinkingModeForModel(cleanModel) {
-  const id = String(cleanModel || '').toLowerCase();
-  if (/^gemini-[3-9]|^gemini-\d{2}/.test(id)) return 'minimal';
-  if (/^gemini-2\.5|^gemini-flash(-lite)?-latest$/.test(id)) return 'budget0';
-  return 'none';
-}
-
 function buildThinkingConfig(mode) {
   if (mode === 'minimal') return { thinkingLevel: 'MINIMAL' };
+  if (mode === 'low') return { thinkingLevel: 'LOW' };
   if (mode === 'budget0') return { thinkingBudget: 0 };
   return null;
+}
+
+function thinkingFallbackChain(cleanModel) {
+  if (modelThinkingMode.has(cleanModel)) {
+    const cached = modelThinkingMode.get(cleanModel);
+    return cached === 'none' ? ['none'] : [cached, 'none'];
+  }
+  const id = String(cleanModel || '').toLowerCase();
+  if (/^gemini-[3-9]|^gemini-\d{2}/.test(id)) return ['minimal', 'low', 'none'];
+  if (/^gemini-flash(-lite)?-latest$/.test(id)) return ['budget0', 'minimal', 'low', 'none'];
+  if (/^gemini-2\.5/.test(id)) return ['budget0', 'none'];
+  return ['none'];
 }
 
 function createTimedSignal(parentSignal, timeoutMs) {
@@ -1007,12 +1013,8 @@ async function invokeSingleGeminiModel({
   signal
 }) {
   const cleanModel = String(model).replace(/^models\//, '').trim();
-  const initialMode = modelThinkingMode.has(cleanModel)
-    ? modelThinkingMode.get(cleanModel)
-    : defaultThinkingModeForModel(cleanModel);
-  const modesToTry = [initialMode];
-  if (initialMode === 'budget0') modesToTry.push('minimal', 'none');
-  else if (initialMode === 'minimal') modesToTry.push('budget0', 'none');
+  const modesToTry = thinkingFallbackChain(cleanModel);
+  let useStream = Boolean(stream);
 
   for (let mi = 0; mi < modesToTry.length; mi++) {
     const tMode = modesToTry[mi];
@@ -1028,7 +1030,7 @@ async function invokeSingleGeminiModel({
       body.systemInstruction = { parts: [{ text: systemInstruction }] };
     }
 
-    const endpoint = stream
+    const endpoint = useStream
       ? `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`
       : `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
@@ -1061,9 +1063,17 @@ async function invokeSingleGeminiModel({
       const data = await res.json().catch(() => ({}));
       timed.cleanup();
       const msg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
+      const isAuthErr = (res.status === 400 && /api.?key/i.test(msg)) || res.status === 401 || res.status === 403;
 
-      // If this model rejects thinkingBudget/thinkingLevel, immediately try fallback thinking mode on the SAME model!
-      if (res.status === 400 && /thinking|budget|level/i.test(msg) && mi < modesToTry.length - 1) {
+      // Google often returns generic HTTP 400 ("Request contains an invalid argument.") when a model
+      // rejects thinkingConfig (thinkingBudget / thinkingLevel) — always fall back cleanly down to 'none'!
+      if (res.status === 400 && !isAuthErr && tCfg && mi < modesToTry.length - 1) {
+        continue;
+      }
+      // If streaming itself returned a non-auth 400 even without thinkingConfig, retry non-streaming once
+      if (res.status === 400 && !isAuthErr && !tCfg && useStream) {
+        useStream = false;
+        mi--;
         continue;
       }
 
@@ -1081,7 +1091,7 @@ async function invokeSingleGeminiModel({
         res.status === 429 ||
         res.status === 503 ||
         res.status === 500 ||
-        (res.status === 400 && /model|not supported|not enabled|deprecated|retired/i.test(msg))
+        res.status === 400
       ) {
         err.retryableModel = true;
       }
@@ -1092,7 +1102,7 @@ async function invokeSingleGeminiModel({
     modelThinkingMode.set(cleanModel, tMode);
 
     const contentType = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '') || '';
-    const isSse = stream && /text\/event-stream/i.test(contentType) && res.body && typeof res.body[Symbol.asyncIterator] === 'function';
+    const isSse = useStream && /text\/event-stream/i.test(contentType) && res.body && typeof res.body[Symbol.asyncIterator] === 'function';
 
     if (isSse) {
       // Clear initial-response timeout once stream starts flowing
@@ -1103,27 +1113,33 @@ async function invokeSingleGeminiModel({
       let usage = null;
       let finishReason = '';
 
+      const processSseLine = (rawLine) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') return;
+        let obj;
+        try { obj = JSON.parse(jsonStr); } catch { return; }
+        if (obj.usageMetadata) usage = obj.usageMetadata;
+        const cand = obj.candidates && obj.candidates[0];
+        if (cand && cand.finishReason) finishReason = cand.finishReason;
+        const delta = extractAnswerTextFromCandidate(cand);
+        if (delta) {
+          fullText += delta;
+          if (typeof onChunk === 'function') onChunk({ delta, text: fullText, model: cleanModel });
+        }
+      };
+
       for await (const rawChunk of res.body) {
         buf += typeof rawChunk === 'string' ? rawChunk : decoder.decode(rawChunk, { stream: true });
         let nl;
         while ((nl = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, nl).trim();
+          processSseLine(buf.slice(0, nl));
           buf = buf.slice(nl + 1);
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr || jsonStr === '[DONE]') continue;
-          let obj;
-          try { obj = JSON.parse(jsonStr); } catch { continue; }
-          if (obj.usageMetadata) usage = obj.usageMetadata;
-          const cand = obj.candidates && obj.candidates[0];
-          if (cand && cand.finishReason) finishReason = cand.finishReason;
-          const delta = extractAnswerTextFromCandidate(cand);
-          if (delta) {
-            fullText += delta;
-            if (typeof onChunk === 'function') onChunk({ delta, text: fullText, model: cleanModel });
-          }
         }
       }
+      buf += decoder.decode();
+      if (buf.trim()) processSseLine(buf);
       const trimmed = fullText.trim();
       if (!trimmed) {
         const err = new Error(`Gemini returned no text (${finishReason || 'Empty response'}).`);
@@ -1319,7 +1335,7 @@ ipcMain.handle('ai:testKey', async (_e, opts) => {
       apiKey: key,
       userPrompt: 'Reply with only the single word: OK',
       temperature: 0,
-      maxOutputTokens: 16,
+      maxOutputTokens: 256,
       stream: false,
       forceRefresh: true
     });
@@ -1386,8 +1402,8 @@ ipcMain.handle('ai:generate', async (event, req) => {
   const t0 = Date.now();
   const reqId = (req && req.reqId) || String(t0);
   const maxOutputTokens = mode === 'summarize'
-    ? 2048
-    : Math.min(4096, Math.max(512, Math.ceil(inputText.length / 2) + 512));
+    ? 4096
+    : Math.min(8192, Math.max(1024, Math.ceil(inputText.length / 2) + 1024));
   try {
     const result = await callGeminiAuto({
       apiKey: st.apiKey,

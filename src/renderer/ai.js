@@ -208,6 +208,13 @@
       statusEl.className = 'ai-setup-status' + (kind ? ' ' + kind : '');
     };
 
+    keyInp?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveBtn?.click();
+      }
+    });
+
     saveBtn?.addEventListener('click', async () => {
       const val = (keyInp.value || '').trim();
       if (!val && !cfg.hasKey) {
@@ -350,7 +357,10 @@
           bindSetupPanel(setupSlot, cfg, (nextCfg) => {
             cfg = nextCfg;
             if (modelPill) modelPill.textContent = cfg.model;
-            if (cfg.hasKey) setupSlot.classList.add('hide');
+            if (cfg.hasKey) {
+              setupSlot.classList.add('hide');
+              if (!refinedText && !isLoading) runRefine();
+            }
           });
         };
         wireSetup();

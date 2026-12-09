@@ -12,6 +12,7 @@
   let isTripleClickRt = false;
   let rtLineSelAnchorIdx = -1;
   let rtLineSelFocusIdx = -1;
+  const activeTableCells = new WeakMap();
 
   /* Theme default ink colors that Chromium contenteditable often injects inline by accident */
   const ACCIDENTAL_DEFAULT_COLORS = new Set([
@@ -464,10 +465,10 @@
         <span class="rt-table-title">Table</span>
         <span class="rt-table-dims">${numRows} × ${numCols}</span>
         <div class="rt-table-actions">
-          <button type="button" class="rt-tbl-btn" data-tbl-act="add-row" title="Add Row">+ Row</button>
-          <button type="button" class="rt-tbl-btn" data-tbl-act="add-col" title="Add Column">+ Col</button>
-          <button type="button" class="rt-tbl-btn" data-tbl-act="del-row" title="Remove Last Row">- Row</button>
-          <button type="button" class="rt-tbl-btn" data-tbl-act="del-col" title="Remove Last Column">- Col</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="add-row" title="Add Row Below Selected">+ Row</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="add-col" title="Add Column After Selected">+ Col</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="del-row" title="Delete Selected Row">- Row</button>
+          <button type="button" class="rt-tbl-btn" data-tbl-act="del-col" title="Delete Selected Column">- Col</button>
           <button type="button" class="rt-tbl-btn danger" data-tbl-act="del-table" title="Delete Table">×</button>
         </div>
       </div>
@@ -526,7 +527,22 @@
     if (onEditCb) onEditCb();
   }
 
-  function appendTableRow(wrap, focusFirst = true) {
+  function getActiveTableCell(wrap) {
+    if (!wrap) return null;
+    const sel = global.getSelection();
+    if (sel && sel.rangeCount) {
+      const n = sel.anchorNode;
+      const liveCell = n && (n.nodeType === 1 ? n : n.parentElement)?.closest('.rt-table th, .rt-table td');
+      if (liveCell && wrap.contains(liveCell)) return liveCell;
+    }
+    const active = document.activeElement && document.activeElement.closest('.rt-table th, .rt-table td');
+    if (active && wrap.contains(active)) return active;
+    const saved = activeTableCells.get(wrap);
+    if (saved && wrap.contains(saved)) return saved;
+    return null;
+  }
+
+  function appendTableRow(wrap, focusFirst = true, afterRow = null) {
     const tbody = wrap && wrap.querySelector('tbody');
     const headerRow = wrap && wrap.querySelector('thead tr');
     if (!tbody || !headerRow) return null;
@@ -535,9 +551,14 @@
     for (let c = 0; c < cols; c++) {
       tr.appendChild(createTableCell('td', ''));
     }
-    tbody.appendChild(tr);
+    if (afterRow && afterRow.parentElement === tbody) {
+      afterRow.insertAdjacentElement('afterend', tr);
+    } else {
+      tbody.appendChild(tr);
+    }
     updateTableMeta(wrap);
     if (focusFirst && tr.firstElementChild) {
+      activeTableCells.set(wrap, tr.firstElementChild);
       tr.firstElementChild.focus();
       placeCaretInElement(tr.firstElementChild, false);
     }
@@ -559,20 +580,33 @@
     const tbody = table && table.querySelector('tbody');
     if (!table || !theadRow || !tbody) return true;
 
+    const curCell = getActiveTableCell(wrap);
+    const curRow = curCell ? curCell.closest('tr') : null;
+    const curColIdx = curCell && curRow ? [...curRow.children].indexOf(curCell) : -1;
+
     if (act === 'add-row') {
-      appendTableRow(wrap, true);
+      const afterRow = curRow && curRow.parentElement === tbody ? curRow : null;
+      appendTableRow(wrap, true, afterRow);
       return true;
     }
 
     if (act === 'add-col') {
       const nextIdx = theadRow.children.length + 1;
       if (nextIdx > 16) return true;
+      const insertAt = curColIdx >= 0 ? curColIdx + 1 : theadRow.children.length;
       const newTh = createTableCell('th', `Header ${nextIdx}`);
-      theadRow.appendChild(newTh);
+      if (insertAt < theadRow.children.length) {
+        theadRow.insertBefore(newTh, theadRow.children[insertAt]);
+      } else {
+        theadRow.appendChild(newTh);
+      }
       tbody.querySelectorAll('tr').forEach((tr) => {
-        tr.appendChild(createTableCell('td', ''));
+        const td = createTableCell('td', '');
+        if (insertAt < tr.children.length) tr.insertBefore(td, tr.children[insertAt]);
+        else tr.appendChild(td);
       });
       updateTableMeta(wrap);
+      activeTableCells.set(wrap, newTh);
       newTh.focus();
       const sel = global.getSelection();
       if (sel) {
@@ -586,24 +620,47 @@
     }
 
     if (act === 'del-row') {
-      const rows = tbody.querySelectorAll('tr');
-      if (rows.length > 1) {
-        rows[rows.length - 1].remove();
-        updateTableMeta(wrap);
-        if (onEditCb) onEditCb();
+      const rows = [...tbody.querySelectorAll('tr')];
+      if (rows.length <= 1) {
+        if (Glyph.UI && Glyph.UI.toast) Glyph.UI.toast('Table must keep at least 1 data row', 'info');
+        return true;
       }
+      const targetRow = curRow && curRow.parentElement === tbody ? curRow : rows[rows.length - 1];
+      const nextRow = targetRow.nextElementSibling || targetRow.previousElementSibling;
+      targetRow.remove();
+      updateTableMeta(wrap);
+      const focusCol = curColIdx >= 0 ? Math.min(curColIdx, (nextRow ? nextRow.children.length - 1 : 0)) : 0;
+      const nextCell = nextRow && nextRow.children[focusCol];
+      if (nextCell) {
+        activeTableCells.set(wrap, nextCell);
+        nextCell.focus();
+        placeCaretInElement(nextCell, false);
+      }
+      if (onEditCb) onEditCb();
       return true;
     }
 
     if (act === 'del-col') {
-      if (theadRow.children.length > 1) {
-        theadRow.lastElementChild.remove();
-        tbody.querySelectorAll('tr').forEach((tr) => {
-          if (tr.lastElementChild) tr.lastElementChild.remove();
-        });
-        updateTableMeta(wrap);
-        if (onEditCb) onEditCb();
+      const colCount = theadRow.children.length;
+      if (colCount <= 1) {
+        if (Glyph.UI && Glyph.UI.toast) Glyph.UI.toast('Table must keep at least 1 column', 'info');
+        return true;
       }
+      const targetCol = curColIdx >= 0 && curColIdx < colCount ? curColIdx : colCount - 1;
+      if (theadRow.children[targetCol]) theadRow.children[targetCol].remove();
+      tbody.querySelectorAll('tr').forEach((tr) => {
+        if (tr.children[targetCol]) tr.children[targetCol].remove();
+      });
+      updateTableMeta(wrap);
+      const focusRow = curRow && table.contains(curRow) ? curRow : theadRow;
+      const nextColIdx = Math.min(targetCol, focusRow.children.length - 1);
+      const nextCell = focusRow.children[nextColIdx];
+      if (nextCell) {
+        activeTableCells.set(wrap, nextCell);
+        nextCell.focus();
+        placeCaretInElement(nextCell, false);
+      }
+      if (onEditCb) onEditCb();
       return true;
     }
 
@@ -633,7 +690,20 @@
       const sel = global.getSelection();
       if (sel && sel.rangeCount && rt && rt.contains(sel.anchorNode)) {
         lastRange = sel.getRangeAt(0).cloneRange();
+        const cell = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('.rt-table th, .rt-table td');
+        if (cell) {
+          const wrap = cell.closest('.rt-table-wrap');
+          if (wrap) activeTableCells.set(wrap, cell);
+        }
         notifyFormatState();
+      }
+    });
+
+    rt.addEventListener('focusin', (e) => {
+      const cell = e.target && e.target.closest && e.target.closest('.rt-table th, .rt-table td');
+      if (cell) {
+        const wrap = cell.closest('.rt-table-wrap');
+        if (wrap) activeTableCells.set(wrap, cell);
       }
     });
 
@@ -643,6 +713,16 @@
 
     // Issue 10: Triple-click in Rich Text selects only that block's text (no trailing newline / next block bleed)
     rt.addEventListener('mousedown', (e) => {
+      // Keep focused table cell intact when clicking table toolbar buttons (- Row / - Col / + Row / + Col)
+      if (e.target.closest('[data-tbl-act]')) {
+        e.preventDefault();
+        return;
+      }
+      const cell = e.target.closest('.rt-table th, .rt-table td');
+      if (cell) {
+        const wrap = cell.closest('.rt-table-wrap');
+        if (wrap) activeTableCells.set(wrap, cell);
+      }
       rtLineSelAnchorIdx = -1;
       rtLineSelFocusIdx = -1;
       isTripleClickRt = e.detail === 3;

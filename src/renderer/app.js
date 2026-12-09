@@ -735,10 +735,10 @@
     els.sbLang.textContent = langInfo.label;
 
     const canRichOrMd = rich || md;
-    [els.btnHeading, els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnCode, els.btnCheck, els.btnPoll, els.btnQuote, els.btnHighlight].forEach((b) => {
+    [els.btnHeading, els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnCode, els.btnCheck, els.btnPoll, els.btnTable, els.btnQuote, els.btnHighlight].forEach((b) => {
       b.classList.toggle('disabled', !canRichOrMd);
     });
-    [els.btnUl, els.btnOl, els.btnTable, els.btnColor].forEach((b) => {
+    [els.btnUl, els.btnOl, els.btnColor].forEach((b) => {
       b.classList.toggle('disabled', tracker);
     });
     els.btnClearFmt.classList.toggle('hide', !rich);
@@ -1412,20 +1412,20 @@
   }
 
   function insertTableAction(rows = 3, cols = 3) {
-    if (isTracker()) {
-      Glyph.UI.toast('Tracker tab is already a structured table', 'info');
+    if (!isRich() && !isMd()) {
+      Glyph.UI.toast('Switch to Rich Text or Markdown to insert a Table', 'info');
       return;
     }
     if (isRich()) {
       Glyph.RichEditor.insertTable(rows, cols);
-    } else {
+    } else if (isMd()) {
       insertTextTable(rows, cols);
     }
   }
 
   function openTablePickerPopover(anchorEl) {
-    if (isTracker()) {
-      Glyph.UI.toast('Tracker tab is already a structured table', 'info');
+    if (!isRich() && !isMd()) {
+      Glyph.UI.toast('Switch to Rich Text or Markdown to insert a Table', 'info');
       return;
     }
     const maxR = 6;
