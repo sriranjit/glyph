@@ -465,11 +465,198 @@
     return html;
   }
 
+  /* ---------- Accurate HTML / XML Tokenizer (Quotes inside text never break highlighting!) ---------- */
+  function tokenizeHtmlXml(src) {
+    if (!src) return [];
+    const segs = [];
+    const len = src.length;
+    let i = 0;
+
+    const pushPlainWithEntities = (start, end) => {
+      if (start >= end) return;
+      const chunk = src.slice(start, end);
+      const entRe = /&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g;
+      let p = 0;
+      let m;
+      while ((m = entRe.exec(chunk)) !== null) {
+        if (m.index > p) segs.push({ start: start + p, end: start + m.index, cls: null });
+        segs.push({ start: start + m.index, end: start + m.index + m[0].length, cls: 'tok-var' });
+        p = m.index + m[0].length;
+      }
+      if (p < chunk.length) segs.push({ start: start + p, end, cls: null });
+    };
+
+    while (i < len) {
+      const lt = src.indexOf('<', i);
+      if (lt < 0) {
+        pushPlainWithEntities(i, len);
+        break;
+      }
+      if (lt > i) {
+        pushPlainWithEntities(i, lt);
+        i = lt;
+      }
+
+      // 1. XML / HTML Comment <!-- ... -->
+      if (src.startsWith('<!--', i)) {
+        const endIdx = src.indexOf('-->', i + 4);
+        const end = endIdx >= 0 ? endIdx + 3 : len;
+        segs.push({ start: i, end, cls: 'tok-com' });
+        i = end;
+        continue;
+      }
+
+      // 2. CDATA section <![CDATA[ ... ]]>
+      if (src.startsWith('<![CDATA[', i)) {
+        const endIdx = src.indexOf(']]>', i + 9);
+        const end = endIdx >= 0 ? endIdx + 3 : len;
+        segs.push({ start: i, end: Math.min(i + 9, end), cls: 'tok-ann' });
+        if (endIdx >= 0) {
+          if (endIdx > i + 9) segs.push({ start: i + 9, end: endIdx, cls: 'tok-str' });
+          segs.push({ start: endIdx, end: endIdx + 3, cls: 'tok-ann' });
+        } else if (end > i + 9) {
+          segs.push({ start: i + 9, end, cls: 'tok-str' });
+        }
+        i = end;
+        continue;
+      }
+
+      // 3. Processing instruction <?xml ... ?>
+      if (src.startsWith('<?', i)) {
+        const endIdx = src.indexOf('?>', i + 2);
+        const end = endIdx >= 0 ? endIdx + 2 : len;
+        // Highlight <?name, attributes, values, and ?>
+        let p = i + 2;
+        while (p < end && /[A-Za-z0-9_.:-]/.test(src[p])) p++;
+        segs.push({ start: i, end: p, cls: 'tok-ann' });
+        const innerEnd = endIdx >= 0 ? endIdx : end;
+        let cur = p;
+        while (cur < innerEnd) {
+          const ch = src[cur];
+          if (ch === '"' || ch === "'") {
+            const qEnd = src.indexOf(ch, cur + 1);
+            const sEnd = qEnd >= 0 && qEnd < innerEnd ? qEnd + 1 : innerEnd;
+            segs.push({ start: cur, end: sEnd, cls: 'tok-str' });
+            cur = sEnd;
+          } else if (/[A-Za-z_:]/.test(ch)) {
+            let aEnd = cur + 1;
+            while (aEnd < innerEnd && /[A-Za-z0-9_.:-]/.test(src[aEnd])) aEnd++;
+            let look = aEnd;
+            while (look < innerEnd && /\s/.test(src[look])) look++;
+            segs.push({ start: cur, end: aEnd, cls: src[look] === '=' ? 'tok-attr' : null });
+            cur = aEnd;
+          } else {
+            const plainStart = cur;
+            cur++;
+            while (cur < innerEnd && src[cur] !== '"' && src[cur] !== "'" && !/[A-Za-z_:]/.test(src[cur])) cur++;
+            segs.push({ start: plainStart, end: cur, cls: null });
+          }
+        }
+        if (endIdx >= 0) segs.push({ start: endIdx, end: endIdx + 2, cls: 'tok-ann' });
+        i = end;
+        continue;
+      }
+
+      // 4. DOCTYPE or SGML declaration <!DOCTYPE ...>
+      if (src.startsWith('<!', i)) {
+        let p = i + 2;
+        let quote = '';
+        let bracketDepth = 0;
+        while (p < len) {
+          const ch = src[p];
+          if (quote) {
+            if (ch === quote) quote = '';
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === '[') {
+            bracketDepth++;
+          } else if (ch === ']' && bracketDepth > 0) {
+            bracketDepth--;
+          } else if (ch === '>' && bracketDepth === 0) {
+            p++;
+            break;
+          }
+          p++;
+        }
+        segs.push({ start: i, end: p, cls: 'tok-ann' });
+        i = p;
+        continue;
+      }
+
+      // 5. Opening or closing tag: <tagName ...> or </tagName>
+      const isClose = src[i + 1] === '/';
+      const nameStart = isClose ? i + 2 : i + 1;
+      if (nameStart < len && /[A-Za-z_:]/.test(src[nameStart])) {
+        let nameEnd = nameStart + 1;
+        while (nameEnd < len && /[A-Za-z0-9_.:-]/.test(src[nameEnd])) nameEnd++;
+        segs.push({ start: i, end: nameEnd, cls: 'tok-tag' });
+        let cur = nameEnd;
+        let closed = false;
+        while (cur < len) {
+          const ch = src[cur];
+          if (ch === '>') {
+            segs.push({ start: cur, end: cur + 1, cls: 'tok-tag' });
+            cur++;
+            closed = true;
+            break;
+          }
+          if (ch === '/' && src[cur + 1] === '>') {
+            segs.push({ start: cur, end: cur + 2, cls: 'tok-tag' });
+            cur += 2;
+            closed = true;
+            break;
+          }
+          if (ch === '<') {
+            // Unclosed broken tag — stop before next tag so we never swallow the document
+            break;
+          }
+          if (ch === '"' || ch === "'") {
+            const qEnd = src.indexOf(ch, cur + 1);
+            const sEnd = qEnd >= 0 ? qEnd + 1 : len;
+            segs.push({ start: cur, end: sEnd, cls: 'tok-str' });
+            cur = sEnd;
+          } else if (/[A-Za-z_:]/.test(ch)) {
+            let aEnd = cur + 1;
+            while (aEnd < len && /[A-Za-z0-9_.:-]/.test(src[aEnd])) aEnd++;
+            let look = aEnd;
+            while (look < len && /\s/.test(src[look])) look++;
+            segs.push({ start: cur, end: aEnd, cls: src[look] === '=' ? 'tok-attr' : 'tok-attr' });
+            cur = aEnd;
+          } else {
+            const plainStart = cur;
+            cur++;
+            while (
+              cur < len &&
+              src[cur] !== '>' &&
+              src[cur] !== '<' &&
+              src[cur] !== '"' &&
+              src[cur] !== "'" &&
+              !(src[cur] === '/' && src[cur + 1] === '>') &&
+              !/[A-Za-z_:]/.test(src[cur])
+            ) {
+              cur++;
+            }
+            segs.push({ start: plainStart, end: cur, cls: null });
+          }
+        }
+        i = closed ? cur : cur;
+        continue;
+      }
+
+      // Stray '<' in text (e.g. a < b)
+      segs.push({ start: i, end: i + 1, cls: null });
+      i++;
+    }
+    return segs;
+  }
+
   function highlight(src, langKey, findMatches, currentIdx) {
     if (!src) return '';
     let segs;
     if (langKey === 'md') {
       segs = tokenizeMarkdown(src);
+    } else if (langKey === 'html') {
+      segs = tokenizeHtmlXml(src);
     } else if (RULES[langKey]) {
       segs = tokenizeCode(src, langKey);
     } else {
@@ -609,27 +796,239 @@
     return minify ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2);
   }
 
+  /**
+   * Accurate XML / HTML Pretty Formatter:
+   * - Respects quoted attributes containing '>' or '<' (never corrupts <item expr="x > 0">)
+   * - Preserves <!-- comments -->, <![CDATA[...]]>, <?xml ...?>, <!DOCTYPE ...>, <script>/<style>/<pre>
+   * - Distinguishes XML tags like <link>https://...</link> from HTML void tags like <link rel="...">
+   * - Keeps simple single-line leaf elements (<title>Hello</title>) cleanly on one line
+   */
   function formatXmlHtml(src) {
-    const raw = String(src || '').trim();
+    const raw = String(src || '').replace(/\r\n?/g, '\n').trim();
     if (!raw) return raw;
-    const voidTags = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
-    const tokens = raw.replace(/>\s+</g, '><').split(/(<[^>]+>)/g).filter(Boolean);
+
+    const HTML_VOID = new Set([
+      'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+      'link', 'meta', 'param', 'source', 'track', 'wbr'
+    ]);
+    const RAW_TEXT_TAGS = new Set(['script', 'style', 'pre', 'textarea']);
+    const isExplicitXml = /^<\?xml\b/i.test(raw);
+
+    // Step 1: Tokenize properly without splitting inside quotes, comments, CDATA, PIs, or DOCTYPE
+    const tokens = [];
+    const len = raw.length;
+    let i = 0;
+
+    while (i < len) {
+      if (raw[i] === '<') {
+        // Comment <!-- ... -->
+        if (raw.startsWith('<!--', i)) {
+          const endIdx = raw.indexOf('-->', i + 4);
+          const end = endIdx >= 0 ? endIdx + 3 : len;
+          tokens.push({ kind: 'comment', text: raw.slice(i, end) });
+          i = end;
+          continue;
+        }
+        // CDATA <![CDATA[ ... ]]>
+        if (raw.startsWith('<![CDATA[', i)) {
+          const endIdx = raw.indexOf(']]>', i + 9);
+          const end = endIdx >= 0 ? endIdx + 3 : len;
+          tokens.push({ kind: 'cdata', text: raw.slice(i, end) });
+          i = end;
+          continue;
+        }
+        // Processing instruction <? ... ?>
+        if (raw.startsWith('<?', i)) {
+          const endIdx = raw.indexOf('?>', i + 2);
+          const end = endIdx >= 0 ? endIdx + 2 : len;
+          tokens.push({ kind: 'pi', text: raw.slice(i, end) });
+          i = end;
+          continue;
+        }
+        // Declaration <!DOCTYPE ...> (supports internal DTD subset [...])
+        if (raw.startsWith('<!', i)) {
+          let p = i + 2;
+          let q = '';
+          let depth = 0;
+          while (p < len) {
+            const ch = raw[p];
+            if (q) { if (ch === q) q = ''; }
+            else if (ch === '"' || ch === "'") q = ch;
+            else if (ch === '[') depth++;
+            else if (ch === ']' && depth > 0) depth--;
+            else if (ch === '>' && depth === 0) { p++; break; }
+            p++;
+          }
+          tokens.push({ kind: 'decl', text: raw.slice(i, p) });
+          i = p;
+          continue;
+        }
+        // Closing tag </name>
+        if (raw[i + 1] === '/' && /[A-Za-z_:]/.test(raw[i + 2] || '')) {
+          const gt = raw.indexOf('>', i + 2);
+          const end = gt >= 0 ? gt + 1 : len;
+          const tagText = raw.slice(i, end);
+          const nameM = tagText.match(/^<\/([A-Za-z_:][A-Za-z0-9_.:-]*)/);
+          tokens.push({ kind: 'close', name: nameM ? nameM[1] : '', text: tagText });
+          i = end;
+          continue;
+        }
+        // Opening or self-closing tag <name ...> (respecting quoted attribute values!)
+        if (/[A-Za-z_:]/.test(raw[i + 1] || '')) {
+          let p = i + 2;
+          let q = '';
+          while (p < len) {
+            const ch = raw[p];
+            if (q) {
+              if (ch === q) q = '';
+            } else if (ch === '"' || ch === "'") {
+              q = ch;
+            } else if (ch === '>') {
+              p++;
+              break;
+            }
+            p++;
+          }
+          const tagText = raw.slice(i, p);
+          const nameM = tagText.match(/^<([A-Za-z_:][A-Za-z0-9_.:-]*)/);
+          const name = nameM ? nameM[1] : '';
+          const selfClose = /\/\s*>$/.test(tagText);
+          tokens.push({ kind: selfClose ? 'self' : 'open', name, text: tagText });
+          i = p;
+
+          // Preserve raw-text HTML elements (<script>, <style>, <pre>, <textarea>) verbatim
+          if (!selfClose && !isExplicitXml && RAW_TEXT_TAGS.has(name.toLowerCase())) {
+            const closeRe = new RegExp('<\\/' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*>', 'i');
+            const rest = raw.slice(i);
+            const cm = closeRe.exec(rest);
+            if (cm) {
+              if (cm.index > 0) {
+                tokens.push({ kind: 'raw', text: rest.slice(0, cm.index) });
+              }
+              tokens.push({ kind: 'close', name, text: cm[0] });
+              i += cm.index + cm[0].length;
+            }
+          }
+          continue;
+        }
+      }
+
+      // Text node up to next real markup start
+      let p = i + 1;
+      while (p < len) {
+        if (raw[p] === '<') {
+          const nxt = raw[p + 1] || '';
+          if (nxt === '/' || nxt === '!' || nxt === '?' || /[A-Za-z_:]/.test(nxt)) break;
+        }
+        p++;
+      }
+      tokens.push({ kind: 'text', text: raw.slice(i, p) });
+      i = p;
+    }
+
+    // Drop pure-whitespace inter-tag text tokens (preserving significant text nodes)
+    const clean = [];
+    for (let k = 0; k < tokens.length; k++) {
+      const tok = tokens[k];
+      if (tok.kind === 'text') {
+        if (!tok.text.trim()) continue;
+      }
+      clean.push(tok);
+    }
+
+    // Determine which HTML void tags actually have a matching close tag in this document
+    const hasExplicitClose = new Set();
+    for (let k = 0; k < clean.length; k++) {
+      if (clean[k].kind === 'close') hasExplicitClose.add(clean[k].name.toLowerCase());
+    }
+
+    const isVoidOpen = (tok) => {
+      if (tok.kind !== 'open') return false;
+      if (isExplicitXml) return false;
+      const lower = tok.name.toLowerCase();
+      if (!HTML_VOID.has(lower)) return false;
+      // If document explicitly closes </link>, </meta>, etc., treat as paired XML element!
+      return !hasExplicitClose.has(lower);
+    };
+
+    // Step 2: Pretty-print with clean indentation & inline leaf collapsing
     let indent = 0;
     const lines = [];
-    for (const tok of tokens) {
-      const t = tok.trim();
-      if (!t) continue;
-      if (/^<\//.test(t)) {
+    const pad = (lvl) => '  '.repeat(lvl);
+
+    for (let k = 0; k < clean.length; k++) {
+      const tok = clean[k];
+
+      if (tok.kind === 'open') {
+        const voidTag = isVoidOpen(tok);
+        const openText = tok.text.trim();
+
+        if (voidTag) {
+          lines.push(pad(indent) + openText);
+          continue;
+        }
+
+        const next1 = clean[k + 1];
+        const next2 = clean[k + 2];
+
+        // Collapse empty paired tag: <tag></tag> on one line
+        if (next1 && next1.kind === 'close' && next1.name.toLowerCase() === tok.name.toLowerCase()) {
+          lines.push(pad(indent) + openText + next1.text.trim());
+          k += 1;
+          continue;
+        }
+
+        // Collapse simple single-line leaf element: <title>Hello World</title> on one line!
+        if (
+          next1 &&
+          (next1.kind === 'text' || next1.kind === 'cdata') &&
+          next2 &&
+          next2.kind === 'close' &&
+          next2.name.toLowerCase() === tok.name.toLowerCase() &&
+          !openText.includes('\n') &&
+          !next1.text.includes('\n')
+        ) {
+          const inner = next1.kind === 'cdata' ? next1.text : next1.text.trim();
+          lines.push(pad(indent) + openText + inner + next2.text.trim());
+          k += 2;
+          continue;
+        }
+
+        lines.push(pad(indent) + openText);
+        indent++;
+      } else if (tok.kind === 'close') {
         indent = Math.max(0, indent - 1);
-        lines.push('  '.repeat(indent) + t);
-      } else if (/^<[^!?]/.test(t) && !/\/>$/.test(t)) {
-        const tagM = t.match(/^<([A-Za-z0-9:-]+)/);
-        lines.push('  '.repeat(indent) + t);
-        if (tagM && !voidTags.test(tagM[1])) indent++;
-      } else {
-        lines.push('  '.repeat(indent) + t);
+        lines.push(pad(indent) + tok.text.trim());
+      } else if (tok.kind === 'self' || tok.kind === 'pi' || tok.kind === 'decl') {
+        lines.push(pad(indent) + tok.text.trim());
+      } else if (tok.kind === 'comment') {
+        const cLines = tok.text.split('\n');
+        if (cLines.length === 1) {
+          lines.push(pad(indent) + cLines[0].trim());
+        } else {
+          lines.push(pad(indent) + cLines[0].trim());
+          for (let j = 1; j < cLines.length; j++) {
+            const sub = cLines[j].trim();
+            lines.push(sub ? pad(indent) + sub : '');
+          }
+        }
+      } else if (tok.kind === 'cdata') {
+        lines.push(pad(indent) + tok.text);
+      } else if (tok.kind === 'raw') {
+        // Preserve raw script/style/pre content without mangling
+        const rawBody = tok.text.replace(/^\n+|\n+$/g, '');
+        if (rawBody) {
+          lines.push(rawBody);
+        }
+      } else if (tok.kind === 'text') {
+        const tLines = tok.text.split('\n');
+        for (let j = 0; j < tLines.length; j++) {
+          const sub = tLines[j].trim();
+          if (sub) lines.push(pad(indent) + sub);
+        }
       }
     }
+
     return lines.join('\n');
   }
 

@@ -710,6 +710,7 @@
     rt.addEventListener('keydown', onKeyDown);
     rt.addEventListener('paste', onPaste);
     rt.addEventListener('copy', onCopy);
+    rt.addEventListener('cut', onCut);
 
     // Issue 10: Triple-click in Rich Text selects only that block's text (no trailing newline / next block bleed)
     rt.addEventListener('mousedown', (e) => {
@@ -1706,23 +1707,150 @@
     }
   }
 
-  /* ---------- Clean Copy (strips any zero-width spaces so URLs never get %E2%80%8B!) ---------- */
+  /* ---------- Clean Rich Text Copy / Cut: keeps text color, weight & styling, strips ALL background colors ---------- */
+  const COPY_KEEP_STYLE_PROPS = [
+    'color',
+    'font-weight',
+    'font-style',
+    'text-decoration',
+    'text-decoration-line',
+    'font-size',
+    'font-family',
+    'text-align'
+  ];
+  const COPY_ANCESTOR_TAGS = new Set([
+    'STRONG', 'B', 'EM', 'I', 'U', 'S', 'STRIKE', 'DEL', 'SUB', 'SUP',
+    'CODE', 'A', 'SPAN', 'FONT', 'MARK', 'H1', 'H2', 'H3', 'BLOCKQUOTE'
+  ]);
+
+  function sanitizeNodeForRichCopy(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
+
+    // Convert <mark> to <span> so highlight background is never copied while keeping text styling
+    if (el.tagName === 'MARK') {
+      const span = document.createElement('span');
+      if (el.getAttribute('style')) span.setAttribute('style', el.getAttribute('style'));
+      while (el.firstChild) span.appendChild(el.firstChild);
+      el.replaceWith(span);
+      el = span;
+    }
+
+    // Remove legacy bgcolor & editor-internal classes/attributes
+    el.removeAttribute('bgcolor');
+    el.removeAttribute('contenteditable');
+    el.removeAttribute('data-placeholder');
+
+    if (el.style) {
+      // Explicitly strip ALL background styles
+      el.style.removeProperty('background');
+      el.style.removeProperty('background-color');
+      el.style.removeProperty('background-image');
+      el.style.removeProperty('background-clip');
+      el.style.removeProperty('background-position');
+      el.style.removeProperty('background-repeat');
+      el.style.removeProperty('background-size');
+
+      // Keep only intentional text formatting properties (color, weight, style, decoration, font)
+      const kept = [];
+      for (const prop of COPY_KEEP_STYLE_PROPS) {
+        const val = el.style.getPropertyValue(prop);
+        if (!val) continue;
+        if (prop === 'color' && (el.classList.contains('rt-default-color') || (isAccidentalDefaultColor(val) && el.dataset.inkColor !== 'custom'))) {
+          continue;
+        }
+        kept.push(`${prop}: ${val}`);
+      }
+      if (kept.length) el.setAttribute('style', kept.join('; '));
+      else el.removeAttribute('style');
+    }
+
+    // Convert legacy <font color="..."> safely (no background)
+    if (el.tagName === 'FONT') {
+      const c = el.getAttribute('color');
+      if (c && !isAccidentalDefaultColor(c)) {
+        el.style.color = c;
+      }
+    }
+  }
+
+  function buildRichCopyPayload(sel) {
+    const range = sel.getRangeAt(0);
+    const cleanedText = cleanZeroWidth(sel.toString());
+    const tmp = document.createElement('div');
+    const frag = range.cloneContents();
+    tmp.appendChild(frag);
+
+    // Preserve enclosing inline formatting ancestors (e.g. selecting a single word inside <b style="color:red">)
+    let ancestor = range.commonAncestorContainer;
+    if (ancestor && ancestor.nodeType === Node.TEXT_NODE) ancestor = ancestor.parentElement;
+    const wrappers = [];
+    while (ancestor && ancestor !== rt && rt.contains(ancestor)) {
+      if (COPY_ANCESTOR_TAGS.has(ancestor.tagName)) {
+        // Only wrap if selection isn't already wrapped in an identical top-level tag
+        const shallow = document.createElement(ancestor.tagName === 'MARK' ? 'span' : ancestor.tagName.toLowerCase());
+        if (ancestor.tagName === 'A' && ancestor.getAttribute('href')) {
+          shallow.setAttribute('href', ancestor.getAttribute('href'));
+        }
+        if (ancestor.getAttribute('style')) shallow.setAttribute('style', ancestor.getAttribute('style'));
+        if (ancestor.getAttribute('color')) shallow.setAttribute('color', ancestor.getAttribute('color'));
+        if (ancestor.dataset && ancestor.dataset.inkColor) shallow.dataset.inkColor = ancestor.dataset.inkColor;
+        if (ancestor.classList && ancestor.classList.contains('rt-default-color')) shallow.classList.add('rt-default-color');
+        sanitizeNodeForRichCopy(shallow);
+        // Skip empty no-op <span> wrappers
+        if (shallow.tagName !== 'SPAN' || shallow.getAttribute('style')) {
+          wrappers.push(shallow);
+        }
+      }
+      ancestor = ancestor.parentElement;
+    }
+
+    // Sanitize all copied descendants (strip all bg colors, keep text colors, weight, styling)
+    [...tmp.querySelectorAll('*')].forEach((node) => sanitizeNodeForRichCopy(node));
+    // Remove table/poll toolbar chrome buttons if a whole card was copied
+    tmp.querySelectorAll('.rt-table-bar, .rt-poll-header-actions, .rt-poll-footer, .rt-poll-opt-actions, .rt-poll-drag, .rt-poll-bar-track').forEach((n) => n.remove());
+
+    let inner = tmp.innerHTML;
+    for (const w of wrappers) {
+      w.innerHTML = inner;
+      inner = w.outerHTML;
+    }
+    return {
+      plain: cleanedText,
+      html: cleanZeroWidth(inner)
+    };
+  }
+
   function onCopy(e) {
     const sel = global.getSelection();
     if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
-    const rawText = sel.toString();
-    if (!rawText.includes('\u200B')) return;
-    const cleanedText = cleanZeroWidth(rawText);
     const cd = e.clipboardData || global.clipboardData;
     if (!cd) return;
     e.preventDefault();
-    cd.setData('text/plain', cleanedText);
     try {
-      const frag = sel.getRangeAt(0).cloneContents();
-      const tmp = document.createElement('div');
-      tmp.appendChild(frag);
-      cd.setData('text/html', cleanZeroWidth(tmp.innerHTML));
-    } catch {}
+      const payload = buildRichCopyPayload(sel);
+      cd.setData('text/plain', payload.plain);
+      cd.setData('text/html', payload.html);
+    } catch {
+      cd.setData('text/plain', cleanZeroWidth(sel.toString()));
+    }
+  }
+
+  function onCut(e) {
+    const sel = global.getSelection();
+    if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
+    const cd = e.clipboardData || global.clipboardData;
+    if (!cd) return;
+    e.preventDefault();
+    try {
+      const payload = buildRichCopyPayload(sel);
+      cd.setData('text/plain', payload.plain);
+      cd.setData('text/html', payload.html);
+      document.execCommand('delete', false, null);
+      if (onEditCb) onEditCb();
+      notifyFormatState();
+    } catch {
+      cd.setData('text/plain', cleanZeroWidth(sel.toString()));
+    }
   }
 
   /* ---------- Theme-Safe Smart Paste + Rock-Solid URL Paste (Issue 2) ---------- */

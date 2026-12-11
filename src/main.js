@@ -51,21 +51,31 @@ function safeId(id) {
 }
 
 /**
- * Atomic file write: write to temp file, flush to disk (fsync), then atomic rename.
- * Protects against partial/corrupt files on sudden power loss or OS shutdown.
+ * Crash-safe atomic file write with Windows NTFS EPERM/EBUSY resilience:
+ * write to temp file, best-effort fsync, rename with fallback so Windows Defender
+ * or OneDrive transient locks never crash the app.
  */
 function atomicWriteFileSync(targetPath, data) {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
   const fd = fs.openSync(tmpPath, 'w');
   try {
     fs.writeSync(fd, data, 0, 'utf8');
-    fs.fsyncSync(fd);
+    try { fs.fsyncSync(fd); } catch {}
   } finally {
     fs.closeSync(fd);
   }
-  fs.renameSync(tmpPath, targetPath);
+  try {
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    // On Windows NTFS, antivirus/indexer can briefly lock targetPath on rename (EPERM/EBUSY/EACCES)
+    try {
+      fs.writeFileSync(targetPath, data, 'utf8');
+    } finally {
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
+  }
 }
 
 const asyncWriteQueues = new Map();
@@ -81,11 +91,32 @@ function enqueueAtomicWriteAsync(targetPath, data) {
       const fh = await fs.promises.open(tmpPath, 'w');
       try {
         await fh.writeFile(data, 'utf8');
-        await fh.datasync();
+        try { await fh.datasync(); } catch {}
       } finally {
         await fh.close();
       }
-      await fs.promises.rename(tmpPath, targetPath);
+      let renamed = false;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await fs.promises.rename(tmpPath, targetPath);
+          renamed = true;
+          break;
+        } catch (err) {
+          const code = err && err.code;
+          if ((code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 45 * (attempt + 1)));
+            continue;
+          }
+          break;
+        }
+      }
+      if (!renamed) {
+        try {
+          await fs.promises.writeFile(targetPath, data, 'utf8');
+        } finally {
+          try { await fs.promises.unlink(tmpPath); } catch {}
+        }
+      }
     });
   asyncWriteQueues.set(targetPath, next);
   next.finally(() => {
@@ -231,8 +262,8 @@ function loadFullSession() {
         const stat = fs.statSync(tab.path);
         const diskMtime = stat.mtimeMs;
         if (tab.saved && (!tab.mtime || diskMtime > tab.mtime + 500 || draftContent === null)) {
-          // Tab was clean and disk file is available — load fresh disk version
-          tab.content = fs.readFileSync(tab.path, 'utf8');
+          // Tab was clean and disk file is available — load fresh disk version (UTF-16 / size safe)
+          tab.content = readDiskFile(tab.path).content;
           tab.mtime = diskMtime;
           tab.diskLoaded = true;
         } else {
@@ -284,10 +315,64 @@ function getSavedWindowState() {
   return state;
 }
 
-/* ---------- File helpers ---------- */
+/* ---------- File helpers (Windows UTF-16 BOM, size & binary safe) ---------- */
+const MAX_OPEN_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safe cap to prevent renderer OOM/freeze
+const IGNORED_CLI_EXT_RE = /\.(exe|dll|msi|sys|asar|bin|zip|7z|rar|tar|gz|png|jpe?g|gif|webp|ico|bmp|pdf|mp3|mp4|avi|mkv|mov|woff2?|ttf|otf)$/i;
+
+function decodeTextBuffer(buf) {
+  if (!buf || !buf.length) return '';
+  // UTF-16 LE BOM (FF FE) — common on Windows Notepad & PowerShell redirection
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString('utf16le');
+  }
+  // UTF-16 BE BOM (FE FF)
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const swapped = Buffer.allocUnsafe(buf.length - 2);
+    for (let i = 2; i + 1 < buf.length; i += 2) {
+      swapped[i - 2] = buf[i + 1];
+      swapped[i - 1] = buf[i];
+    }
+    return swapped.toString('utf16le');
+  }
+  // UTF-8 BOM (EF BB BF)
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf8');
+  }
+  // Heuristic UTF-16 LE without BOM (alternating ASCII + NUL bytes) vs binary NUL check
+  const sampleLen = Math.min(buf.length, 8192);
+  let nulEven = 0;
+  let nulOdd = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) {
+      if (i % 2 === 0) nulEven++;
+      else nulOdd++;
+    }
+  }
+  const totalNul = nulEven + nulOdd;
+  if (totalNul > 0) {
+    if (nulOdd > sampleLen * 0.25 && nulEven < sampleLen * 0.02) {
+      return buf.toString('utf16le');
+    }
+    if (totalNul > 16) {
+      throw new Error('This file appears to be a binary file and cannot be opened as text.');
+    }
+    // Strip stray single NUL bytes so Chromium textarea/IPC never chokes on them
+    return buf.toString('utf8').replace(/\u0000/g, '');
+  }
+  return buf.toString('utf8');
+}
+
 function readDiskFile(filePath) {
   const stat = fs.statSync(filePath);
-  const content = fs.readFileSync(filePath, 'utf8');
+  if (!stat.isFile()) {
+    throw new Error('Target path is not a readable file.');
+  }
+  if (stat.size > MAX_OPEN_FILE_BYTES) {
+    const mb = (stat.size / (1024 * 1024)).toFixed(1);
+    throw new Error(`File is too large (${mb} MB). Maximum supported size is 25 MB.`);
+  }
+  const buf = fs.readFileSync(filePath);
+  const content = decodeTextBuffer(buf);
   return {
     path: filePath,
     name: path.basename(filePath),
@@ -297,18 +382,38 @@ function readDiskFile(filePath) {
   };
 }
 
+function normalizePathForCompare(p) {
+  if (!p) return '';
+  try {
+    const resolved = path.resolve(p);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  } catch {
+    return '';
+  }
+}
+
 function extractCliFiles(argv, baseDir) {
   const files = [];
-  // Skip electron executable and script path (or packaged app binary)
+  const execSelf = normalizePathForCompare(process.execPath);
+  const portableSelf = normalizePathForCompare(process.env.PORTABLE_EXECUTABLE_FILE);
+  const appEntry = normalizePathForCompare(path.join(__dirname, 'main.js'));
   const startIdx = app.isPackaged ? 1 : 2;
   for (let i = startIdx; i < argv.length; i++) {
-    let arg = argv[i];
+    let arg = String(argv[i] || '').trim();
     if (!arg || arg.startsWith('-')) continue;
+    // Strip accidental surrounding quotes passed by Windows shell associations
+    arg = arg.replace(/^"+|"+$/g, '').trim();
+    if (!arg || arg === '.' || arg === './') continue;
     try {
       if (/^file:\/\//i.test(arg)) {
         arg = fileURLToPath(arg);
       }
       const resolved = baseDir && !path.isAbsolute(arg) ? path.resolve(baseDir, arg) : path.resolve(arg);
+      const cmp = normalizePathForCompare(resolved);
+      if (!cmp || cmp === execSelf || (portableSelf && cmp === portableSelf) || cmp === appEntry) {
+        continue;
+      }
+      if (IGNORED_CLI_EXT_RE.test(resolved)) continue;
       if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
         files.push(resolved);
       }
@@ -358,7 +463,9 @@ function sendFilesToRenderer(filePaths) {
 
 function createWindow() {
   const ws = getSavedWindowState();
-  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const winIconIco = path.join(__dirname, '..', 'build', 'icon.ico');
+  const winIconPng = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconPath = process.platform === 'win32' && fs.existsSync(winIconIco) ? winIconIco : winIconPng;
   const winOpts = {
     width: ws.width,
     height: ws.height,
@@ -423,6 +530,18 @@ function createWindow() {
     rendererReady = false;
   });
 
+  // Recover gracefully if Chromium's renderer process ever crashes unexpectedly
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    logCrashDiagnostics(`render-process-gone: ${JSON.stringify(details || {})}`);
+    if (mainWindow && !mainWindow.isDestroyed() && !isForceClosing) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadFile(path.join(__dirname, 'index.html')).catch(() => {});
+        }
+      }, 300);
+    }
+  });
+
   // Prevent navigation away from app (e.g., accidental file drop onto window)
   mainWindow.webContents.on('will-navigate', (e, url) => {
     if (!/^file:\/\/.*\/src\/index\.html$/i.test(url)) {
@@ -481,31 +600,40 @@ ipcMain.handle('app:takePendingFiles', async () => {
   const files = pendingOpenFiles.splice(0);
   return readPendingFileList(files);
 });
+let isFileDialogOpen = false;
+
 ipcMain.handle('dialog:open', async () => {
-  const r = await dialog.showOpenDialog(mainWindow, {
-    properties: ['openFile', 'multiSelections'],
-    filters: [
-      { name: 'All Supported Files', extensions: ['md', 'markdown', 'txt', 'html', 'htm', 'tracker', 'sql', 'java', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'jsx', 'tsx', 'py', 'css', 'xml', 'yml', 'yaml', 'log', 'csv', 'ini', 'conf', 'env'] },
-      { name: 'Markdown', extensions: ['md', 'markdown'] },
-      { name: 'Rich Text / HTML', extensions: ['html', 'htm'] },
-      { name: 'Tracker', extensions: ['tracker'] },
-      { name: 'Plain Text', extensions: ['txt', 'log'] },
-      { name: 'SQL', extensions: ['sql'] },
-      { name: 'Java', extensions: ['java'] },
-      { name: 'Shell / Terminal', extensions: ['sh', 'bash', 'zsh', 'ps1', 'bat', 'cmd'] },
-      { name: 'All Files', extensions: ['*'] }
-    ]
-  });
-  if (r.canceled) return [];
-  const files = [];
-  for (const fp of r.filePaths) {
-    try {
-      files.push(readDiskFile(fp));
-    } catch (err) {
-      files.push({ path: fp, name: path.basename(fp), error: err.message });
+  if (isFileDialogOpen) return [];
+  isFileDialogOpen = true;
+  try {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const dialogOpts = {
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'log', 'csv'] },
+        { name: 'Code & Config', extensions: ['sql', 'java', 'sh', 'bash', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'py', 'css', 'xml', 'yml', 'yaml'] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    };
+    const r = parentWin
+      ? await dialog.showOpenDialog(parentWin, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (!r || r.canceled || !Array.isArray(r.filePaths)) return [];
+    const files = [];
+    for (const fp of r.filePaths) {
+      try {
+        files.push(readDiskFile(fp));
+      } catch (err) {
+        files.push({ path: fp, name: path.basename(fp), error: (err && err.message) || 'Could not read file' });
+      }
     }
+    return files;
+  } catch (err) {
+    logCrashDiagnostics(`dialog:open error: ${(err && err.stack) || err}`);
+    return [];
+  } finally {
+    isFileDialogOpen = false;
   }
-  return files;
 });
 
 ipcMain.handle('file:read', async (_e, filePath) => {
@@ -584,11 +712,22 @@ ipcMain.handle('file:saveAs', async (_e, opts) => {
     { name: 'Plain Text (*.txt)', extensions: ['txt'] }
   ];
 
-  const r = await dialog.showSaveDialog(mainWindow, {
-    defaultPath: defaultName,
-    filters
-  });
-  if (r.canceled || !r.filePath) return null;
+  if (isFileDialogOpen) return null;
+  isFileDialogOpen = true;
+  let r = null;
+  try {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const optsDlg = { defaultPath: defaultName, filters };
+    r = parentWin
+      ? await dialog.showSaveDialog(parentWin, optsDlg)
+      : await dialog.showSaveDialog(optsDlg);
+  } catch (err) {
+    logCrashDiagnostics(`file:saveAs dialog error: ${(err && err.stack) || err}`);
+    return null;
+  } finally {
+    isFileDialogOpen = false;
+  }
+  if (!r || r.canceled || !r.filePath) return null;
 
   let toWrite = content;
   if (type === 'text') {
@@ -1750,17 +1889,46 @@ ipcMain.on('session:flush-done', (_e, payload) => {
   ipcMain.emit('session:flush-ack');
 });
 
+/* ---------- Crash Diagnostics & Windows Stability Guards ---------- */
+function logCrashDiagnostics(msg) {
+  try {
+    ensureSessionDirs();
+    const p = path.join(SESSION_DIR(), 'crash.log');
+    fs.appendFileSync(p, `[${new Date().toISOString()}] ${String(msg || '')}\n`, 'utf8');
+  } catch {}
+}
+
+process.on('uncaughtException', (err) => {
+  logCrashDiagnostics(`uncaughtException: ${(err && err.stack) || err}`);
+});
+process.on('unhandledRejection', (reason) => {
+  logCrashDiagnostics(`unhandledRejection: ${(reason && reason.stack) || reason}`);
+});
+
 /* ---------- App lifecycle & Single-Instance Lock ---------- */
 app.setName('Glyph');
+const INITIAL_LAUNCH_CWD = (() => {
+  try { return process.cwd(); } catch { return ''; }
+})();
+
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox');
+}
+if (process.platform === 'win32') {
+  // Prevent Chromium 130 / Electron 33 WDDM GPU-sandbox & native IFileOpenDialog crashes on Windows
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  try {
+    process.chdir(path.dirname(process.execPath));
+  } catch {}
 }
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  pendingOpenFiles = extractCliFiles(process.argv);
+  pendingOpenFiles = extractCliFiles(process.argv, INITIAL_LAUNCH_CWD);
 
   app.on('second-instance', (_event, argv, workingDirectory) => {
     if (mainWindow) {

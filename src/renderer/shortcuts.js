@@ -41,6 +41,7 @@
     { id: 'edit.emoji',          category: 'Edit',   label: 'Insert Emoji',               defaultCombo: 'Ctrl+.' },
     { id: 'ai.refine',           category: 'AI',     label: 'AI Refine Text (Gemini)',    defaultCombo: 'Ctrl+Shift+R' },
     { id: 'ai.summarize',        category: 'AI',     label: 'AI Summarize Document',      defaultCombo: 'Ctrl+Shift+M' },
+    { id: 'tools.diff',          category: 'Tools',  label: 'Diff Checker (Side-by-Side)',defaultCombo: 'Ctrl+Alt+D' },
 
     { id: 'format.bold',         category: 'Format', label: 'Bold (Rich & Markdown)',     defaultCombo: 'Ctrl+B' },
     { id: 'format.italic',       category: 'Format', label: 'Italic (Rich & Markdown)',   defaultCombo: 'Ctrl+I' },

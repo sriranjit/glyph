@@ -1,6 +1,6 @@
 {
   "name": "glyph",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Glyph - a modern desktop text editor",
   "author": { "name": "Sri Ranjit M", "email": "sri@example.com" },
   "homepage": "https://github.com/sriranjit/glyph",
@@ -25,7 +25,7 @@
     "executableName": "glyph",
     "afterPack": "build/afterPack.js",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["src/**/*", "build/icon.png", "build/icon.svg", "package.json"],
+    "files": ["src/**/*", "build/icon.png", "build/icon.svg", "build/icon.ico", "package.json"],
     "linux": {
       "target": ["AppImage", "deb"],
       "category": "Utility",

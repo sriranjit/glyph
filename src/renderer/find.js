@@ -536,7 +536,7 @@
     }
 
     const prevScroll = Glyph.CodeEditor.getScrollTop ? Glyph.CodeEditor.getScrollTop() : 0;
-    Glyph.CodeEditor.replaceRange(0, orig.length, nextVal, 0, 0, { focus: false });
+    Glyph.CodeEditor.replaceRange(0, orig.length, nextVal, 0, 0, { focus: false, preserveScroll: true });
     // Restore scrollTop on next frame to avoid forcing synchronous 60k-line Blink layout right after ed.value mutation!
     if (prevScroll > 0) {
       requestAnimationFrame(() => {

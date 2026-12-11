@@ -103,6 +103,7 @@
       btnSyntaxPal: $('#btn-syntax-pal'),
       segMd: $('#seg-md'),
       btnAi: $('#btn-ai'),
+      btnDiff: $('#btn-diff'),
       btnWrap: $('#btn-wrap'),
       btnLineNum: $('#btn-linenum'),
       btnFind: $('#btn-find'),
@@ -272,10 +273,13 @@
     }
   }
 
+  let lastAppliedCodeTypoKey = '';
   function applyTypography(skipGutter = false) {
     const root = document.documentElement;
     const effectiveSize = Math.round(((S.fsize * (S.zoom || 100)) / 100) * 10) / 10;
+    const lineHeightPx = Math.max(16, Math.round(effectiveSize * 1.68));
     root.style.setProperty('--fs', effectiveSize + 'px');
+    root.style.setProperty('--lh-px', lineHeightPx + 'px');
     const activeFont = isRich() ? S.richFont || 'Inter' : S.font || 'JetBrains Mono';
     const isMono = ['JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Courier New'].includes(activeFont);
     root.style.setProperty(
@@ -286,7 +290,11 @@
     els.selSize.value = String(S.fsize);
     els.sbZoom.textContent = (S.zoom || 100) + '%';
     if (!isRich() && !isTracker()) {
-      Glyph.CodeEditor.invalidateMetrics();
+      const typoKey = `${effectiveSize}|${lineHeightPx}|${activeFont}`;
+      if (typoKey !== lastAppliedCodeTypoKey) {
+        lastAppliedCodeTypoKey = typoKey;
+        Glyph.CodeEditor.invalidateMetrics();
+      }
       if (!skipGutter) {
         Glyph.CodeEditor.updateGutter(true);
         Glyph.CodeEditor.updateActiveLine();
@@ -592,6 +600,7 @@
       <button type="button" class="popover-menu-item" data-act="rename"><span>Rename Tab</span></button>
       <button type="button" class="popover-menu-item" data-act="pin"><span>${tab.pinned ? 'Unpin Tab' : 'Pin Tab'}</span></button>
       <button type="button" class="popover-menu-item" data-act="dup"><span>Duplicate Tab</span></button>
+      <button type="button" class="popover-menu-item" data-act="diffTab"><span>Compare in Diff Checker…</span></button>
       ${tab.path ? `<div class="popover-divider"></div>
       <button type="button" class="popover-menu-item" data-act="copyPath"><span>Copy File Path</span></button>
       <button type="button" class="popover-menu-item" data-act="reveal"><span>Reveal in File Explorer</span></button>` : ''}
@@ -610,6 +619,7 @@
         if (act === 'rename') startInlineRename(tabId);
         else if (act === 'pin') togglePinTab(tabId);
         else if (act === 'dup') duplicateTab(tabId);
+        else if (act === 'diffTab') openDiffChecker(tabId);
         else if (act === 'copyPath' && tab.path) {
           navigator.clipboard?.writeText(tab.path);
           Glyph.UI.toast('File path copied', 'info');
@@ -1357,6 +1367,14 @@
       } else {
         const next = fn(els.ed.value);
         Glyph.CodeEditor.replaceRange(0, els.ed.value.length, next, 0, 0);
+      }
+      // Immediately recompute Find (if open) and force-sync gutter, wrap metrics & overlay
+      const findState = Glyph.Find.getState();
+      if (findState.isOpen) {
+        clearTimeout(findRecomputeTimer);
+        Glyph.Find.recompute(false);
+      } else {
+        Glyph.CodeEditor.paintNow(t.type, [], -1, true);
       }
       if (label) Glyph.UI.toast(label, 'success');
       return true;
@@ -2319,6 +2337,9 @@
       case 'ai.summarize':
         openAiSummary();
         return true;
+      case 'tools.diff':
+        openDiffChecker();
+        return true;
       case 'format.bold':
         if (isMd() || isRich()) { applyBold(); return true; }
         return false;
@@ -2337,6 +2358,52 @@
       default:
         return false;
     }
+  }
+
+  function openDiffChecker(initialLeftTabId, initialRightTabId) {
+    // Sync current active editor content into state before diffing
+    const active = curTab();
+    if (active) {
+      if (active.type === 'text') active.content = els.rt.innerHTML;
+      else if (active.type !== 'tracker') active.content = els.ed.value;
+    }
+    Glyph.Diff.openModal({
+      tabs: S.tabs,
+      activeTabId: S.activeId,
+      initialLeftTabId: initialLeftTabId || S.activeId,
+      initialRightTabId: initialRightTabId || '',
+      onOpenNewTab: (name, patchText) => {
+        createTab({ name, type: 'plain', content: patchText });
+      },
+      onApplyToTab: (tabId, newText) => {
+        const target = S.tabs.find((x) => x.id === tabId);
+        if (!target || target.type === 'tracker') return false;
+        const normalized = normalizeLf(newText);
+        if (target.type === 'text') {
+          target.content = Glyph.RichEditor.plainTextToHtml(normalized);
+          if (target.id === S.activeId) {
+            els.rt.innerHTML = target.content;
+            Glyph.RichEditor.upgradeDom(els.rt);
+            Glyph.RichEditor.normalizeDefaultColors(els.rt);
+          }
+        } else {
+          target.content = normalized;
+          if (target.id === S.activeId) {
+            Glyph.CodeEditor.replaceRange(0, els.ed.value.length, normalized, 0, 0, { focus: false });
+            Glyph.CodeEditor.paintNow(target.type, [], -1, true);
+          } else {
+            Glyph.CodeEditor.clearTabHistory(target.id);
+          }
+        }
+        target.saved = false;
+        renderTabs();
+        updateWindowTitle();
+        updateStatusBar();
+        Glyph.Storage.scheduleDraft(target, S);
+        Glyph.UI.toast(`Applied merged changes to "${target.name}"`, 'success');
+        return true;
+      }
+    });
   }
 
   function openShortcutsEditor() {
@@ -2386,6 +2453,7 @@
       { category: 'Edit', label: 'Insert Emoji…', shortcut: scLabel('edit.emoji'), keywords: 'smiley icon symbol', run: () => openEmojiPickerAt(null) },
       { category: 'AI', label: 'AI Refine Text (Google Gemini)…', shortcut: scLabel('ai.refine'), keywords: 'gemini polish grammar rewrite improve', run: () => openAiRefine() },
       { category: 'AI', label: 'AI Summarize Document (Google Gemini)…', shortcut: scLabel('ai.summarize'), keywords: 'gemini summary tldr bullets takeaways', run: () => openAiSummary() },
+      { category: 'Tools', label: 'Diff Checker — Side-by-Side Compare…', shortcut: scLabel('tools.diff'), keywords: 'diff compare side by side changes additions deletions patch', run: () => openDiffChecker() },
       { category: 'AI', label: 'Configure Google Gemini Free API Key…', keywords: 'ai key settings model', run: () => Glyph.AI.openAiSettingsModal() },
       { category: 'Help', label: 'Check for Updates (GitHub Releases)…', keywords: 'update upgrade deb apt version', run: openUpdateChecker },
       { category: 'Edit', label: 'Sort Lines (A → Z)', run: () => transformSelectionOrDoc((s) => s.split('\n').sort((a, b) => a.localeCompare(b)).join('\n'), 'Lines sorted A → Z') },
@@ -2481,8 +2549,13 @@
 
   function setWordWrap(on) {
     S.wordWrap = Boolean(on);
+    Glyph.CodeEditor.invalidateMetrics();
     applyViewLayout();
-    Glyph.CodeEditor.updateGutter(true);
+    const t = curTab();
+    if (t && t.type !== 'text' && t.type !== 'tracker') {
+      const findState = Glyph.Find.getState();
+      Glyph.CodeEditor.paintNow(t.type, findState.matches, findState.activeIdx, true);
+    }
     Glyph.Storage.scheduleMeta(S);
   }
 
@@ -2917,6 +2990,7 @@
       btn.addEventListener('click', () => setMdView(btn.dataset.view));
     });
     els.btnAi.addEventListener('click', openAiMenuPopover);
+    els.btnDiff.addEventListener('click', () => openDiffChecker());
     els.btnWrap.addEventListener('click', () => setWordWrap(!S.wordWrap));
     els.btnLineNum.addEventListener('click', () => setLineNumbers(!S.lineNumbers));
     els.btnFind.addEventListener('click', () => Glyph.Find.open(false));
@@ -2925,6 +2999,7 @@
     els.btnMore.addEventListener('click', () => {
       const html = `
         <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
+        <button type="button" class="popover-menu-item" data-m="diffCheck"><span>Diff Checker (Side-by-Side)…</span><span class="shortcut">${esc(scLabel('tools.diff'))}</span></button>
         <div class="popover-divider"></div>
         <button type="button" class="popover-menu-item" data-m="expHtml"><span>Export Styled HTML…</span></button>
         <button type="button" class="popover-menu-item" data-m="expPdf"><span>Export / Print PDF…</span></button>
@@ -2955,6 +3030,7 @@
           const m = btn.dataset.m;
           close();
           if (m === 'newTracker') createTrackerTab();
+          else if (m === 'diffCheck') openDiffChecker();
           else if (m === 'expHtml') exportCurrentAsHtml();
           else if (m === 'expPdf') exportCurrentAsPdf();
           else if (m === 'fmtJson') formatJsonAction(false);
@@ -3364,6 +3440,7 @@
     els.btnSqlSingle.innerHTML = Glyph.Icons.singleLine;
     els.btnSyntaxPal.innerHTML = Glyph.Icons.palette;
     els.btnAi.innerHTML = Glyph.Icons.sparkle + '<span>AI</span>';
+    els.btnDiff.innerHTML = Glyph.Icons.diff;
     els.btnWrap.innerHTML = Glyph.Icons.wrap;
     els.btnLineNum.innerHTML = Glyph.Icons.lineNum;
     els.btnFind.innerHTML = Glyph.Icons.search;
@@ -3572,6 +3649,7 @@
     convertCaseString,
     openAiRefine,
     openAiSummary,
+    openDiffChecker,
     openUpdateChecker,
     openSettings,
     openShortcutsEditor,
