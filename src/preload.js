@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   saveAs: (opts) => ipcRenderer.invoke('file:saveAs', opts),
   exportHtml: (defaultName, html) => ipcRenderer.invoke('file:exportHtml', defaultName, html),
   printPdf: (defaultName, html) => ipcRenderer.invoke('file:printPdf', defaultName, html),
+  savePastedImage: (opts) => ipcRenderer.invoke('image:savePasted', opts),
   revealInFolder: (filePath) => ipcRenderer.invoke('shell:reveal', filePath),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   getPathForFile: (file) => {
@@ -79,12 +80,34 @@ contextBridge.exposeInMainWorld('api', {
     flushDone: (payload) => ipcRenderer.send('session:flush-done', payload)
   },
 
+  // Floating Always-on-Top Sticky Notes
+  sticky: {
+    open: (opts) => ipcRenderer.invoke('sticky:open', opts),
+    close: () => ipcRenderer.invoke('sticky:close'),
+    load: () => ipcRenderer.invoke('sticky:load'),
+    save: (data) => ipcRenderer.invoke('sticky:save', data),
+    setMode: (mode) => ipcRenderer.invoke('sticky:setMode', mode),
+    getPosition: () => ipcRenderer.invoke('sticky:getPosition'),
+    setPosition: (x, y) => ipcRenderer.send('sticky:setPosition', { x, y }),
+    sendToMain: (note) => ipcRenderer.invoke('sticky:sendToMain', note),
+    onModeChanged: (cb) => {
+      const listener = (_e, mode) => cb(mode);
+      ipcRenderer.on('sticky:mode-changed', listener);
+      return () => ipcRenderer.removeListener('sticky:mode-changed', listener);
+    }
+  },
+
   // Main -> Renderer events & cold-start file pull
   takePendingFiles: () => ipcRenderer.invoke('app:takePendingFiles'),
   onOpenFiles: (cb) => {
     const listener = (_e, files) => cb(files);
     ipcRenderer.on('app:open-files', listener);
     return () => ipcRenderer.removeListener('app:open-files', listener);
+  },
+  onOpenStickyTab: (cb) => {
+    const listener = (_e, note) => cb(note);
+    ipcRenderer.on('app:open-sticky-tab', listener);
+    return () => ipcRenderer.removeListener('app:open-sticky-tab', listener);
   },
   onRequestFlush: (cb) => {
     const listener = (_e, winBounds) => cb(winBounds);

@@ -130,6 +130,138 @@
   const WORD_WINDOW_HALF = 32000; // 64 KB window around caret for > 150 KB huge files!
   const HUGE_LAYOUT_GUARD_CHARS = 400000;
 
+  // Lightweight everyday English & technical fallback vocabulary (used ONLY when Document Words
+  // gray-text completion is enabled and no matching word exists in the current or other open tabs)
+  const COMMON_WORDS = [
+    'about', 'above', 'access', 'account', 'action', 'active', 'actual', 'address', 'admin', 'after',
+    'again', 'against', 'agent', 'agree', 'algorithm', 'alignment', 'already', 'always', 'amount', 'analysis',
+    'another', 'answer', 'application', 'apply', 'approach', 'architecture', 'archive', 'argument', 'around', 'array',
+    'article', 'assign', 'async', 'attach', 'attempt', 'attribute', 'authentication', 'authorization', 'automatic', 'available',
+    'average', 'background', 'backup', 'balance', 'baseline', 'because', 'before', 'behavior', 'behind', 'believe',
+    'below', 'benchmark', 'benefit', 'between', 'boolean', 'border', 'bottom', 'branch', 'browser', 'buffer',
+    'build', 'bundle', 'button', 'cache', 'calculate', 'calendar', 'callback', 'cancel', 'candidate', 'capacity',
+    'capture', 'category', 'center', 'certificate', 'challenge', 'change', 'channel', 'chapter', 'character', 'check',
+    'checklist', 'checkpoint', 'children', 'choice', 'class', 'cleanup', 'clear', 'client', 'clipboard', 'close',
+    'cluster', 'collapse', 'collection', 'color', 'column', 'combine', 'command', 'comment', 'commit', 'common',
+    'communicate', 'community', 'compare', 'comparison', 'compatible', 'compile', 'complete', 'component', 'compress', 'compute',
+    'condition', 'config', 'configuration', 'configure', 'confirm', 'conflict', 'connect', 'connection', 'consider', 'consistent',
+    'console', 'constant', 'constraint', 'contact', 'contain', 'container', 'content', 'context', 'continue', 'contract',
+    'control', 'convert', 'coordinate', 'correct', 'counter', 'create', 'credential', 'critical', 'current', 'cursor',
+    'custom', 'customer', 'customize', 'dashboard', 'database', 'deadline', 'debug', 'decimal', 'decision', 'declare',
+    'decode', 'default', 'define', 'definition', 'delay', 'delete', 'deliver', 'delivery', 'demand', 'department',
+    'depend', 'dependency', 'deploy', 'deployment', 'describe', 'description', 'design', 'desktop', 'destination', 'detail',
+    'detect', 'determine', 'develop', 'developer', 'development', 'device', 'diagram', 'dialog', 'dictionary', 'difference',
+    'different', 'difficult', 'digital', 'dimension', 'direct', 'direction', 'directory', 'disable', 'discover', 'discuss',
+    'discussion', 'display', 'distance', 'distribute', 'distribution', 'document', 'documentation', 'domain', 'download', 'draft',
+    'dropdown', 'duplicate', 'duration', 'dynamic', 'editor', 'effect', 'effective', 'efficient', 'element', 'email',
+    'enable', 'encode', 'encrypt', 'endpoint', 'engine', 'engineer', 'engineering', 'enhance', 'enough', 'ensure',
+    'enter', 'enterprise', 'entity', 'entry', 'environment', 'equal', 'error', 'escape', 'essential', 'estimate',
+    'evaluate', 'event', 'every', 'everyone', 'everything', 'exact', 'example', 'exception', 'exchange', 'exclude',
+    'execute', 'execution', 'exercise', 'exist', 'existing', 'expand', 'expect', 'expected', 'experience', 'experiment',
+    'explain', 'export', 'express', 'expression', 'extend', 'extension', 'external', 'extract', 'facility', 'factor',
+    'failure', 'fallback', 'family', 'feature', 'feedback', 'fetch', 'field', 'figure', 'filename', 'filter',
+    'final', 'finally', 'finance', 'finding', 'finish', 'firewall', 'first', 'fixed', 'flexible', 'floating',
+    'focus', 'folder', 'folding', 'follow', 'following', 'footer', 'format', 'formatter', 'formula', 'forward',
+    'foundation', 'framework', 'frequency', 'friend', 'frontend', 'function', 'functional', 'future', 'gateway', 'general',
+    'generate', 'generator', 'generic', 'getting', 'global', 'governance', 'gradient', 'graphic', 'group', 'growth',
+    'guarantee', 'guard', 'guide', 'guideline', 'handle', 'handler', 'hardware', 'header', 'heading', 'health',
+    'height', 'hello', 'helper', 'hidden', 'hierarchy', 'highlight', 'history', 'horizontal', 'hostname', 'however',
+    'identify', 'identity', 'ignore', 'image', 'immediately', 'impact', 'implement', 'implementation', 'import', 'important',
+    'improve', 'improvement', 'incident', 'include', 'including', 'income', 'increase', 'increment', 'independent', 'index',
+    'indicate', 'indicator', 'individual', 'industry', 'infinite', 'information', 'infrastructure', 'initial', 'initialize', 'inline',
+    'input', 'insert', 'inside', 'insight', 'inspect', 'inspector', 'install', 'installation', 'instance', 'instant',
+    'instead', 'instruction', 'integer', 'integrate', 'integration', 'integrity', 'intelligent', 'interactive', 'interest', 'interface',
+    'internal', 'international', 'internet', 'interval', 'introduce', 'invalid', 'inventory', 'investigation', 'invoice', 'involve',
+    'isolated', 'issue', 'iteration', 'javascript', 'journal', 'journey', 'keyboard', 'keyword', 'knowledge', 'label',
+    'language', 'large', 'latest', 'launch', 'layer', 'layout', 'leader', 'learn', 'learning', 'legacy',
+    'length', 'letter', 'level', 'library', 'license', 'lifecycle', 'lightweight', 'limit', 'limited', 'linear',
+    'listener', 'literal', 'loading', 'local', 'localhost', 'location', 'locked', 'logger', 'logging', 'logic',
+    'logical', 'login', 'logout', 'lookup', 'machine', 'macro', 'maintain', 'maintenance', 'major', 'manage',
+    'management', 'manager', 'manual', 'mapping', 'margin', 'markdown', 'marker', 'market', 'master', 'match',
+    'matching', 'material', 'matrix', 'maximum', 'meaning', 'measure', 'measurement', 'mechanism', 'media', 'medium',
+    'meeting', 'member', 'memory', 'mention', 'merge', 'message', 'metadata', 'method', 'metric', 'micro',
+    'middle', 'migrate', 'migration', 'milestone', 'millisecond', 'minimal', 'minimize', 'minimum', 'minute', 'mirror',
+    'missing', 'mission', 'mobile', 'model', 'modern', 'modify', 'module', 'moment', 'monitor', 'monitoring',
+    'month', 'morning', 'motion', 'mount', 'multiple', 'namespace', 'native', 'natural', 'navigate', 'navigation',
+    'necessary', 'needed', 'negative', 'neither', 'nested', 'network', 'neutral', 'never', 'newline', 'normal',
+    'normalize', 'north', 'notebook', 'notes', 'nothing', 'notice', 'notification', 'notify', 'number', 'numeric',
+    'object', 'objective', 'observe', 'observer', 'obtain', 'obvious', 'occur', 'occurrence', 'offline', 'offset',
+    'often', 'online', 'opacity', 'opening', 'operate', 'operation', 'operator', 'opinion', 'opportunity', 'optimize',
+    'option', 'optional', 'order', 'organization', 'organize', 'origin', 'original', 'other', 'otherwise', 'outcome',
+    'outline', 'output', 'outside', 'overall', 'overflow', 'overlay', 'override', 'overview', 'owner', 'package',
+    'padding', 'pagination', 'palette', 'panel', 'paragraph', 'parallel', 'parameter', 'parent', 'parse', 'parser',
+    'partial', 'particular', 'partner', 'password', 'paste', 'patch', 'pattern', 'pause', 'payload', 'payment',
+    'pending', 'people', 'percent', 'percentage', 'perform', 'performance', 'perhaps', 'period', 'permanent', 'permission',
+    'persist', 'persistence', 'person', 'personal', 'perspective', 'phase', 'phone', 'photo', 'phrase', 'physical',
+    'picker', 'picture', 'piece', 'pipeline', 'pixel', 'place', 'placeholder', 'plain', 'planning', 'platform',
+    'player', 'please', 'plugin', 'point', 'pointer', 'policy', 'polish', 'polling', 'popular', 'populate',
+    'popup', 'portal', 'portion', 'position', 'positive', 'possible', 'possibly', 'postal', 'potential', 'power',
+    'practice', 'precise', 'predict', 'prefer', 'preference', 'prefix', 'prepare', 'presence', 'present', 'presentation',
+    'preserve', 'press', 'pretty', 'prevent', 'preview', 'previous', 'price', 'primary', 'principal', 'principle',
+    'print', 'printer', 'priority', 'privacy', 'private', 'probably', 'problem', 'procedure', 'proceed', 'process',
+    'processing', 'processor', 'produce', 'product', 'production', 'professional', 'profile', 'profit', 'program', 'programming',
+    'progress', 'project', 'promise', 'promote', 'prompt', 'proper', 'properly', 'property', 'proposal', 'propose',
+    'protect', 'protection', 'protocol', 'prototype', 'provide', 'provider', 'public', 'publish', 'purchase', 'purpose',
+    'python', 'quality', 'quantity', 'quarter', 'query', 'question', 'queue', 'quick', 'quickly', 'quiet',
+    'quote', 'radius', 'random', 'range', 'rapid', 'rather', 'ratio', 'reach', 'react', 'reaction',
+    'reader', 'reading', 'readonly', 'ready', 'reality', 'realize', 'really', 'reason', 'reasonable', 'rebuild',
+    'recall', 'receipt', 'receive', 'recent', 'recently', 'recognize', 'recommend', 'recommendation', 'record', 'recover',
+    'recovery', 'recurse', 'recursive', 'redirect', 'reduce', 'refactor', 'refer', 'reference', 'refine', 'refinement',
+    'reflect', 'refresh', 'region', 'register', 'registry', 'regular', 'reject', 'relate', 'related', 'relation',
+    'relationship', 'relative', 'release', 'relevant', 'reliable', 'reload', 'remain', 'remaining', 'remember', 'remind',
+    'reminder', 'remote', 'remove', 'rename', 'render', 'renderer', 'rendering', 'renew', 'repair', 'repeat',
+    'replace', 'replacement', 'reply', 'report', 'reporting', 'repository', 'represent', 'request', 'require', 'required',
+    'requirement', 'research', 'reserve', 'reset', 'resize', 'resolution', 'resolve', 'resource', 'respect', 'respond',
+    'response', 'responsibility', 'responsive', 'restart', 'restore', 'restrict', 'restriction', 'result', 'resume', 'retail',
+    'retain', 'retry', 'return', 'reveal', 'revenue', 'reverse', 'review', 'revise', 'revision', 'ribbon',
+    'right', 'roadmap', 'robust', 'rollback', 'rotate', 'round', 'route', 'router', 'routine', 'rubber',
+    'running', 'runtime', 'safety', 'salary', 'sample', 'sandbox', 'satisfy', 'saving', 'scale', 'scaling',
+    'scanner', 'scenario', 'schedule', 'scheduler', 'schema', 'scheme', 'school', 'science', 'scope', 'score',
+    'screen', 'screenshot', 'script', 'scroll', 'scrollbar', 'search', 'searching', 'season', 'second', 'secondary',
+    'secret', 'section', 'sector', 'secure', 'security', 'segment', 'select', 'selected', 'selection', 'selector',
+    'semantic', 'sender', 'senior', 'sense', 'sensitive', 'sentence', 'separate', 'separator', 'sequence', 'serial',
+    'serialize', 'series', 'serious', 'server', 'service', 'session', 'setting', 'settings', 'settle', 'setup',
+    'several', 'severe', 'shadow', 'shape', 'share', 'shared', 'sheet', 'shell', 'shift', 'shipping',
+    'short', 'shortcut', 'should', 'shoulder', 'sidebar', 'signal', 'signature', 'significant', 'silent', 'similar',
+    'simple', 'simply', 'simulate', 'since', 'single', 'situation', 'sizing', 'skeleton', 'skill', 'slide',
+    'slider', 'slight', 'slightly', 'small', 'smart', 'smooth', 'smoothly', 'snapshot', 'snippet', 'social',
+    'socket', 'software', 'solid', 'solution', 'solve', 'somebody', 'somehow', 'someone', 'something', 'sometimes',
+    'somewhere', 'sorted', 'sorting', 'sound', 'source', 'south', 'space', 'spacing', 'speaker', 'special',
+    'specific', 'specifically', 'specification', 'specify', 'speed', 'spell', 'spellcheck', 'spend', 'split', 'splitter',
+    'sponsor', 'spread', 'spreadsheet', 'spring', 'sprint', 'square', 'stable', 'stack', 'staff', 'stage',
+    'staging', 'standard', 'standby', 'start', 'starter', 'starting', 'startup', 'state', 'statement', 'static',
+    'station', 'statistic', 'statistics', 'status', 'statusbar', 'steady', 'sticky', 'still', 'stock', 'storage',
+    'store', 'story', 'straight', 'strategy', 'stream', 'streaming', 'street', 'strength', 'strict', 'strike',
+    'string', 'strip', 'stroke', 'strong', 'structure', 'student', 'studio', 'study', 'stuff', 'style',
+    'styling', 'subject', 'submit', 'subscribe', 'subscription', 'subset', 'substitute', 'subtle', 'subtract', 'succeed',
+    'success', 'successful', 'successfully', 'sudden', 'suffix', 'suggest', 'suggestion', 'suitable', 'summary', 'summer',
+    'super', 'supply', 'support', 'supported', 'suppose', 'surface', 'surprise', 'surround', 'survey', 'survive',
+    'suspect', 'suspend', 'swatch', 'switch', 'switcher', 'symbol', 'symmetric', 'synchronize', 'syntax', 'system',
+    'table', 'tablet', 'target', 'taskbar', 'tasks', 'technical', 'technique', 'technology', 'telephone', 'template',
+    'temporary', 'tenant', 'terminal', 'terminate', 'terms', 'testing', 'textarea', 'thanks', 'theme', 'theory',
+    'therefore', 'think', 'thinking', 'third', 'thorough', 'though', 'thought', 'thousand', 'thread', 'threat',
+    'three', 'threshold', 'through', 'throughout', 'throw', 'thumb', 'thumbnail', 'ticket', 'tight', 'timeline',
+    'timeout', 'timer', 'timestamp', 'title', 'titlebar', 'today', 'together', 'toggle', 'token', 'tokenizer',
+    'tolerance', 'tomorrow', 'toolbar', 'toolkit', 'tooltip', 'topic', 'total', 'touch', 'toward', 'towards',
+    'trace', 'track', 'tracker', 'tracking', 'trade', 'traffic', 'trail', 'trailing', 'train', 'training',
+    'transaction', 'transfer', 'transform', 'transition', 'translate', 'translation', 'transparent', 'transport', 'travel', 'treat',
+    'treatment', 'trend', 'trial', 'triangle', 'trigger', 'triple', 'trouble', 'troubleshoot', 'truck', 'trust',
+    'truth', 'trying', 'tunnel', 'tutorial', 'twice', 'typing', 'typical', 'ultimate', 'unable', 'uncheck',
+    'under', 'underline', 'understand', 'understanding', 'unfold', 'unicode', 'uniform', 'union', 'unique', 'unit',
+    'universal', 'universe', 'university', 'unknown', 'unless', 'unlike', 'unlimited', 'unlock', 'unpin', 'unread',
+    'unsaved', 'unselect', 'unsupported', 'until', 'unusual', 'unwrap', 'upcoming', 'update', 'updater', 'upgrade',
+    'upload', 'upper', 'uppercase', 'upstream', 'usage', 'useful', 'username', 'users', 'using', 'usual',
+    'usually', 'utility', 'utilities', 'valid', 'validate', 'validation', 'value', 'values', 'variable', 'variant',
+    'variation', 'variety', 'various', 'vector', 'vendor', 'verify', 'version', 'vertical', 'video', 'viewer',
+    'viewport', 'virtual', 'virtualize', 'visibility', 'visible', 'vision', 'visit', 'visitor', 'visual', 'voice',
+    'volume', 'waiting', 'warning', 'watch', 'watcher', 'water', 'weather', 'website', 'weekend', 'weekly',
+    'weight', 'welcome', 'western', 'whatever', 'wheel', 'whenever', 'where', 'whereas', 'wherever', 'whether',
+    'which', 'while', 'white', 'whitespace', 'whole', 'whose', 'widget', 'width', 'window', 'windows',
+    'winter', 'wireless', 'within', 'without', 'wonder', 'worker', 'workflow', 'working', 'workload', 'workspace',
+    'world', 'worry', 'worth', 'would', 'wrapper', 'wrapping', 'write', 'writer', 'writing', 'written',
+    'wrong', 'yearly', 'yellow', 'yesterday', 'yield', 'young', 'yourself'
+  ];
+
   let ed = null;
   let rt = null;
   let hooks = {};
@@ -298,7 +430,49 @@
         best = c.word;
       }
     }
-    return best || '';
+    if (best) return best;
+
+    // Fallback 1: Scan words from other open tabs (if provided by host)
+    if (typeof hooks.getOtherTabsText === 'function') {
+      const otherText = hooks.getOtherTabsText();
+      if (otherText) {
+        const oRe = /[A-Za-z_][A-Za-z0-9_-]{2,48}/g;
+        let om;
+        let oscanned = 0;
+        let oBest = '';
+        let oScore = -Infinity;
+        while ((om = oRe.exec(otherText)) !== null && oscanned++ < 4000) {
+          const w = om[0];
+          if (w.length <= prefix.length) continue;
+          if (!w.toLowerCase().startsWith(qLower)) continue;
+          const sc = (w.startsWith(prefix) ? 60 : 40) - Math.min(15, (w.length - prefix.length) * 0.5);
+          if (sc > oScore) {
+            oScore = sc;
+            oBest = w;
+          }
+        }
+        if (oBest) return oBest;
+      }
+    }
+
+    // Fallback 2: Built-in common English / technical vocabulary so Plain Text tabs always get
+    // immediate inline gray completions even on a brand-new empty document!
+    if (/^[A-Za-z]+$/.test(prefix) && prefix.length >= 2) {
+      let cBest = '';
+      for (let i = 0; i < COMMON_WORDS.length; i++) {
+        const w = COMMON_WORDS[i];
+        if (w.length > prefix.length && w.startsWith(qLower)) {
+          if (!cBest || w.length < cBest.length) cBest = w;
+        }
+      }
+      if (cBest) {
+        // Preserve user's prefix casing cleanly (e.g., "Config" -> "Configuration", "DOC" -> "DOCUMENT")
+        const isAllCaps = prefix.length >= 2 && prefix === prefix.toUpperCase() && prefix !== prefix.toLowerCase();
+        return prefix + (isAllCaps ? cBest.slice(prefix.length).toUpperCase() : cBest.slice(prefix.length));
+      }
+    }
+
+    return '';
   }
 
   function showGhostCode(prefix, fullWord, pos) {
@@ -540,6 +714,7 @@
      ======================================================================== */
   function triggerCode(force = false) {
     if (!ed) return false;
+    if (ed.readOnly) { hide(); return false; }
     const cfg = getConfig();
     const s = ed.selectionStart || 0;
     const e = ed.selectionEnd || 0;
@@ -602,7 +777,7 @@
 
   function triggerRich() {
     hidePopup();
-    if (!rt) return false;
+    if (!rt || rt.contentEditable === 'false') { hideGhost(); return false; }
     const cfg = getConfig();
     if (!cfg.words) { hideGhost(); return false; }
 
@@ -773,10 +948,12 @@
       return (
         e.inputType === 'insertText' ||
         e.inputType === 'insertCompositionText' ||
+        e.inputType === 'insertFromComposition' ||
+        e.inputType === 'insertReplacementText' ||
         e.inputType === 'deleteContentBackward'
       );
     }
-    return Date.now() - lastTypingTs < 200;
+    return Date.now() - lastTypingTs < 500;
   }
 
   function init(elements, callbacks) {

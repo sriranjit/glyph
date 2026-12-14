@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glyph Sticky Notes</title>
+  <link rel="stylesheet" href="styles/sticky.css" />
+</head>
+<body data-mode="card" data-color="amber">
+  <!-- Floating Orb State (Glowing BG-Border-Blur Floating Icon) -->
+  <div id="sticky-orb-wrap" class="sticky-orb-wrap" title="Click to open Sticky Notes • Drag to move">
+    <div class="sticky-orb-halo" aria-hidden="true"></div>
+    <button id="sticky-orb-btn" class="sticky-orb-btn" type="button" aria-label="Open Sticky Notes">
+      <span class="sticky-orb-ring" aria-hidden="true"></span>
+      <span class="sticky-orb-core">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 4h14a1 1 0 0 1 1 1v9l-5 6H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/>
+          <path d="M14 20v-5a1 1 0 0 1 1-1h5"/>
+          <path d="M8 9h8"/>
+          <path d="M8 13h4"/>
+        </svg>
+      </span>
+      <span id="sticky-orb-badge" class="sticky-orb-badge">1</span>
+    </button>
+  </div>
+
+  <!-- Expanded Glassmorphic Sticky Note Card -->
+  <div id="sticky-card-shell" class="sticky-card-shell">
+    <div class="sticky-card-glow" aria-hidden="true"></div>
+    <div id="sticky-card" class="sticky-card">
+      <header class="sticky-head">
+        <div class="sticky-head-left">
+          <button id="sticky-add-btn" class="st-btn" type="button" title="New Sticky Note">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
+          <div id="sticky-tabs" class="sticky-tabs" role="tablist"></div>
+        </div>
+        <div class="sticky-head-right">
+          <button id="sticky-send-btn" class="st-btn" type="button" title="Open note in Glyph main tab">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h3.5v3.5M13 3L7 9M6.5 4.5H3.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3"/></svg>
+          </button>
+          <button id="sticky-collapse-btn" class="st-btn st-btn-orb" type="button" title="Collapse to floating icon">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button id="sticky-close-btn" class="st-btn st-btn-close" type="button" title="Close Sticky Notes">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="sticky-title-row">
+        <input id="sticky-title" class="sticky-title" type="text" placeholder="Note title…" spellcheck="false" />
+        <div class="sticky-swatches" id="sticky-swatches" title="Sticky Color">
+          <button type="button" class="st-swatch" data-color="amber" title="Amber Gold"></button>
+          <button type="button" class="st-swatch" data-color="sky" title="Ocean Blue"></button>
+          <button type="button" class="st-swatch" data-color="mint" title="Emerald Mint"></button>
+          <button type="button" class="st-swatch" data-color="rose" title="Rose Quartz"></button>
+          <button type="button" class="st-swatch" data-color="violet" title="Soft Violet"></button>
+          <button type="button" class="st-swatch" data-color="frost" title="Midnight Frost"></button>
+        </div>
+      </div>
+
+      <textarea id="sticky-body" class="sticky-body" placeholder="Write a quick note, checklist, or snippet…&#10;&#10;Tip: Click the circle icon top-right to shrink into a floating glowing orb!" spellcheck="true"></textarea>
+
+      <footer class="sticky-foot">
+        <div class="sticky-foot-left">
+          <button id="sticky-check-btn" class="st-foot-btn" type="button" title="Insert checklist item">☐ Task</button>
+          <button id="sticky-copy-btn" class="st-foot-btn" type="button" title="Copy note text">Copy</button>
+          <button id="sticky-del-btn" class="st-foot-btn st-foot-danger" type="button" title="Delete this note">Delete</button>
+        </div>
+        <div class="sticky-foot-right">
+          <label class="sticky-opacity-wrap" title="Window Opacity">
+            <input id="sticky-opacity" type="range" min="55" max="100" value="94" />
+          </label>
+          <span id="sticky-meta" class="sticky-meta">0 chars</span>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script src="renderer/sticky.js"></script>
+</body>
+</html>

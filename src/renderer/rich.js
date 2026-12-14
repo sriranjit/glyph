@@ -9,6 +9,8 @@
   let onStateChangeCb = null;
   let getMultiWordSelectCb = null;
   let onMultiSelectionChangeCb = null;
+  let onReadOnlyBlockedCb = null;
+  let isReadOnly = false;
   let pendingCustomTypingColor = '';
   let draggingPollOpt = null;
   let isTripleClickRt = false;
@@ -207,10 +209,94 @@
     rootEl.querySelectorAll('.rt-table-wrap').forEach((wrap) => {
       wrap.setAttribute('contenteditable', 'false');
       wrap.querySelectorAll('th, td').forEach((cell) => {
-        cell.setAttribute('contenteditable', 'true');
+        cell.setAttribute('contenteditable', isReadOnly ? 'false' : 'true');
       });
       updateTableMeta(wrap);
     });
+
+    rootEl.querySelectorAll('.rt-img-wrap').forEach((fig) => {
+      fig.setAttribute('contenteditable', 'false');
+      if (!fig.querySelector('.rt-img-resize')) {
+        const handle = document.createElement('span');
+        handle.className = 'rt-img-resize';
+        handle.title = 'Drag to resize image';
+        fig.appendChild(handle);
+      }
+      if (!fig.querySelector('.rt-img-del')) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'rt-img-del';
+        del.title = 'Remove image';
+        del.textContent = '×';
+        fig.appendChild(del);
+      }
+    });
+  }
+
+  function setReadOnly(flag) {
+    isReadOnly = Boolean(flag);
+    if (!rt) return;
+    rt.contentEditable = isReadOnly ? 'false' : 'true';
+    rt.classList.toggle('read-only', isReadOnly);
+    rt.querySelectorAll('.rt-poll-question, .rt-poll-opt-text, .rt-table th, .rt-table td').forEach((el) => {
+      el.setAttribute('contenteditable', isReadOnly ? 'false' : 'true');
+    });
+  }
+
+  function guardWritable() {
+    if (!isReadOnly) return true;
+    if (typeof onReadOnlyBlockedCb === 'function') onReadOnlyBlockedCb();
+    return false;
+  }
+
+  /* ---------- Clipboard Image Paste & Resizable Inline Image (.rt-img-wrap) ---------- */
+  function insertImageFromDataUrl(dataUrl, altText = 'Pasted image') {
+    if (!rt || !dataUrl || !guardWritable()) return false;
+    restoreSelection();
+    const sel = global.getSelection();
+
+    const fig = document.createElement('figure');
+    fig.className = 'rt-img-wrap';
+    fig.setAttribute('contenteditable', 'false');
+
+    const img = document.createElement('img');
+    img.className = 'rt-img';
+    img.src = dataUrl;
+    img.alt = altText || 'Pasted image';
+    img.style.maxWidth = '100%';
+    fig.appendChild(img);
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'rt-img-del';
+    del.title = 'Remove image';
+    del.textContent = '×';
+    fig.appendChild(del);
+
+    const handle = document.createElement('span');
+    handle.className = 'rt-img-resize';
+    handle.title = 'Drag to resize image';
+    fig.appendChild(handle);
+
+    if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+      sel.getRangeAt(0).deleteContents();
+    }
+
+    const curBlock = sel && sel.anchorNode ? findDirectBlockInRt(sel.anchorNode) : null;
+    if (curBlock && curBlock.parentElement === rt) {
+      curBlock.insertAdjacentElement('afterend', fig);
+    } else {
+      rt.appendChild(fig);
+    }
+
+    if (!fig.nextElementSibling) {
+      const after = document.createElement('div');
+      after.innerHTML = '<br>';
+      fig.insertAdjacentElement('afterend', after);
+    }
+    placeCaretInElement(fig.nextElementSibling, false);
+    if (onEditCb) onEditCb();
+    return true;
   }
 
   /* ---------- WhatsApp-Style Poll (.rt-poll) Helpers ---------- */
@@ -258,7 +344,7 @@
   }
 
   function insertPoll() {
-    if (!rt) return;
+    if (!rt || !guardWritable()) return;
     restoreSelection();
     const sel = global.getSelection();
     const selectedText = sel && !sel.isCollapsed && rt.contains(sel.anchorNode) ? sel.toString().trim() : '';
@@ -457,7 +543,7 @@
   }
 
   function insertTable(rows = 3, cols = 3) {
-    if (!rt) return;
+    if (!rt || !guardWritable()) return;
     const numRows = Math.max(2, Math.min(30, parseInt(rows, 10) || 3));
     const numCols = Math.max(1, Math.min(16, parseInt(cols, 10) || 3));
     restoreSelection();
@@ -824,6 +910,41 @@
     onStateChangeCb = callbacks && callbacks.onStateChange;
     getMultiWordSelectCb = callbacks && callbacks.getMultiWordSelect;
     onMultiSelectionChangeCb = callbacks && callbacks.onMultiSelectionChange;
+    onReadOnlyBlockedCb = callbacks && callbacks.onReadOnlyBlocked;
+
+    // Resizable inline image drag handler
+    let resizingImg = null;
+    let resizeStartX = 0;
+    let resizeStartW = 0;
+    rt.addEventListener('mousedown', (e) => {
+      const handle = e.target.closest('.rt-img-resize');
+      if (!handle || !rt.contains(handle)) return;
+      if (!guardWritable()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const fig = handle.closest('.rt-img-wrap');
+      const img = fig && fig.querySelector('img.rt-img');
+      if (!img) return;
+      resizingImg = img;
+      resizeStartX = e.clientX;
+      resizeStartW = img.getBoundingClientRect().width || 320;
+      fig.classList.add('resizing');
+    });
+    global.addEventListener('mousemove', (e) => {
+      if (!resizingImg) return;
+      const dx = e.clientX - resizeStartX;
+      const maxW = Math.max(240, (rt.clientWidth || 720) - 48);
+      const nextW = Math.max(80, Math.min(maxW, Math.round(resizeStartW + dx)));
+      resizingImg.style.width = nextW + 'px';
+      resizingImg.style.height = 'auto';
+    });
+    global.addEventListener('mouseup', () => {
+      if (!resizingImg) return;
+      const fig = resizingImg.closest('.rt-img-wrap');
+      if (fig) fig.classList.remove('resizing');
+      resizingImg = null;
+      if (onEditCb) onEditCb();
+    });
 
     try {
       document.execCommand('styleWithCSS', false, true);
@@ -960,8 +1081,22 @@
       }
     });
 
-    // Click handling: Poll & Table buttons, Ctrl+Click links, and redirecting clicks inside .rt-todo into .rt-todo-text
+    // Click handling: Image Delete, Poll & Table buttons, Ctrl+Click links, and .rt-todo caret redirect
     rt.addEventListener('click', (e) => {
+      const imgDel = e.target.closest('.rt-img-del');
+      if (imgDel && rt.contains(imgDel)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!guardWritable()) return;
+        const fig = imgDel.closest('.rt-img-wrap');
+        if (fig) {
+          const next = fig.nextElementSibling || fig.previousElementSibling;
+          fig.remove();
+          if (next && rt.contains(next)) placeCaretInElement(next, false);
+          if (onEditCb) onEditCb();
+        }
+        return;
+      }
       if (handlePollClick(e)) return;
       if (handleTableClick(e)) return;
 
@@ -1150,6 +1285,7 @@
   }
 
   function exec(cmd, value = null) {
+    if (!guardWritable()) return;
     const multiEligible = !isApplyingRichMulti && getMultiSelections().length > 0 && /^(bold|italic|underline|strikeThrough|hiliteColor|foreColor|fontName|removeFormat)$/i.test(cmd);
     if (multiEligible) {
       applyToRichMultiRanges(() => {
@@ -1171,6 +1307,7 @@
   }
 
   function formatBlock(tag) {
+    if (!guardWritable()) return;
     restoreSelection();
     try {
       document.execCommand('formatBlock', false, tag === 'p' ? 'DIV' : tag.toUpperCase());
@@ -2135,7 +2272,7 @@
 
     // Sanitize all copied descendants (strip all bg colors, keep text colors, weight, styling)
     [...tmp.querySelectorAll('*')].forEach((node) => sanitizeNodeForRichCopy(node));
-    tmp.querySelectorAll('.rt-table-bar, .rt-poll-header-actions, .rt-poll-footer, .rt-poll-opt-actions, .rt-poll-drag, .rt-poll-bar-track').forEach((n) => n.remove());
+    tmp.querySelectorAll('.rt-table-bar, .rt-poll-header-actions, .rt-poll-footer, .rt-poll-opt-actions, .rt-poll-drag, .rt-poll-bar-track, .rt-img-resize, .rt-img-del').forEach((n) => n.remove());
 
     let inner = tmp.innerHTML;
     for (const w of wrappers) {
@@ -2176,6 +2313,10 @@
   }
 
   function onCut(e) {
+    if (!guardWritable()) {
+      e.preventDefault();
+      return;
+    }
     const cd = e.clipboardData || global.clipboardData;
     if (!cd) return;
     const multi = getMultiSelections();
@@ -2261,6 +2402,7 @@
 
   function onPaste(e) {
     e.preventDefault();
+    if (!guardWritable()) return;
     const cd = e.clipboardData || global.clipboardData;
     if (!cd) return;
 
@@ -2268,6 +2410,26 @@
     const anchor = sel && sel.anchorNode;
     const inPollInline = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-poll-question, .rt-poll-opt-text');
     const inTableCell = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.rt-table th, .rt-table td');
+
+    // Clipboard Image Paste in Rich Text (screenshots, copied images) -> resizable inline figure!
+    if (!nextPastePlain && !inPollInline && !inTableCell && cd.items && cd.items.length) {
+      for (let i = 0; i < cd.items.length; i++) {
+        const item = cd.items[i];
+        if (item && item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === 'string') {
+                insertImageFromDataUrl(reader.result, file.name || 'Pasted image');
+              }
+            };
+            reader.readAsDataURL(file);
+            return;
+          }
+        }
+      }
+    }
 
     let plain = cleanZeroWidth(cd.getData('text/plain') || '');
     const uriList = (cd.getData('text/uri-list') || '')
@@ -2516,6 +2678,9 @@
     getLastRange,
     getMultiSelections,
     setMultiSelections,
-    clearMultiSelections
+    clearMultiSelections,
+    setReadOnly,
+    isReadOnly: () => isReadOnly,
+    insertImageFromDataUrl
   };
 })(window);

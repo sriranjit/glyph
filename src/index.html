@@ -30,6 +30,7 @@
 
     <div class="topbar-actions">
       <button type="button" class="upd-badge-pill hide" id="btn-update-pill" title="A new version of Glyph is available"></button>
+      <button type="button" class="icon-btn" id="btn-sticky-notes" title="Floating Sticky Notes (Always on Top · Ctrl+Alt+S)"></button>
       <button type="button" class="icon-btn" id="btn-tabs-list" title="All Open Tabs"></button>
       <button type="button" class="cmd-trigger" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
         <span>Commands</span>
@@ -127,6 +128,12 @@
       <button type="button" id="seg-btn-preview" data-view="preview"></button>
     </div>
 
+    <!-- CSV / TSV Source vs Table Reading Mode Switcher -->
+    <div class="segmented hide" id="seg-csv" role="group" aria-label="CSV view mode">
+      <button type="button" id="seg-csv-source" data-csv-view="source">Source</button>
+      <button type="button" id="seg-csv-table" data-csv-view="table">Table</button>
+    </div>
+
     <div class="tb-spacer"></div>
 
     <div class="tb-group" data-tb-group="ai-diff" data-tb-label="AI & Diff Checker">
@@ -181,6 +188,7 @@
             <button type="button" class="find-btn" id="find-word" title="Whole Word">ab</button>
             <button type="button" class="find-btn" id="find-regex" title="Regular Expression (supports \n, \t, $1 in Replace)">.*</button>
             <button type="button" class="find-btn" id="find-in-sel" title="Find & Replace in Selected Text Only (Eclipse-style)"></button>
+            <button type="button" class="find-btn" id="find-all-tabs" title="Search Across All Open Tabs (Ctrl+Shift+F)"></button>
             <span class="find-count" id="find-count"></span>
             <button type="button" class="find-btn" id="find-prev" title="Previous Match (Shift+Enter)"></button>
             <button type="button" class="find-btn" id="find-next" title="Next Match (Enter)"></button>
@@ -207,6 +215,7 @@
             <textarea id="ed" spellcheck="true" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Start typing…"></textarea>
             <div id="rt" contenteditable="true" spellcheck="true"></div>
             <div id="trk" class="trk-surface"></div>
+            <div id="csv-view" class="csv-surface hide"></div>
           </div>
         </div>
 
@@ -215,6 +224,21 @@
 
         <!-- Markdown Preview Pane -->
         <div id="pv" class="hide"></div>
+
+        <!-- Side-by-Side Second Tab Split Editor Pane -->
+        <div id="split-pane" class="split-pane hide">
+          <div class="split-pane-head">
+            <select id="split-tab-select" class="tb-select split-tab-select" title="Select tab to edit side-by-side"></select>
+            <span id="split-ro-badge" class="split-ro-badge hide">Read-Only</span>
+            <span class="tb-spacer"></span>
+            <button type="button" class="icon-btn" id="split-swap-btn" title="Swap Left & Right Tabs"></button>
+            <button type="button" class="icon-btn" id="split-close-btn" title="Close Split Editor"></button>
+          </div>
+          <div class="split-pane-body">
+            <textarea id="split-ed" class="split-ed" spellcheck="true" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Edit second tab side-by-side…"></textarea>
+            <div id="split-rt" class="split-rt hide" contenteditable="true" spellcheck="true"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -222,6 +246,7 @@
   <!-- 4. Status Bar -->
   <footer class="statusbar">
     <button type="button" class="sb-pill" id="sb-lang" title="Change Document Mode / Language">Plain Text</button>
+    <button type="button" class="sb-pill sb-ro-pill" id="sb-readonly" title="Toggle Read-Only Lock for Current Tab"></button>
     <button type="button" class="sb-pill" id="sb-pos" title="Go to Line (Ctrl+G)">Ln 1, Col 1</button>
     <span class="sb-pill hide" id="sb-sel"></span>
     <span class="tb-spacer"></span>
@@ -267,6 +292,9 @@
   <script src="renderer/ui.js"></script>
   <script src="renderer/ai.js"></script>
   <script src="renderer/diff.js"></script>
+  <script src="renderer/utils.js"></script>
+  <script src="renderer/search_all.js"></script>
+  <script src="renderer/csv.js"></script>
   <script src="renderer/autocomplete.js"></script>
   <script src="renderer/app.js"></script>
 </body>

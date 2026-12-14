@@ -33,7 +33,8 @@
     py:       { label: 'Python',    badge: 'PY',   ext: 'py',   comment: '# ',    badgeColor: 'var(--badge-py)' },
     html:     { label: 'HTML / XML',badge: 'HTML', ext: 'html', comment: '<!-- -->', badgeColor: 'var(--badge-html)' },
     css:      { label: 'CSS',       badge: 'CSS',  ext: 'css',  comment: '/* */', badgeColor: 'var(--badge-css)' },
-    yaml:     { label: 'YAML',      badge: 'YAML', ext: 'yaml', comment: '# ',    badgeColor: 'var(--badge-yaml)' }
+    yaml:     { label: 'YAML',      badge: 'YAML', ext: 'yaml', comment: '# ',    badgeColor: 'var(--badge-yaml)' },
+    csv:      { label: 'CSV / TSV', badge: 'CSV',  ext: 'csv',  comment: null,    badgeColor: 'var(--badge-csv)' }
   };
 
   const EXT_TO_LANG = {
@@ -48,8 +49,9 @@
     xml: 'html', svg: 'html',
     css: 'css', scss: 'css', less: 'css',
     yml: 'yaml', yaml: 'yaml',
+    csv: 'csv', tsv: 'csv',
     html: 'text', htm: 'text',
-    txt: 'plain', log: 'plain', csv: 'plain', ini: 'plain', conf: 'plain', env: 'terminal'
+    txt: 'plain', log: 'plain', ini: 'plain', conf: 'plain', env: 'terminal'
   };
 
   const FENCE_ALIAS = {
@@ -417,15 +419,28 @@
     return segs;
   }
 
+  /* ---------- Zero-Drift Whitespace & Invisible Character Renderer ---------- */
+  function escWithWhitespace(s, showWhitespace) {
+    const escaped = escHtml(s);
+    if (!showWhitespace) return escaped;
+    return escaped.replace(/[ \t\n\u00A0\u200B\uFEFF]/g, (ch) => {
+      if (ch === ' ') return '<span class="ws-sp">·</span>';
+      if (ch === '\t') return '<span class="ws-tab">\t</span>';
+      if (ch === '\n') return '<span class="ws-eol"></span>\n';
+      if (ch === '\u00A0') return '<span class="ws-inv">\u00A0</span>';
+      return '<span class="ws-zw"></span>' + ch;
+    });
+  }
+
   /* ---------- Render segments + optional Find Match ranges to safe HTML ---------- */
-  function renderSegmentsHtml(src, segs, findMatches, currentIdx) {
+  function renderSegmentsHtml(src, segs, findMatches, currentIdx, showWhitespace = false) {
     if (!src) return '';
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
     if (!hasFind) {
       let html = '';
       for (let i = 0; i < segs.length; i++) {
         const s = segs[i];
-        const txt = escHtml(src.slice(s.start, s.end));
+        const txt = escWithWhitespace(src.slice(s.start, s.end), showWhitespace);
         html += s.cls ? `<span class="${s.cls}">${txt}</span>` : txt;
       }
       return html;
@@ -443,18 +458,18 @@
       let k = mi;
       while (cur < seg.end) {
         if (k >= findMatches.length || findMatches[k].start >= seg.end) {
-          const piece = escHtml(src.slice(cur, seg.end));
+          const piece = escWithWhitespace(src.slice(cur, seg.end), showWhitespace);
           html += seg.cls ? `<span class="${seg.cls}">${piece}</span>` : piece;
           break;
         }
         const fm = findMatches[k];
         if (fm.start > cur) {
-          const pre = escHtml(src.slice(cur, fm.start));
+          const pre = escWithWhitespace(src.slice(cur, fm.start), showWhitespace);
           html += seg.cls ? `<span class="${seg.cls}">${pre}</span>` : pre;
           cur = fm.start;
         }
         const hitEnd = Math.min(seg.end, fm.end);
-        const hitTxt = escHtml(src.slice(cur, hitEnd));
+        const hitTxt = escWithWhitespace(src.slice(cur, hitEnd), showWhitespace);
         const markCls = fm.cls ? fm.cls : (k === currentIdx ? 'fm-cur' : 'fm-hit');
         const inner = seg.cls ? `<span class="${seg.cls}">${hitTxt}</span>` : hitTxt;
         html += `<mark class="${markCls}">${inner}</mark>`;
@@ -463,6 +478,70 @@
       }
     }
     return html;
+  }
+
+  /* ---------- Rainbow CSV / TSV Column Tokenizer ---------- */
+  function detectCsvDelimiter(src) {
+    const sample = String(src || '').slice(0, 4000);
+    const firstLine = sample.split('\n')[0] || '';
+    const tabs = (firstLine.match(/\t/g) || []).length;
+    const commas = (firstLine.match(/,/g) || []).length;
+    const semis = (firstLine.match(/;/g) || []).length;
+    if (tabs > 0 && tabs >= commas) return '\t';
+    if (semis > commas && semis > 0) return ';';
+    return ',';
+  }
+
+  function tokenizeCsv(src) {
+    if (!src) return [];
+    const delim = detectCsvDelimiter(src);
+    const segs = [];
+    const len = src.length;
+    let i = 0;
+    let col = 0;
+    let inQuote = false;
+    let cellStart = 0;
+
+    while (i < len) {
+      const ch = src[i];
+      if (inQuote) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') {
+            i += 2;
+            continue;
+          }
+          inQuote = false;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '"' && i === cellStart) {
+        inQuote = true;
+        i++;
+        continue;
+      }
+      if (ch === delim) {
+        if (i > cellStart) segs.push({ start: cellStart, end: i, cls: 'csv-c' + (col % 8) });
+        segs.push({ start: i, end: i + 1, cls: 'tok-op' });
+        col++;
+        i++;
+        cellStart = i;
+        continue;
+      }
+      if (ch === '\n') {
+        if (i > cellStart) segs.push({ start: cellStart, end: i, cls: 'csv-c' + (col % 8) });
+        segs.push({ start: i, end: i + 1, cls: null });
+        col = 0;
+        i++;
+        cellStart = i;
+        continue;
+      }
+      i++;
+    }
+    if (len > cellStart) {
+      segs.push({ start: cellStart, end: len, cls: 'csv-c' + (col % 8) });
+    }
+    return segs;
   }
 
   /* ---------- Accurate HTML / XML Tokenizer (Quotes inside text never break highlighting!) ---------- */
@@ -650,19 +729,21 @@
     return segs;
   }
 
-  function highlight(src, langKey, findMatches, currentIdx) {
+  function highlight(src, langKey, findMatches, currentIdx, showWhitespace = false) {
     if (!src) return '';
     let segs;
     if (langKey === 'md') {
       segs = tokenizeMarkdown(src);
     } else if (langKey === 'html') {
       segs = tokenizeHtmlXml(src);
+    } else if (langKey === 'csv') {
+      segs = tokenizeCsv(src);
     } else if (RULES[langKey]) {
       segs = tokenizeCode(src, langKey);
     } else {
       segs = [{ start: 0, end: src.length, cls: null }];
     }
-    return renderSegmentsHtml(src, segs, findMatches, currentIdx);
+    return renderSegmentsHtml(src, segs, findMatches, currentIdx, showWhitespace);
   }
 
   function highlightFenceCode(code, langName) {
@@ -1153,8 +1234,9 @@
     { id: 'tokyo',     name: 'Tokyo Night', dots: ['#bb9af7', '#9ece6a', '#7aa2f7', '#ff9e64'] },
     { id: 'dracula',   name: 'Dracula',     dots: ['#ff79c6', '#f1fa8c', '#8be9fd', '#50fa7b'] },
     { id: 'github',    name: 'GitHub',      dots: ['#ff7b72', '#a5d6ff', '#d2a8ff', '#ffa657'] },
-    { id: 'solarized', name: 'Solarized',   dots: ['#859900', '#2aa198', '#268bd2', '#d33682'] },
-    { id: 'monokai',   name: 'Monokai',     dots: ['#f92672', '#e6db74', '#66d9ef', '#a6e22e'] }
+    { id: 'solarized', name: 'Solarized',     dots: ['#859900', '#2aa198', '#268bd2', '#d33682'] },
+    { id: 'monokai',   name: 'Monokai',       dots: ['#f92672', '#e6db74', '#66d9ef', '#a6e22e'] },
+    { id: 'cobalt',    name: 'Ubuntu Cobalt', dots: ['#ff9d00', '#3ad900', '#0088ff', '#80ffbb'] }
   ];
 
   const CUSTOMIZABLE_TOKENS = [
@@ -1188,7 +1270,8 @@
       return EXT_TO_LANG[ext] || 'plain';
     },
     hasHighlight(type) {
-      return type === 'md' || Boolean(RULES[type]);
-    }
+      return type === 'md' || type === 'csv' || Boolean(RULES[type]);
+    },
+    detectCsvDelimiter
   };
 })(window);

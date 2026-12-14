@@ -45,8 +45,107 @@
     });
   }
 
-  /* ---------- Configure Marked v12 (GFM + Code Headers + Anchor IDs) ---------- */
+  /* ---------- Configure Marked v12 (GFM + Mermaid + Code Headers + Anchor IDs) ---------- */
   let headingCounts = {};
+  let mermaidLoadPromise = null;
+  let mermaidRenderSeq = 1;
+
+  function loadMermaidOnce() {
+    if (global.mermaid) return Promise.resolve(global.mermaid);
+    if (mermaidLoadPromise) return mermaidLoadPromise;
+    mermaidLoadPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/mermaid.min.js';
+      s.async = true;
+      s.onload = () => {
+        if (global.mermaid) resolve(global.mermaid);
+        else reject(new Error('Mermaid failed to initialize'));
+      };
+      s.onerror = () => reject(new Error('Could not load bundled Mermaid library'));
+      document.head.appendChild(s);
+    });
+    return mermaidLoadPromise;
+  }
+
+  function openMermaidZoomModal(svgHtml) {
+    const existing = document.getElementById('mermaid-zoom-backdrop');
+    if (existing) existing.remove();
+    const bd = document.createElement('div');
+    bd.id = 'mermaid-zoom-backdrop';
+    bd.className = 'modal-backdrop';
+    bd.innerHTML = `
+      <div class="modal-card mermaid-zoom-card">
+        <div class="modal-head">
+          <h3>Mermaid Diagram</h3>
+          <button type="button" class="icon-btn" id="mzm-close" title="Close">✕</button>
+        </div>
+        <div class="mermaid-zoom-body">${svgHtml}</div>
+      </div>
+    `;
+    const close = () => bd.remove();
+    bd.addEventListener('mousedown', (e) => { if (e.target === bd) close(); });
+    bd.querySelector('#mzm-close').addEventListener('click', close);
+    const onKey = (e) => {
+      if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
+    };
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(bd);
+  }
+
+  async function renderMermaidBlocks(container) {
+    const stages = [...container.querySelectorAll('.md-mermaid-stage')];
+    if (!stages.length) return;
+    let m;
+    try {
+      m = await loadMermaidOnce();
+    } catch (err) {
+      stages.forEach((st) => {
+        st.innerHTML = `<div class="md-mermaid-err">${Glyph.Syntax.escHtml(err.message || 'Mermaid unavailable')}</div>`;
+      });
+      return;
+    }
+
+    const isDark = document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.appTheme === 'ubuntu-cobalt';
+    try {
+      m.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: isDark ? 'dark' : 'default',
+        fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif"
+      });
+    } catch {}
+
+    for (const stage of stages) {
+      if (!stage.isConnected) continue;
+      let src = '';
+      try { src = decodeURIComponent(stage.dataset.mermaidSrc || ''); } catch { src = ''; }
+      if (!src.trim()) {
+        stage.innerHTML = '<div class="md-mermaid-err">Empty Mermaid diagram</div>';
+        continue;
+      }
+      const id = 'glyph-mmd-' + (mermaidRenderSeq++) + '-' + Date.now().toString(36);
+      try {
+        const out = await m.render(id, src);
+        const svg = typeof out === 'string' ? out : (out && out.svg) || '';
+        if (!stage.isConnected) continue;
+        stage.innerHTML = svg;
+        stage.classList.add('rendered');
+        const wrap = stage.closest('.md-mermaid-wrap');
+        const zoomBtn = wrap && wrap.querySelector('.md-mermaid-zoom');
+        if (zoomBtn) {
+          zoomBtn.onclick = () => openMermaidZoomModal(svg);
+        }
+      } catch (err) {
+        if (!stage.isConnected) continue;
+        // Clean up any error SVG Mermaid may attach to document.body
+        const stray = document.getElementById('d' + id);
+        if (stray) stray.remove();
+        stage.innerHTML =
+          `<div class="md-mermaid-err"><strong>Diagram syntax error:</strong> ${Glyph.Syntax.escHtml((err && err.message) || 'Invalid Mermaid syntax')}</div>` +
+          `<pre class="md-mermaid-fallback"><code>${Glyph.Syntax.escHtml(src)}</code></pre>`;
+      }
+    }
+  }
 
   function configureMarked() {
     if (!global.marked) return;
@@ -58,9 +157,23 @@
           const code = typeof codeArg === 'object' ? (codeArg.text || '') : String(codeArg || '');
           const lang = typeof codeArg === 'object' ? (codeArg.lang || '') : String(langArg || '');
           const cleanLang = lang.trim().split(/\s+/)[0];
+          const encoded = encodeURIComponent(code);
+          if (cleanLang.toLowerCase() === 'mermaid') {
+            return (
+              `<div class="md-mermaid-wrap">` +
+                `<div class="md-code-header">` +
+                  `<span>mermaid diagram</span>` +
+                  `<div class="md-mermaid-actions">` +
+                    `<button type="button" class="md-copy-btn md-mermaid-zoom">Zoom</button>` +
+                    `<button type="button" class="md-copy-btn" data-copy-code="${encoded}">Copy</button>` +
+                  `</div>` +
+                `</div>` +
+                `<div class="md-mermaid-stage" data-mermaid-src="${encoded}"><div class="md-mermaid-loading">Rendering diagram…</div></div>` +
+              `</div>`
+            );
+          }
           const label = cleanLang || 'text';
           const highlighted = Glyph.Syntax.highlightFenceCode(code, cleanLang);
-          const encoded = encodeURIComponent(code);
           return (
             `<div class="md-code-block">` +
               `<div class="md-code-header">` +
@@ -143,6 +256,7 @@
       postProcessPreview(wrap);
       pvEl.innerHTML = '';
       pvEl.appendChild(wrap);
+      renderMermaidBlocks(wrap);
     } catch (err) {
       pvEl.innerHTML = `<div class="pv-inner"><div class="md-alert caution"><div class="md-alert-title">Preview Error</div><p>${Glyph.Syntax.escHtml(err.message)}</p></div></div>`;
     }
@@ -211,6 +325,16 @@
         case 'a': {
           const href = node.getAttribute('href') || '';
           return href ? `[${inner()}](${href})` : inner();
+        }
+        case 'img': {
+          const src = node.getAttribute('src') || '';
+          const alt = node.getAttribute('alt') || 'image';
+          return src ? `![${alt}](${src})\n\n` : '';
+        }
+        case 'figure': {
+          const img = node.querySelector('img');
+          if (img) return walk(img);
+          return inner() + '\n';
         }
         case 'ul':
           return '\n' + [...node.children].map((li) => `- ${walk(li).trim()}`).join('\n') + '\n\n';

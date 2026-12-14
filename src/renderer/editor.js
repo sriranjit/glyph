@@ -64,6 +64,95 @@
   let wordHighlights = [];
   let wordHighlightCurIdx = -1;
 
+  // v1.0.4: Read-Only Lock, Line Bookmarks, Column/Box Selection, and Lossless Code/Block Folding
+  let isReadOnly = false;
+  const tabBookmarks = new Map(); // tabId -> Set<lineIdx>
+  const tabFolds = new Map();     // tabId -> Map<foldId, { hiddenBody, hiddenLineCount }>
+  let foldSeq = 1;
+  let colSel = null;              // { anchorLine, anchorCol, focusLine, focusCol }
+  let isColDragging = false;
+
+  const FOLD_SENTINEL_RE = /  ⋯ \[\+\d+ lines\]\u2060([\u2061\u2062]+)\u2063/g;
+  const FOLD_SENTINEL_ONE = /  ⋯ \[\+\d+ lines\]\u2060([\u2061\u2062]+)\u2063/;
+
+  function encodeFoldId(id) {
+    return Number(id)
+      .toString(2)
+      .replace(/0/g, '\u2061')
+      .replace(/1/g, '\u2062');
+  }
+
+  function decodeFoldId(bits) {
+    return parseInt(String(bits).replace(/\u2061/g, '0').replace(/\u2062/g, '1'), 2);
+  }
+
+  function getBookmarkSet(tabId = activeTabId) {
+    let s = tabBookmarks.get(tabId);
+    if (!s) {
+      s = new Set();
+      tabBookmarks.set(tabId, s);
+    }
+    return s;
+  }
+
+  function getFoldMap(tabId = activeTabId) {
+    let m = tabFolds.get(tabId);
+    if (!m) {
+      m = new Map();
+      tabFolds.set(tabId, m);
+    }
+    return m;
+  }
+
+  function setReadOnly(flag) {
+    isReadOnly = Boolean(flag);
+    if (ed) ed.readOnly = isReadOnly;
+    if (wrapEl) wrapEl.classList.toggle('read-only', isReadOnly);
+    if (isReadOnly) {
+      colSel = null;
+      isColDragging = false;
+    }
+  }
+
+  function guardWritable() {
+    if (!isReadOnly) return true;
+    if (typeof opts.onReadOnlyBlocked === 'function') opts.onReadOnlyBlocked();
+    return false;
+  }
+
+  function unfoldString(str, tabId = activeTabId) {
+    const raw = typeof str === 'string' ? str : '';
+    if (!raw || raw.indexOf('\u2060') === -1) return raw;
+    const fMap = tabFolds.get(tabId);
+    if (!fMap || !fMap.size) return raw.replace(FOLD_SENTINEL_RE, '');
+    let out = raw;
+    let guard = 0;
+    while (out.indexOf('\u2060') !== -1 && guard++ < 32) {
+      let replaced = false;
+      out = out.replace(FOLD_SENTINEL_RE, (full, bits) => {
+        const id = decodeFoldId(bits);
+        const rec = fMap.get(id);
+        if (rec) {
+          replaced = true;
+          return '\n' + rec.hiddenBody;
+        }
+        return '';
+      });
+      if (!replaced) break;
+    }
+    return out;
+  }
+
+  function getUnfoldedValue() {
+    if (!ed) return '';
+    return unfoldString(ed.value, activeTabId);
+  }
+
+  function hasActiveFolds(tabId = activeTabId) {
+    const fMap = tabFolds.get(tabId);
+    return Boolean(fMap && fMap.size > 0 && ed && ed.value.indexOf('\u2060') !== -1);
+  }
+
   const VIEWPORT_THRESHOLD_LINES = 200;
   const LARGE_FILE_CHARS = 35000;
   const HUGE_LAYOUT_GUARD_CHARS = 400000;
@@ -238,8 +327,12 @@
     activeTabId = tabId || '__default__';
     multiRanges = [];
     pendingMultiSelectAdd = false;
+    colSel = null;
+    isColDragging = false;
     wordHighlights = [];
     wordHighlightCurIdx = -1;
+    // Clear any stale fold map for newly loaded unfolded content
+    tabFolds.delete(activeTabId);
     const text = typeof content === 'string' ? content : '';
     cachedScrollTop = scrollTop || 0;
     cachedScrollLeft = 0;
@@ -282,7 +375,11 @@
   }
 
   function clearTabHistory(tabId) {
-    if (tabId) tabHistories.delete(tabId);
+    if (tabId) {
+      tabHistories.delete(tabId);
+      tabBookmarks.delete(tabId);
+      tabFolds.delete(tabId);
+    }
   }
 
   function applyHistoryEntry(entry, isUndo) {
@@ -339,7 +436,7 @@
   }
 
   function undo() {
-    if (!ed) return false;
+    if (!ed || !guardWritable()) return false;
     const h = getHistory();
     if (!h.undo.length) return false;
     const entry = h.undo.pop();
@@ -349,7 +446,7 @@
   }
 
   function redo() {
-    if (!ed) return false;
+    if (!ed || !guardWritable()) return false;
     const h = getHistory();
     if (!h.redo.length) return false;
     const entry = h.redo.pop();
@@ -404,6 +501,25 @@
       isPointerDragging = e.button === 0;
       lineSelAnchor = -1;
       lineSelFocus = -1;
+
+      // Alt+Drag: Column / Box Selection!
+      if (e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        ed.focus();
+        const pt = getLineColFromClientPoint(e.clientX, e.clientY);
+        colSel = { anchorLine: pt.line, anchorCol: pt.col, focusLine: pt.line, focusCol: pt.col };
+        isColDragging = true;
+        isTripleClickSelecting = false;
+        pendingMultiSelectAdd = false;
+        multiRanges = [];
+        repaintWithMulti();
+        return;
+      }
+
+      if (colSel) {
+        clearColumnSelection();
+      }
+
       const multiEnabled = typeof opts.getMultiWordSelect === 'function' && opts.getMultiWordSelect();
       if (multiEnabled && (e.ctrlKey || e.metaKey) && !e.altKey) {
         // Preserve any existing single selection before browser moves caret on Ctrl+Click
@@ -428,7 +544,30 @@
       }
     });
 
+    global.addEventListener('mousemove', (e) => {
+      if (!isColDragging || !colSel || !ed) return;
+      const pt = getLineColFromClientPoint(e.clientX, e.clientY);
+      if (pt.line !== colSel.focusLine || pt.col !== colSel.focusCol) {
+        colSel.focusLine = pt.line;
+        colSel.focusCol = pt.col;
+        repaintWithMulti();
+      }
+    });
+
     const finalizePointerUp = (e) => {
+      if (isColDragging) {
+        isColDragging = false;
+        isPointerDragging = false;
+        if (colSel && colSel.anchorLine === colSel.focusLine && colSel.anchorCol === colSel.focusCol) {
+          const lineStart = cachedLineStarts[Math.min(colSel.anchorLine, cachedLineCount - 1)] || 0;
+          const lineLen = getLineLength(Math.min(colSel.anchorLine, cachedLineCount - 1));
+          const pos = lineStart + Math.min(colSel.anchorCol, lineLen);
+          colSel = null;
+          ed.setSelectionRange(pos, pos);
+          repaintWithMulti();
+        }
+        return;
+      }
       if (!isPointerDragging && !pendingMultiSelectAdd && !isTripleClickSelecting) return;
       isPointerDragging = false;
       const moved = e ? Math.hypot((e.clientX || 0) - edMouseDownX, (e.clientY || 0) - edMouseDownY) : 999;
@@ -467,22 +606,50 @@
       isPointerDragging = false;
       isTripleClickSelecting = false;
       pendingMultiSelectAdd = false;
+      isColDragging = false;
     });
 
     ed.addEventListener('copy', (e) => {
-      if (!multiRanges.length) return;
       const cd = e.clipboardData || global.clipboardData;
       if (!cd) return;
-      e.preventDefault();
-      cd.setData('text/plain', getMultiSelectionJoinedText());
+      if (colSel) {
+        e.preventDefault();
+        cd.setData('text/plain', getColumnSelectedText());
+        return;
+      }
+      if (multiRanges.length) {
+        e.preventDefault();
+        cd.setData('text/plain', unfoldString(getMultiSelectionJoinedText()));
+        return;
+      }
+      // If normal selection contains a folded block marker, transparently copy the unfolded original text!
+      const s = ed.selectionStart || 0;
+      const end = ed.selectionEnd || 0;
+      if (end > s) {
+        const raw = ed.value.slice(s, end);
+        if (raw.indexOf('\u2060') !== -1) {
+          e.preventDefault();
+          cd.setData('text/plain', unfoldString(raw));
+        }
+      }
     });
 
     ed.addEventListener('cut', (e) => {
-      if (!multiRanges.length) return;
+      if (!guardWritable()) {
+        e.preventDefault();
+        return;
+      }
       const cd = e.clipboardData || global.clipboardData;
       if (!cd) return;
+      if (colSel) {
+        e.preventDefault();
+        cd.setData('text/plain', getColumnSelectedText());
+        applyColumnTextEdit('', 'replace');
+        return;
+      }
+      if (!multiRanges.length) return;
       e.preventDefault();
-      cd.setData('text/plain', getMultiSelectionJoinedText());
+      cd.setData('text/plain', unfoldString(getMultiSelectionJoinedText()));
       transformMultiRanges(() => '');
       clearMultiSelections();
     });
@@ -503,11 +670,37 @@
     });
     ed.addEventListener('select', updateCursorVisuals);
 
-    // Issue 2: Fallback URL paste when clipboard provides text/uri-list without text/plain
+    // Clipboard paste: Read-only guard, Column-Selection paste, Markdown image paste, and URL fallback
     ed.addEventListener('paste', (e) => {
+      if (!guardWritable()) {
+        e.preventDefault();
+        return;
+      }
       const cd = e.clipboardData || global.clipboardData;
       if (!cd) return;
+
+      // Markdown Clipboard Image Paste
+      const curType = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+      if (curType === 'md' && typeof opts.onPasteImage === 'function' && cd.items && cd.items.length) {
+        for (let i = 0; i < cd.items.length; i++) {
+          const item = cd.items[i];
+          if (item && item.type && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              e.preventDefault();
+              opts.onPasteImage(file);
+              return;
+            }
+          }
+        }
+      }
+
       const plain = cd.getData('text/plain');
+      if (colSel && plain) {
+        e.preventDefault();
+        applyColumnPaste(plain);
+        return;
+      }
       if (!plain) {
         const uriList = (cd.getData('text/uri-list') || '')
           .split(/\r?\n/)
@@ -523,15 +716,32 @@
       }
     });
 
-    // Click line number in gutter to select that exact line (without trailing \n)
+    // Click line number in gutter to select line, Ctrl+Click for Bookmark, or click Fold chevron!
     if (gutterEl) {
       gutterEl.addEventListener('mousedown', (e) => {
+        const foldBtn = e.target.closest('.gutter-fold-btn');
+        if (foldBtn && ed) {
+          e.preventDefault();
+          e.stopPropagation();
+          const lineIdx = Number(foldBtn.dataset.ln);
+          if (!Number.isNaN(lineIdx)) {
+            if (foldBtn.classList.contains('folded')) unfoldLine(lineIdx);
+            else foldLine(lineIdx);
+          }
+          return;
+        }
         const lnEl = e.target.closest('.gutter-ln');
         if (!lnEl || !ed) return;
         e.preventDefault();
         rebuildLineIndex(ed.value);
         const lineIdx = Number(lnEl.dataset.ln);
         if (Number.isNaN(lineIdx) || lineIdx < 0 || lineIdx >= cachedLineCount) return;
+
+        // Ctrl+Click or Middle-Click toggles Line Bookmark!
+        if (e.ctrlKey || e.metaKey || e.button === 1) {
+          toggleBookmark(lineIdx);
+          return;
+        }
 
         let fromLine = lineIdx;
         let toLine = lineIdx;
@@ -681,8 +891,9 @@
 
   function syncGutterWidth(lineCount) {
     if (!gutterEl || gutterEl.classList.contains('hide')) return false;
+    const foldingOn = typeof opts.getCodeFolding === 'function' ? opts.getCodeFolding() : true;
     const digits = Math.max(2, String(lineCount).length);
-    const desiredW = Math.round(Math.max(40, digits * 8.5 + 20));
+    const desiredW = Math.round(Math.max(40, digits * 8.5 + (foldingOn ? 32 : 20)));
     if (desiredW !== lastGutterElWidth) {
       lastGutterElWidth = desiredW;
       gutterEl.style.width = desiredW + 'px';
@@ -934,6 +1145,544 @@
     return true;
   }
 
+  /* ========================================================================
+     Line Bookmarks, Code/Block Folding & Column/Box Selection Helpers
+     ======================================================================== */
+  function getLineSlice(lineIdx) {
+    if (lineIdx < 0 || lineIdx >= cachedLineCount) return '';
+    const s = cachedLineStarts[lineIdx];
+    const e = lineIdx + 1 < cachedLineCount ? cachedLineStarts[lineIdx + 1] - 1 : cachedText.length;
+    return cachedText.slice(s, e);
+  }
+
+  function toggleBookmark(lineIdx) {
+    if (!ed) return false;
+    rebuildLineIndex(ed.value);
+    const idx = typeof lineIdx === 'number' ? lineIdx : getLineIndexAt(ed.selectionStart || 0);
+    if (idx < 0 || idx >= cachedLineCount) return false;
+    const bm = getBookmarkSet();
+    let added = false;
+    if (bm.has(idx)) bm.delete(idx);
+    else { bm.add(idx); added = true; }
+    lastRenderedGutterSig = '';
+    updateGutter(true);
+    if (typeof opts.onBookmarksChange === 'function') opts.onBookmarksChange([...bm]);
+    return added;
+  }
+
+  function getBookmarks() {
+    if (!ed) return [];
+    rebuildLineIndex(ed.value);
+    const bm = getBookmarkSet();
+    return [...bm].filter((n) => n >= 0 && n < cachedLineCount).sort((a, b) => a - b);
+  }
+
+  function clearBookmarks() {
+    const bm = getBookmarkSet();
+    if (!bm.size) return;
+    bm.clear();
+    lastRenderedGutterSig = '';
+    updateGutter(true);
+    if (typeof opts.onBookmarksChange === 'function') opts.onBookmarksChange([]);
+  }
+
+  function nextBookmark() {
+    const list = getBookmarks();
+    if (!list.length || !ed) return -1;
+    const cur = getLineIndexAt(ed.selectionStart || 0);
+    const target = list.find((n) => n > cur);
+    const next = typeof target === 'number' ? target : list[0];
+    jumpToLine(next + 1);
+    return next + 1;
+  }
+
+  function prevBookmark() {
+    const list = getBookmarks();
+    if (!list.length || !ed) return -1;
+    const cur = getLineIndexAt(ed.selectionStart || 0);
+    let prev = list[list.length - 1];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i] < cur) { prev = list[i]; break; }
+    }
+    jumpToLine(prev + 1);
+    return prev + 1;
+  }
+
+  function getBookmarkedText(keepBookmarked = true) {
+    if (!ed) return '';
+    const raw = getUnfoldedValue();
+    const lines = raw.split('\n');
+    const bm = getBookmarkSet();
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (keepBookmarked ? bm.has(i) : !bm.has(i)) out.push(lines[i]);
+    }
+    return out.join('\n');
+  }
+
+  function deleteBookmarkedLines(deleteBookmarked = true) {
+    if (!ed || !guardWritable()) return 0;
+    if (hasActiveFolds()) unfoldAll();
+    const bm = getBookmarkSet();
+    if (!bm.size) return 0;
+    const lines = ed.value.split('\n');
+    const kept = [];
+    let removed = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const hit = bm.has(i);
+      if (deleteBookmarked ? hit : !hit) removed++;
+      else kept.push(lines[i]);
+    }
+    if (!removed) return 0;
+    bm.clear();
+    replaceRange(0, ed.value.length, kept.join('\n'), 0, 0, { preserveScroll: true });
+    lastRenderedGutterSig = '';
+    updateGutter(true);
+    if (typeof opts.onBookmarksChange === 'function') opts.onBookmarksChange([]);
+    return removed;
+  }
+
+  /* ---------- Code / Block Folding (Fast Viewport Scan + 100% Lossless Restore) ---------- */
+  function isLineFolded(lineIdx) {
+    const line = getLineSlice(lineIdx);
+    return line.indexOf('\u2060') !== -1 && FOLD_SENTINEL_ONE.test(line);
+  }
+
+  function findFoldEndLine(lineIdx, type) {
+    if (lineIdx < 0 || lineIdx >= cachedLineCount - 1) return -1;
+    const line = getLineSlice(lineIdx);
+    if (!line || line.indexOf('\u2060') !== -1) return -1;
+    const trimmed = line.trim();
+    if (!trimmed) return -1;
+
+    const maxScan = Math.min(cachedLineCount - 1, lineIdx + 600);
+
+    // 1. Markdown Heading Section (# .. ######)
+    if (type === 'md') {
+      const hm = /^(#{1,6})\s+\S/.exec(trimmed);
+      if (hm) {
+        const level = hm[1].length;
+        let end = lineIdx;
+        for (let j = lineIdx + 1; j <= maxScan; j++) {
+          const l = getLineSlice(j);
+          const nh = /^(#{1,6})\s+\S/.exec(l.trim());
+          if (nh && nh[1].length <= level) break;
+          end = j;
+        }
+        while (end > lineIdx && !getLineSlice(end).trim()) end--;
+        return end > lineIdx ? end : -1;
+      }
+      if (/^```/.test(trimmed)) {
+        for (let j = lineIdx + 1; j <= maxScan; j++) {
+          if (/^```/.test(getLineSlice(j).trim())) return j;
+        }
+        return -1;
+      }
+    }
+
+    // 2. Brace / Bracket matching ({ ... } or [ ... ])
+    const lastCh = trimmed.replace(/\/\/.*$|\/\*.*?\*\/$/g, '').trim().slice(-1);
+    if (lastCh === '{' || lastCh === '[') {
+      const openCh = lastCh;
+      const closeCh = openCh === '{' ? '}' : ']';
+      let depth = 0;
+      for (let j = lineIdx; j <= maxScan; j++) {
+        const s = getLineSlice(j);
+        let inStr = '';
+        for (let k = 0; k < s.length; k++) {
+          const ch = s[k];
+          if (inStr) {
+            if (ch === '\\') { k++; continue; }
+            if (ch === inStr) inStr = '';
+            continue;
+          }
+          if (ch === '"' || ch === "'" || ch === '`') { inStr = ch; continue; }
+          if (ch === openCh) depth++;
+          else if (ch === closeCh) {
+            depth--;
+            if (depth === 0) return j > lineIdx ? j : -1;
+          }
+        }
+      }
+      return -1;
+    }
+
+    // 3. XML / HTML open tag (<tag ...> ... </tag>)
+    if (type === 'xml' || type === 'html') {
+      const tm = /^<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>$/.exec(trimmed);
+      if (tm && !trimmed.endsWith('/>') && !trimmed.includes(`</${tm[1]}>`)) {
+        const tag = tm[1];
+        const openRe = new RegExp(`<${tag}(?:\\s[^>]*)?>`, 'g');
+        const closeRe = new RegExp(`</${tag}>`, 'g');
+        let depth = 1;
+        for (let j = lineIdx + 1; j <= maxScan; j++) {
+          const s = getLineSlice(j);
+          const closes = (s.match(closeRe) || []).length;
+          const opens = (s.match(openRe) || []).filter((t) => !t.endsWith('/>')).length;
+          depth += opens - closes;
+          if (depth <= 0) return j;
+        }
+        return -1;
+      }
+    }
+
+    // 4. Indentation-based block (Python, YAML, SQL, Shell, Plain)
+    const indentOf = (s) => {
+      let n = 0;
+      for (let i = 0; i < s.length; i++) {
+        if (s[i] === ' ') n += 1;
+        else if (s[i] === '\t') n += 2;
+        else break;
+      }
+      return n;
+    };
+    const baseIndent = indentOf(line);
+    let nextNonEmpty = -1;
+    for (let j = lineIdx + 1; j <= Math.min(cachedLineCount - 1, lineIdx + 4); j++) {
+      if (getLineSlice(j).trim()) { nextNonEmpty = j; break; }
+    }
+    if (nextNonEmpty > lineIdx && indentOf(getLineSlice(nextNonEmpty)) > baseIndent) {
+      let end = nextNonEmpty;
+      for (let j = nextNonEmpty + 1; j <= maxScan; j++) {
+        const l = getLineSlice(j);
+        if (!l.trim()) continue;
+        if (indentOf(l) <= baseIndent) break;
+        end = j;
+      }
+      return end > lineIdx ? end : -1;
+    }
+
+    return -1;
+  }
+
+  function foldLine(lineIdx) {
+    if (!ed) return false;
+    rebuildLineIndex(ed.value);
+    const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+    const endLine = findFoldEndLine(lineIdx, type);
+    if (endLine <= lineIdx) return false;
+
+    const lineStart = cachedLineStarts[lineIdx];
+    const lineEnd = cachedLineStarts[lineIdx + 1] - 1; // position of '\n' at end of startLine
+    const blockEnd = endLine + 1 < cachedLineCount ? cachedLineStarts[endLine + 1] - 1 : ed.value.length;
+    const hiddenBody = ed.value.slice(lineEnd + 1, blockEnd);
+    const hiddenLineCount = endLine - lineIdx;
+    const id = foldSeq++;
+    getFoldMap().set(id, { hiddenBody, hiddenLineCount });
+    const marker = `  ⋯ [+${hiddenLineCount} lines]\u2060${encodeFoldId(id)}\u2063`;
+
+    // Mutate ed.value directly WITHOUT marking tab dirty or polluting undo stack!
+    const prevScroll = ed.scrollTop;
+    isApplyingHistory = true;
+    try {
+      ed.setRangeText(marker, lineEnd, blockEnd, 'end');
+      const caret = lineStart;
+      ed.setSelectionRange(caret, caret);
+      ed.scrollTop = prevScroll;
+      const h = getHistory();
+      h.lastVal = ed.value;
+    } finally {
+      isApplyingHistory = false;
+    }
+    invalidateMetrics();
+    if (pendingPaintArgs) {
+      paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, true, pendingPaintArgs.findScope);
+    } else {
+      updateGutter(true);
+    }
+    return true;
+  }
+
+  function unfoldLine(lineIdx) {
+    if (!ed) return false;
+    rebuildLineIndex(ed.value);
+    if (lineIdx < 0 || lineIdx >= cachedLineCount) return false;
+    const lineStart = cachedLineStarts[lineIdx];
+    const lineEnd = lineIdx + 1 < cachedLineCount ? cachedLineStarts[lineIdx + 1] - 1 : ed.value.length;
+    const lineText = ed.value.slice(lineStart, lineEnd);
+    const m = FOLD_SENTINEL_ONE.exec(lineText);
+    if (!m) return false;
+
+    const fMap = getFoldMap();
+    const id = decodeFoldId(m[1]);
+    const rec = fMap.get(id);
+    const markerAbsStart = lineStart + m.index;
+    const markerAbsEnd = markerAbsStart + m[0].length;
+    const restored = rec ? '\n' + rec.hiddenBody : '';
+    fMap.delete(id);
+
+    const prevScroll = ed.scrollTop;
+    isApplyingHistory = true;
+    try {
+      ed.setRangeText(restored, markerAbsStart, markerAbsEnd, 'end');
+      ed.setSelectionRange(lineStart, lineStart);
+      ed.scrollTop = prevScroll;
+      const h = getHistory();
+      h.lastVal = ed.value;
+    } finally {
+      isApplyingHistory = false;
+    }
+    invalidateMetrics();
+    if (pendingPaintArgs) {
+      paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, true, pendingPaintArgs.findScope);
+    } else {
+      updateGutter(true);
+    }
+    return true;
+  }
+
+  function foldAtCursor() {
+    if (!ed) return false;
+    rebuildLineIndex(ed.value);
+    const cur = getLineIndexAt(ed.selectionStart || 0);
+    if (isLineFolded(cur)) return false;
+    if (foldLine(cur)) return true;
+    // Walk upward up to 60 lines to fold enclosing block
+    const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+    for (let i = cur - 1; i >= Math.max(0, cur - 60); i--) {
+      const end = findFoldEndLine(i, type);
+      if (end >= cur) return foldLine(i);
+    }
+    return false;
+  }
+
+  function unfoldAtCursor() {
+    if (!ed) return false;
+    rebuildLineIndex(ed.value);
+    const cur = getLineIndexAt(ed.selectionStart || 0);
+    return unfoldLine(cur);
+  }
+
+  function foldAll() {
+    if (!ed) return 0;
+    if (ed.value.length > HUGE_LAYOUT_GUARD_CHARS) return 0;
+    rebuildLineIndex(ed.value);
+    const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+    let foldedCount = 0;
+    let i = 0;
+    while (i < cachedLineCount) {
+      const end = findFoldEndLine(i, type);
+      if (end > i) {
+        if (foldLine(i)) {
+          foldedCount++;
+          rebuildLineIndex(ed.value);
+        }
+      }
+      i++;
+    }
+    return foldedCount;
+  }
+
+  function unfoldAll() {
+    if (!ed || !hasActiveFolds()) return false;
+    const restored = getUnfoldedValue();
+    tabFolds.delete(activeTabId);
+    const prevScroll = ed.scrollTop;
+    const prevSel = Math.min(ed.selectionStart || 0, restored.length);
+    isApplyingHistory = true;
+    try {
+      ed.value = restored;
+      ed.setSelectionRange(prevSel, prevSel);
+      ed.scrollTop = prevScroll;
+      const h = getHistory();
+      h.lastVal = ed.value;
+    } finally {
+      isApplyingHistory = false;
+    }
+    invalidateMetrics();
+    if (pendingPaintArgs) {
+      paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, true, pendingPaintArgs.findScope);
+    } else {
+      updateGutter(true);
+    }
+    return true;
+  }
+
+  /* ---------- Column / Box Selection Engine (Alt+Shift+Arrows & Alt+Drag) ---------- */
+  function getLineColFromClientPoint(clientX, clientY) {
+    rebuildLineIndex(ed.value);
+    const rect = ed.getBoundingClientRect();
+    const cs = getComputedStyle(ed);
+    const lh = getLineHeightPx();
+    const padTop = getPaddingTopPx();
+    const padL = parseFloat(cs.paddingLeft) || 12;
+    const cw = measureCharWidth(cs);
+    const y = clientY - rect.top + ed.scrollTop - padTop;
+    let line = 0;
+    if (cachedWrapTops && cachedWrapHeights && wrapEl && wrapEl.classList.contains('word-wrap')) {
+      line = findWrapLineAtY(Math.max(0, y));
+    } else {
+      line = Math.floor(Math.max(0, y) / lh);
+    }
+    line = Math.max(0, Math.min(line, cachedLineCount - 1));
+    const x = clientX - rect.left + ed.scrollLeft - padL;
+    const col = Math.max(0, Math.round(x / Math.max(2, cw)));
+    return { line, col };
+  }
+
+  function clearColumnSelection() {
+    if (!colSel) return;
+    colSel = null;
+    isColDragging = false;
+    repaintWithMulti();
+  }
+
+  function getColumnSelection() {
+    return colSel ? { ...colSel } : null;
+  }
+
+  function setColumnSelection(sel) {
+    if (!sel) { clearColumnSelection(); return; }
+    rebuildLineIndex(ed.value);
+    colSel = {
+      anchorLine: Math.max(0, Math.min(sel.anchorLine || 0, cachedLineCount - 1)),
+      anchorCol: Math.max(0, sel.anchorCol || 0),
+      focusLine: Math.max(0, Math.min(sel.focusLine || 0, cachedLineCount - 1)),
+      focusCol: Math.max(0, sel.focusCol || 0)
+    };
+    repaintWithMulti();
+  }
+
+  function getColumnBoxBounds() {
+    if (!colSel) return null;
+    rebuildLineIndex(ed.value);
+    return {
+      loLine: Math.max(0, Math.min(colSel.anchorLine, colSel.focusLine)),
+      hiLine: Math.min(cachedLineCount - 1, Math.max(colSel.anchorLine, colSel.focusLine)),
+      loCol: Math.min(colSel.anchorCol, colSel.focusCol),
+      hiCol: Math.max(colSel.anchorCol, colSel.focusCol)
+    };
+  }
+
+  function getColumnSelectedText() {
+    const b = getColumnBoxBounds();
+    if (!b || !ed) return '';
+    const out = [];
+    for (let li = b.loLine; li <= b.hiLine; li++) {
+      const s = getLineSlice(li);
+      out.push(s.slice(b.loCol, b.hiCol));
+    }
+    return out.join('\n');
+  }
+
+  function moveColumnSelection(dLine, dCol) {
+    if (!ed) return;
+    rebuildLineIndex(ed.value);
+    if (!colSel) {
+      const pos = ed.selectionStart || 0;
+      const li = getLineIndexAt(pos);
+      const col = pos - cachedLineStarts[li];
+      colSel = { anchorLine: li, anchorCol: col, focusLine: li, focusCol: col };
+    }
+    colSel.focusLine = Math.max(0, Math.min(cachedLineCount - 1, colSel.focusLine + dLine));
+    colSel.focusCol = Math.max(0, colSel.focusCol + dCol);
+    const focusOffset = cachedLineStarts[colSel.focusLine] + Math.min(colSel.focusCol, getLineLength(colSel.focusLine));
+    scrollOffsetIntoViewIfNeeded(focusOffset);
+    repaintWithMulti();
+  }
+
+  function applyColumnTextEdit(insertStr, mode = 'replace') {
+    if (!ed || !colSel || !guardWritable()) return false;
+    const b = getColumnBoxBounds();
+    if (!b) return false;
+
+    const lines = ed.value.split('\n');
+    let nextCol = b.loCol;
+    for (let li = b.loLine; li <= b.hiLine && li < lines.length; li++) {
+      let line = lines[li];
+      if (mode === 'backspace' && b.loCol === b.hiCol) {
+        if (b.loCol > 0 && b.loCol <= line.length) {
+          lines[li] = line.slice(0, b.loCol - 1) + line.slice(b.loCol);
+        }
+        nextCol = Math.max(0, b.loCol - 1);
+      } else if (mode === 'delete' && b.loCol === b.hiCol) {
+        if (b.loCol < line.length) {
+          lines[li] = line.slice(0, b.loCol) + line.slice(b.loCol + 1);
+        }
+        nextCol = b.loCol;
+      } else {
+        if (line.length < b.loCol && insertStr) {
+          line = line + ' '.repeat(b.loCol - line.length);
+        }
+        const startC = Math.min(b.loCol, line.length);
+        const endC = Math.min(b.hiCol, line.length);
+        lines[li] = line.slice(0, startC) + insertStr + line.slice(endC);
+        nextCol = b.loCol + insertStr.length;
+      }
+    }
+
+    const out = lines.join('\n');
+    replaceRange(0, ed.value.length, out, 0, 0, { preserveScroll: true });
+    colSel = { anchorLine: b.loLine, anchorCol: nextCol, focusLine: b.hiLine, focusCol: nextCol };
+    repaintWithMulti();
+    return true;
+  }
+
+  function applyColumnPaste(plainText) {
+    if (!ed || !colSel || !guardWritable()) return false;
+    const b = getColumnBoxBounds();
+    if (!b) return false;
+    const pasteLines = String(plainText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const rowCount = b.hiLine - b.loLine + 1;
+    const lines = ed.value.split('\n');
+    let maxInserted = 0;
+
+    for (let idx = 0; idx < rowCount; idx++) {
+      const li = b.loLine + idx;
+      if (li >= lines.length) break;
+      const chunk = pasteLines.length === 1 ? pasteLines[0] : (pasteLines[idx] ?? '');
+      if (chunk.length > maxInserted) maxInserted = chunk.length;
+      let line = lines[li];
+      if (line.length < b.loCol && chunk) {
+        line = line + ' '.repeat(b.loCol - line.length);
+      }
+      const startC = Math.min(b.loCol, line.length);
+      const endC = Math.min(b.hiCol, line.length);
+      lines[li] = line.slice(0, startC) + chunk + line.slice(endC);
+    }
+
+    replaceRange(0, ed.value.length, lines.join('\n'), 0, 0, { preserveScroll: true });
+    const nextCol = b.loCol + maxInserted;
+    colSel = { anchorLine: b.loLine, anchorCol: nextCol, focusLine: b.hiLine, focusCol: nextCol };
+    repaintWithMulti();
+    return true;
+  }
+
+  /** Build per-line gutter HTML with true original line number, bookmark dot, and fold chevron */
+  function buildGutterRowHtml(i, displayLn, curLine, heightPx, bmSet, foldingOn, type) {
+    const isCur = i === curLine;
+    const isBm = bmSet && bmSet.has(i);
+    let foldHtml = '';
+    if (foldingOn) {
+      if (isLineFolded(i)) {
+        foldHtml = `<span class="gutter-fold-btn folded" data-ln="${i}" title="Unfold block">▸</span>`;
+      } else if (findFoldEndLine(i, type) > i) {
+        foldHtml = `<span class="gutter-fold-btn" data-ln="${i}" title="Fold block">▾</span>`;
+      } else {
+        foldHtml = `<span class="gutter-fold-spacer"></span>`;
+      }
+    }
+    return `<div class="gutter-ln${isCur ? ' current' : ''}${isBm ? ' bookmarked' : ''}" data-ln="${i}" style="height:${heightPx}px"><span class="gutter-num">${displayLn}</span>${foldHtml}</div>`;
+  }
+
+  /** Compute cumulative hidden folded line counts up to `start` so gutter shows true original file line numbers */
+  function computeHiddenBefore(startLine) {
+    const fMap = tabFolds.get(activeTabId);
+    if (!fMap || !fMap.size) return 0;
+    let hidden = 0;
+    for (let i = 0; i < startLine && i < cachedLineCount; i++) {
+      const s = getLineSlice(i);
+      if (s.indexOf('\u2060') !== -1) {
+        const m = FOLD_SENTINEL_ONE.exec(s);
+        if (m) {
+          const rec = fMap.get(decodeFoldId(m[1]));
+          if (rec) hidden += rec.hiddenLineCount;
+        }
+      }
+    }
+    return hidden;
+  }
+
   /** Viewport-windowed gutter rendering: fast O(log N + visibleLines) even for 50,000+ lines! */
   function updateGutter(force = false) {
     if (!gutterEl || !gutterInner || !ed) return;
@@ -943,6 +1692,12 @@
     const lineCount = cachedLineCount;
     const curLine = getLineIndexAt(ed.selectionStart || 0);
     const lh = getLineHeightPx();
+    const bmSet = getBookmarkSet();
+    const foldingOn = typeof opts.getCodeFolding === 'function' ? opts.getCodeFolding() : true;
+    const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+    const fMap = tabFolds.get(activeTabId);
+    const bmSig = bmSet.size ? [...bmSet].sort((a, b) => a - b).join(',') : '';
+    const foldSig = (foldingOn ? '1' : '0') + ':' + (fMap ? fMap.size : 0);
 
     const resized = syncGutterWidth(lineCount);
     if (resized) {
@@ -964,14 +1719,25 @@
       let end = start;
       while (end < lineCount && cachedWrapTops[end] < viewBottom) end++;
 
-      const sig = `W:${lineCount}:${start}:${end}:${cachedWrapWidth.toFixed(1)}:${lh.toFixed(1)}`;
+      const sig = `W:${lineCount}:${start}:${end}:${cachedWrapWidth.toFixed(1)}:${lh.toFixed(1)}:${bmSig}:${foldSig}:${type}`;
       gutterStartY = cachedWrapTops[start] || 0;
       if (force || resized || sig !== lastRenderedGutterSig) {
         gutterInner.style.paddingTop = '';
         gutterInner.style.height = '';
+        let hiddenAcc = computeHiddenBefore(start);
         let html = '';
         for (let i = start; i < end; i++) {
-          html += `<div class="gutter-ln${i === curLine ? ' current' : ''}" data-ln="${i}" style="height:${cachedWrapHeights[i]}px">${i + 1}</div>`;
+          html += buildGutterRowHtml(i, i + 1 + hiddenAcc, curLine, cachedWrapHeights[i], bmSet, foldingOn, type);
+          if (fMap && fMap.size) {
+            const s = getLineSlice(i);
+            if (s.indexOf('\u2060') !== -1) {
+              const m = FOLD_SENTINEL_ONE.exec(s);
+              if (m) {
+                const rec = fMap.get(decodeFoldId(m[1]));
+                if (rec) hiddenAcc += rec.hiddenLineCount;
+              }
+            }
+          }
         }
         gutterInner.innerHTML = html;
         lastRenderedGutterSig = sig;
@@ -987,14 +1753,25 @@
     const start = Math.max(0, Math.floor(cachedScrollTop / lh) - BUFFER_LINES);
     const end = Math.min(lineCount, start + visCount + BUFFER_LINES * 2);
 
-    const sig = `F:${lineCount}:${start}:${end}:${lh.toFixed(1)}`;
+    const sig = `F:${lineCount}:${start}:${end}:${lh.toFixed(1)}:${bmSig}:${foldSig}:${type}`;
     gutterStartY = start * lh;
     if (force || resized || sig !== lastRenderedGutterSig) {
       gutterInner.style.paddingTop = '';
       gutterInner.style.height = '';
+      let hiddenAcc = computeHiddenBefore(start);
       let html = '';
       for (let i = start; i < end; i++) {
-        html += `<div class="gutter-ln${i === curLine ? ' current' : ''}" data-ln="${i}" style="height:${lh}px">${i + 1}</div>`;
+        html += buildGutterRowHtml(i, i + 1 + hiddenAcc, curLine, lh, bmSet, foldingOn, type);
+        if (fMap && fMap.size) {
+          const s = getLineSlice(i);
+          if (s.indexOf('\u2060') !== -1) {
+            const m = FOLD_SENTINEL_ONE.exec(s);
+            if (m) {
+              const rec = fMap.get(decodeFoldId(m[1]));
+              if (rec) hiddenAcc += rec.hiddenLineCount;
+            }
+          }
+        }
       }
       gutterInner.innerHTML = html;
       lastRenderedGutterSig = sig;
@@ -1248,13 +2025,14 @@
     return wordHighlights.slice();
   }
 
-  /** Merge Find Scope (pri 0) + Selected-Word Highlights (pri 1) + Find matches (pri 2) + Multi-Word selection marks (pri 3) into one clean non-overlapping sorted list */
+  /** Merge Find Scope (pri 0) + Selected-Word Highlights (pri 1) + Find matches (pri 2) + Multi-Word (pri 3) + Column Selection (pri 4) */
   function buildOverlayMarks(findMatches, currentFindIdx, findScope) {
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
     const hasWordHl = !hasFind && wordHighlights.length > 0;
     const hasMulti = multiRanges.length > 0;
+    const hasColSel = Boolean(colSel);
     const hasScope = Boolean(findScope && typeof findScope.start === 'number' && findScope.end > findScope.start);
-    if (!hasMulti && !hasScope && !hasWordHl) {
+    if (!hasMulti && !hasScope && !hasWordHl && !hasColSel) {
       return { marks: findMatches, activeIdx: currentFindIdx };
     }
     const combined = [];
@@ -1293,6 +2071,25 @@
         cls: 'msel-hit',
         pri: 3
       });
+    }
+    if (hasColSel) {
+      const b = getColumnBoxBounds();
+      if (b) {
+        for (let li = b.loLine; li <= b.hiLine; li++) {
+          const lineStart = cachedLineStarts[li];
+          const lineLen = getLineLength(li);
+          if (b.hiCol > b.loCol) {
+            const s = lineStart + Math.min(b.loCol, lineLen);
+            const e = lineStart + Math.min(b.hiCol, lineLen);
+            if (e > s) combined.push({ start: s, end: e, cls: 'col-sel-hit', pri: 4 });
+          } else {
+            const s = lineStart + Math.min(b.loCol, lineLen);
+            if (s < cachedText.length) {
+              combined.push({ start: s, end: s + 1, cls: 'col-sel-caret', pri: 4 });
+            }
+          }
+        }
+      }
     }
     combined.sort((a, b) => a.start - b.start || b.pri - a.pri);
     const clean = [];
@@ -1333,6 +2130,8 @@
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
     const hasWordHl = !hasFind && wordHighlights.length > 0;
     const hasMulti = multiRanges.length > 0;
+    const hasColSel = Boolean(colSel);
+    const showWs = typeof opts.getShowWhitespace === 'function' && opts.getShowWhitespace();
     const hasScope = Boolean(findScope && typeof findScope.start === 'number' && findScope.end > findScope.start);
     const isWrap = wrapEl.classList.contains('word-wrap');
     if (isWrap) {
@@ -1341,8 +2140,8 @@
     const canVirtualize = canUseViewportVirtualization();
     // Only disable overlay for giant un-virtualizable single/few-line files (>350KB with <200 lines)
     const tooLargeUnvirtualized =
-      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti && !hasScope && !hasWordHl;
-    const useOverlay = (hasSyntax || hasFind || hasMulti || hasScope || hasWordHl) && !tooLargeUnvirtualized;
+      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti && !hasColSel && !hasScope && !hasWordHl && !showWs;
+    const useOverlay = (hasSyntax || hasFind || hasMulti || hasColSel || hasScope || hasWordHl || showWs) && !tooLargeUnvirtualized;
 
     const overlayToggled = useOverlay !== lastOverlayMode;
     if (overlayToggled) {
@@ -1369,8 +2168,10 @@
     const lh = getLineHeightPx();
     const { marks: mergedMarks, activeIdx: mergedActiveIdx } = buildOverlayMarks(findMatches, currentFindIdx, findScope);
     const multiSig = hasMulti ? multiRanges.map((r) => r.start + '-' + r.end).join(',') : '';
+    const colSig = hasColSel ? `${colSel.anchorLine},${colSel.anchorCol}-${colSel.focusLine},${colSel.focusCol}` : '';
     const scopeSig = hasScope ? `${findScope.start}-${findScope.end}` : '';
     const wordSig = hasWordHl ? `${wordHighlights.length}:${wordHighlights[0].start}:${wordHighlightCurIdx}` : '';
+    const wsSig = showWs ? '1' : '0';
 
     // Fast Viewport Virtualization (works for BOTH unwrapped AND wrapped large files!)
     if (canUseViewportVirtualization()) {
@@ -1395,7 +2196,7 @@
         startY = startLine * lh;
       }
 
-      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}:${scopeSig}:${wordSig}`;
+      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}:${colSig}:${scopeSig}:${wordSig}:${wsSig}`;
       if (!contentChanged && sig === lastRenderedWindowSig) {
         return;
       }
@@ -1409,7 +2210,7 @@
       renderedStartY = startY;
       hlInner.style.paddingTop = '';
       hlInner.style.minHeight = '';
-      hlInner.innerHTML = Glyph.Syntax.highlight(sliceText, type, local, localCur) + '\n ';
+      hlInner.innerHTML = Glyph.Syntax.highlight(sliceText, type, local, localCur, showWs) + '\n ';
       syncScroll(false);
       return;
     }
@@ -1419,7 +2220,7 @@
     hlInner.style.minHeight = '';
     lastRenderedWindowSig = '';
 
-    hlInner.innerHTML = Glyph.Syntax.highlight(val, type, mergedMarks, mergedActiveIdx) + '\n ';
+    hlInner.innerHTML = Glyph.Syntax.highlight(val, type, mergedMarks, mergedActiveIdx, showWs) + '\n ';
     syncScroll(false);
   }
 
@@ -1499,7 +2300,7 @@
 
   /* ---------- Fast Undo-Safe Text Mutation Helper (Zero execCommand lag!) ---------- */
   function replaceRange(start, end, text, selectStart, selectEnd, mutOpts) {
-    if (!ed) return;
+    if (!ed || !guardWritable()) return;
     const shouldFocus = !mutOpts || mutOpts.focus !== false;
     const preserveScroll = Boolean(mutOpts && mutOpts.preserveScroll);
     const h = getHistory();
@@ -2057,8 +2858,14 @@
     m.innerHTML = Glyph.Syntax.escHtml(sample) + '<span id="__glyph_caret_m">\u200B</span>';
     const marker = m.firstElementChild;
     const markerLeft = marker ? marker.offsetLeft : 0;
-    const markerTop = marker ? marker.offsetTop : 0;
+    const rawMarkerTop = marker ? marker.offsetTop : 0;
     m.textContent = '';
+
+    // Snap sub-row wrap offset to exact lineHeight multiples so inline-baseline (+2px) never misaligns ghost text!
+    const wrapSubRowTop = isWrap && rawMarkerTop > lh * 0.5 ? Math.round(rawMarkerTop / lh) * lh : 0;
+    if (isWrap && !cachedWrapTops) {
+      computeWrappedHeightsIfNeeded();
+    }
 
     let lineTopY;
     if (isWrap && cachedWrapTops && lineIdx < cachedWrapTops.length) {
@@ -2067,7 +2874,7 @@
       lineTopY = padTop + lineIdx * lh;
     }
 
-    const top = edRect.top + lineTopY + markerTop - ed.scrollTop;
+    const top = edRect.top + lineTopY + wrapSubRowTop - ed.scrollTop;
     const left = edRect.left + padL + markerLeft - (isWrap ? 0 : ed.scrollLeft);
     return {
       left: Math.max(edRect.left + 8, Math.min(left, edRect.right - 20)),
@@ -2232,6 +3039,50 @@
   }
 
   function onKeyDown(e) {
+    // Alt+Shift+Arrows: Column / Box Selection!
+    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      if (e.key === 'ArrowUp') moveColumnSelection(-1, 0);
+      else if (e.key === 'ArrowDown') moveColumnSelection(1, 0);
+      else if (e.key === 'ArrowLeft') moveColumnSelection(0, -1);
+      else if (e.key === 'ArrowRight') moveColumnSelection(0, 1);
+      return;
+    }
+
+    // Active Column / Box Selection editing (simultaneous multi-line typing, Backspace, Delete, Esc)
+    if (colSel) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        clearColumnSelection();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          applyColumnTextEdit('', 'backspace');
+          return;
+        }
+        if (e.key === 'Delete') {
+          e.preventDefault();
+          applyColumnTextEdit('', 'delete');
+          return;
+        }
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          applyColumnTextEdit('  ', 'replace');
+          return;
+        }
+        if (e.key.length === 1) {
+          e.preventDefault();
+          applyColumnTextEdit(e.key, 'replace');
+          return;
+        }
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(e.key)) {
+          clearColumnSelection();
+        }
+      }
+    }
+
     // Clear multi-word selection on Escape; delete all multi-selected words on Backspace/Delete
     if (multiRanges.length) {
       if (e.key === 'Escape') {
@@ -2240,6 +3091,7 @@
       }
       if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        if (!guardWritable()) return;
         transformMultiRanges(() => '');
         clearMultiSelections();
         return;
@@ -2283,9 +3135,16 @@
       return;
     }
 
-    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       moveLines(e.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
+
+    // Block mutating shortcuts/pairs immediately in Read-Only mode
+    if (isReadOnly && !e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Delete' || e.key.length === 1)) {
+      e.preventDefault();
+      guardWritable();
       return;
     }
 
@@ -2434,6 +3293,31 @@
     clearWordHighlights,
     getWordHighlights,
     transformMultiRanges,
-    getMultiSelectionJoinedText
+    getMultiSelectionJoinedText,
+    // v1.0.4 APIs: Read-Only, Bookmarks, Code Folding, Column Selection
+    setReadOnly,
+    isReadOnly: () => isReadOnly,
+    toggleBookmark,
+    getBookmarks,
+    clearBookmarks,
+    nextBookmark,
+    prevBookmark,
+    getBookmarkedText,
+    deleteBookmarkedLines,
+    foldLine,
+    unfoldLine,
+    foldAtCursor,
+    unfoldAtCursor,
+    foldAll,
+    unfoldAll,
+    hasActiveFolds,
+    getUnfoldedValue,
+    unfoldString,
+    getColumnSelection,
+    setColumnSelection,
+    clearColumnSelection,
+    moveColumnSelection,
+    getColumnSelectedText,
+    applyColumnTextEdit
   };
 })(window);

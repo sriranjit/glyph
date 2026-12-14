@@ -27,9 +27,15 @@
 
     { id: 'edit.find',           category: 'Edit',   label: 'Find',                       defaultCombo: 'Ctrl+F' },
     { id: 'edit.replace',        category: 'Edit',   label: 'Find & Replace',             defaultCombo: 'Ctrl+H' },
+    { id: 'edit.searchAll',      category: 'Edit',   label: 'Search Across All Open Tabs',defaultCombo: 'Ctrl+Shift+F' },
     { id: 'edit.findNext',       category: 'Edit',   label: 'Next Find Match',            defaultCombo: 'F3' },
     { id: 'edit.findPrev',       category: 'Edit',   label: 'Previous Find Match',        defaultCombo: 'Shift+F3' },
     { id: 'edit.goToLine',       category: 'Edit',   label: 'Go to Line',                 defaultCombo: 'Ctrl+G' },
+    { id: 'edit.toggleBookmark', category: 'Edit',   label: 'Toggle Line Bookmark',       defaultCombo: 'Ctrl+F2' },
+    { id: 'edit.nextBookmark',   category: 'Edit',   label: 'Next Line Bookmark',         defaultCombo: 'F2' },
+    { id: 'edit.prevBookmark',   category: 'Edit',   label: 'Previous Line Bookmark',     defaultCombo: 'Shift+F2' },
+    { id: 'edit.fold',           category: 'Edit',   label: 'Fold Code / Block',          defaultCombo: 'Ctrl+Shift+[' },
+    { id: 'edit.unfold',         category: 'Edit',   label: 'Unfold Code / Block',        defaultCombo: 'Ctrl+Shift+]' },
     { id: 'edit.comment',        category: 'Edit',   label: 'Toggle Line Comment',        defaultCombo: 'Ctrl+/' },
     { id: 'edit.deleteLine',     category: 'Edit',   label: 'Delete Line',                defaultCombo: 'Ctrl+D' },
     { id: 'edit.selectLine',     category: 'Edit',   label: 'Select Line',                defaultCombo: 'Ctrl+L' },
@@ -42,6 +48,7 @@
     { id: 'ai.refine',           category: 'AI',     label: 'AI Refine Text (Gemini)',    defaultCombo: 'Ctrl+Shift+R' },
     { id: 'ai.summarize',        category: 'AI',     label: 'AI Summarize Document',      defaultCombo: 'Ctrl+Shift+M' },
     { id: 'tools.diff',          category: 'Tools',  label: 'Diff Checker (Side-by-Side)',defaultCombo: 'Ctrl+Alt+D' },
+    { id: 'tools.stickyNotes',   category: 'Tools',  label: 'Floating Sticky Notes',      defaultCombo: 'Ctrl+Alt+S' },
 
     { id: 'format.bold',         category: 'Format', label: 'Bold (Rich & Markdown)',     defaultCombo: 'Ctrl+B' },
     { id: 'format.italic',       category: 'Format', label: 'Italic (Rich & Markdown)',   defaultCombo: 'Ctrl+I' },

@@ -67,6 +67,12 @@
     more: svg('<circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/>', 15),
     listTabs: svg('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', 14),
     inSelection: svg('<path d="M3 6h18"/><rect x="3" y="10" width="18" height="4" rx="1" fill="currentColor" fill-opacity="0.22"/><path d="M3 18h13"/>', 14),
+    lock: svg('<rect width="14" height="10" x="5" y="11" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 12),
+    unlock: svg('<rect width="14" height="10" x="5" y="11" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.46-2"/>', 12),
+    bookmark: svg('<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>', 13),
+    searchAll: svg('<circle cx="10" cy="10" r="6"/><path d="m18 18-3.5-3.5"/><path d="M17 6h4M17 10h4M19 14h2"/>', 14),
+    sticky: svg('<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9l7-7V5a2 2 0 0 0-2-2z"/><path d="M14 21v-5a2 2 0 0 1 2-2h5"/>', 15),
+    swap: svg('<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>', 13),
     upload: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>', 28)
   };
 })(window);

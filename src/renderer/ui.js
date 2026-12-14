@@ -363,7 +363,7 @@
     { id: 'tokyo-night',     name: 'Tokyo Night',     base: 'dark',  syntax: 'tokyo',     preview: ['#13141c', '#1a1b26', '#dce3ff', '#7aa2f7'] },
     { id: 'catppuccin',      name: 'Catppuccin',      base: 'dark',  syntax: 'dracula',   preview: ['#11111b', '#1e1e2e', '#e6ecff', '#cba6f7'] },
     { id: 'solarized-dark',  name: 'Solarized Dark',  base: 'dark',  syntax: 'solarized', preview: ['#001f27', '#002b36', '#fdf6e3', '#2aa198'] },
-    { id: 'gruvbox',         name: 'Gruvbox Dark',    base: 'dark',  syntax: 'monokai',   preview: ['#1d2021', '#282828', '#fbf1c7', '#fabd2f'] },
+    { id: 'ubuntu-cobalt',   name: 'Ubuntu Cobalt',   base: 'light', syntax: 'cobalt',    preview: ['#ffffff', '#001b33', '#ffffff', '#0088ff'] },
     { id: 'solarized-light', name: 'Solarized Light', base: 'light', syntax: 'solarized', preview: ['#e6dfc8', '#fdf6e3', '#073642', '#268bd2'] },
     { id: 'sepia',           name: 'Sepia Reader',    base: 'light', syntax: 'solarized', preview: ['#e6dac3', '#f8f1e3', '#2b2016', '#b45309'] },
     { id: 'github-light',    name: 'GitHub Light',    base: 'light', syntax: 'github',    preview: ['#f0f3f6', '#ffffff', '#1f2328', '#0969da'] }
@@ -481,6 +481,20 @@
             <div><div class="setting-label">Line Numbers</div><div class="setting-desc">Display line numbers gutter in code & Markdown modes</div></div>
             <span class="toggle-switch">
               <input type="checkbox" id="set-ln" ${state.lineNumbers ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Code / Block Folding</div><div class="setting-desc">Show gutter fold arrows to collapse JSON, XML, SQL, Java, JS, Python, YAML &amp; Markdown blocks</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-folding" ${state.codeFolding !== false ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Show Whitespace &amp; Invisible Characters</div><div class="setting-desc">Render spaces (·), tabs (→), line endings (¶), and hidden NBSP/zero-width chars (off by default)</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-whitespace" ${state.showWhitespace ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </span>
           </label>
@@ -661,6 +675,8 @@
 
         el.querySelector('#set-wrap').addEventListener('change', (e) => callbacks.setWordWrap(e.target.checked));
         el.querySelector('#set-ln').addEventListener('change', (e) => callbacks.setLineNumbers(e.target.checked));
+        el.querySelector('#set-folding')?.addEventListener('change', (e) => callbacks.setCodeFolding && callbacks.setCodeFolding(e.target.checked));
+        el.querySelector('#set-whitespace')?.addEventListener('change', (e) => callbacks.setShowWhitespace && callbacks.setShowWhitespace(e.target.checked));
         el.querySelector('#set-spell').addEventListener('change', (e) => callbacks.setSpellCheck && callbacks.setSpellCheck(e.target.checked));
         const acSubWrap = el.querySelector('#set-ac-subs');
         el.querySelector('#set-autosuggest')?.addEventListener('change', (e) => {

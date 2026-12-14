@@ -112,6 +112,17 @@
   --badge-html: #ea580c;
   --badge-css: #0891b2;
   --badge-yaml: #db2777;
+  --badge-csv: #0d9488;
+
+  /* Rainbow CSV / TSV Column Colors (Light) */
+  --csv-c0: #1d4ed8;
+  --csv-c1: #047857;
+  --csv-c2: #b45309;
+  --csv-c3: #7c3aed;
+  --csv-c4: #be123c;
+  --csv-c5: #0e7490;
+  --csv-c6: #4d7c0f;
+  --csv-c7: #c2410c;
 
   /* Default Syntax Palette (One Light) */
   --syn-kw: #a626a4;
@@ -218,6 +229,16 @@
   --syn-heading: #a78bfa;
   --syn-link: #60a5fa;
   --syn-code: #f472b6;
+
+  /* Rainbow CSV / TSV Column Colors (Dark) */
+  --csv-c0: #7dd3fc;
+  --csv-c1: #86efac;
+  --csv-c2: #fcd34d;
+  --csv-c3: #d8b4fe;
+  --csv-c4: #fda4af;
+  --csv-c5: #67e8f9;
+  --csv-c6: #bef264;
+  --csv-c7: #fdba74;
 }
 
 /* ==========================================================================
@@ -404,6 +425,25 @@
   --syn-code: #c25e00;
 }
 
+/* Authentic Ubuntu Text Editor (GtkSourceView Cobalt) Syntax Palette */
+[data-syntax="cobalt"] {
+  --syn-kw: #ff9d00;
+  --syn-str: #3ad900;
+  --syn-com: #0088ff;
+  --syn-num: #ff0044;
+  --syn-type: #80ffbb;
+  --syn-fn: #ffee80;
+  --syn-ann: #ffb054;
+  --syn-var: #cccccc;
+  --syn-flag: #80ffbb;
+  --syn-op: #ff9d00;
+  --syn-tag: #ff9d00;
+  --syn-attr: #80ffbb;
+  --syn-heading: #80ffbb;
+  --syn-link: #0088ff;
+  --syn-code: #ffee80;
+}
+
 /* ==========================================================================
    Extended Full Editor Themes (data-app-theme)
    ========================================================================== */
@@ -564,30 +604,62 @@
   --code-header: #0d4452;
 }
 
-:root[data-app-theme="gruvbox"] {
-  --bg-chrome: #1d2021;
-  --bg-sidebar: #222222;
-  --bg-toolbar: #252525;
-  --bg-editor: #282828;
-  --bg-preview: #252525;
-  --bg-elevated: #32302f;
-  --bg-subtle: #3c3836;
-  --bg-hover: rgba(235, 219, 178, 0.07);
-  --bg-active-line: rgba(250, 189, 47, 0.09);
-  --bg-selection: rgba(250, 189, 47, 0.26);
-  --fg-primary: #ebdbb2;
-  --fg-editor: #fbf1c7;
-  --fg-secondary: #d5c4a1;
-  --fg-muted: #a89984;
-  --fg-faint: #7c6f64;
-  --border: #3c3836;
-  --border-strong: #504945;
-  --accent: #fabd2f;
-  --accent-hover: #fcc84e;
-  --accent-soft: rgba(250, 189, 47, 0.17);
-  --accent-ring: rgba(250, 189, 47, 0.42);
-  --code-bg: #32302f;
-  --code-header: #3c3836;
+/* Ubuntu Text Editor (Yaru White Sidebar & Chrome + Authentic GtkSourceView Cobalt Dark Blue Editor!) */
+:root[data-app-theme="ubuntu-cobalt"] {
+  --bg-chrome: #ebecee;
+  --bg-sidebar: #ffffff;
+  --bg-toolbar: #f7f7f7;
+  --bg-editor: #001b33;
+  --bg-gutter: #000d1a;
+  --fg-gutter: #0065bf;
+  --bg-preview: #001b33;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f2f2f2;
+  --bg-hover: rgba(0, 0, 0, 0.055);
+  --bg-active-line: #003b70;
+  --bg-selection: rgba(0, 136, 255, 0.48);
+  --fg-primary: #2e3436;
+  --fg-editor: #ffffff;
+  --fg-secondary: #555753;
+  --fg-muted: #787d82;
+  --fg-faint: #9aa0a6;
+  --border: #d8d9dc;
+  --border-strong: #bebfc4;
+  --accent: #0088ff;
+  --accent-hover: #0065bf;
+  --accent-soft: rgba(0, 136, 255, 0.13);
+  --accent-ring: rgba(0, 136, 255, 0.38);
+  --code-bg: #002749;
+  --code-header: #00315c;
+  --find-hit-bg: rgba(0, 191, 140, 0.42);
+  --find-hit-border: rgba(0, 191, 140, 0.85);
+  --find-cur-bg: rgba(255, 157, 0, 0.50);
+  --find-cur-border: rgba(255, 221, 0, 0.95);
+  --find-scope-bg: rgba(0, 136, 255, 0.32);
+  --find-scope-border: rgba(128, 255, 187, 0.65);
+  --word-hl-bg: rgba(128, 255, 187, 0.25);
+  --word-hl-border: rgba(128, 255, 187, 0.65);
+  --csv-c0: #80ffbb;
+  --csv-c1: #ffee80;
+  --csv-c2: #ffb054;
+  --csv-c3: #7dd3fc;
+  --csv-c4: #ff6b9d;
+  --csv-c5: #93c5fd;
+  --csv-c6: #86efac;
+  --csv-c7: #fde047;
+}
+:root[data-app-theme="ubuntu-cobalt"] #ed,
+:root[data-app-theme="ubuntu-cobalt"] #rt {
+  caret-color: #ffffff;
+}
+:root[data-app-theme="ubuntu-cobalt"] #pv {
+  color: #eeeeee;
+}
+:root[data-app-theme="ubuntu-cobalt"] .gutter {
+  border-right-color: #00284d;
+}
+:root[data-app-theme="ubuntu-cobalt"] .gutter-ln.current {
+  color: #ffffff;
 }
 
 :root[data-app-theme="solarized-light"] {

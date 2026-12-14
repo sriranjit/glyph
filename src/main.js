@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 const PKG = require('../package.json');
 
 /* ---------- Crash-safe atomic session storage ---------- */
@@ -610,7 +610,7 @@ ipcMain.handle('dialog:open', async () => {
     const dialogOpts = {
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'log', 'csv'] },
+        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'log', 'csv', 'tsv'] },
         { name: 'Code & Config', extensions: ['sql', 'java', 'sh', 'bash', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'py', 'css', 'xml', 'yml', 'yaml'] },
         { name: 'All Files', extensions: ['*'] }
       ]
@@ -703,6 +703,12 @@ ipcMain.handle('file:saveAs', async (_e, opts) => {
     ],
     terminal: [
       { name: 'Shell Script (*.sh)', extensions: ['sh', 'bash', 'zsh'] },
+      { name: 'Plain Text (*.txt)', extensions: ['txt'] },
+      { name: 'All Files', extensions: ['*'] }
+    ],
+    csv: [
+      { name: 'CSV Spreadsheet (*.csv)', extensions: ['csv'] },
+      { name: 'TSV Tab-Separated (*.tsv)', extensions: ['tsv'] },
       { name: 'Plain Text (*.txt)', extensions: ['txt'] },
       { name: 'All Files', extensions: ['*'] }
     ]
@@ -1890,6 +1896,298 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
     sendUpdateProgress({ phase: 'error', percent: 0, message: (err && err.message) || 'Update failed' });
     return { ok: false, error: (err && err.message) || 'Update failed' };
   }
+});
+
+/* ---------- Clipboard Pasted Image Save (Markdown & Rich Text) ---------- */
+ipcMain.handle('image:savePasted', async (_e, opts) => {
+  try {
+    const dataUrl = String((opts && opts.dataUrl) || '');
+    const match = /^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/.exec(dataUrl);
+    if (!match) return { ok: false, error: 'Invalid image data' };
+    let ext = match[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg').replace(/[^a-z0-9]/g, '');
+    if (!ext || ext.length > 5) ext = 'png';
+    const buf = Buffer.from(match[2], 'base64');
+    if (!buf.length || buf.length > 20 * 1024 * 1024) {
+      return { ok: false, error: 'Image is empty or exceeds 20 MB limit' };
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const rand = Math.random().toString(36).slice(2, 6);
+    const fileName = `glyph-img-${stamp}-${rand}.${ext}`;
+
+    let targetDir = '';
+    let relativePath = '';
+    const docPath = opts && typeof opts.docPath === 'string' ? opts.docPath.trim() : '';
+    if (docPath) {
+      try {
+        const candidateDir = path.join(path.dirname(docPath), 'assets');
+        fs.mkdirSync(candidateDir, { recursive: true });
+        targetDir = candidateDir;
+        relativePath = `assets/${fileName}`;
+      } catch {
+        targetDir = '';
+      }
+    }
+    if (!targetDir) {
+      targetDir = path.join(SESSION_DIR(), 'pasted-images');
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+    const filePath = path.join(targetDir, fileName);
+    fs.writeFileSync(filePath, buf);
+    const fileUrl = pathToFileURL(filePath).href;
+    return {
+      ok: true,
+      filePath,
+      fileName,
+      relativePath: relativePath || fileUrl,
+      fileUrl
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Failed to save pasted image' };
+  }
+});
+
+/* ---------- Floating Always-on-Top Sticky Notes Window ---------- */
+let stickyWindow = null;
+let stickyMode = 'card';
+let stickyCardBounds = { width: 348, height: 410 };
+const STICKY_ORB_SIZE = 84;
+const STICKIES_PATH = () => path.join(app.getPath('userData'), 'glyph-stickies.json');
+
+function loadStickiesData() {
+  const saved = readJsonSafe(STICKIES_PATH());
+  if (saved && Array.isArray(saved.notes) && saved.notes.length) {
+    return saved;
+  }
+  const now = Date.now();
+  return {
+    activeId: 'sticky-1',
+    opacity: 0.94,
+    mode: 'card',
+    notes: [
+      {
+        id: 'sticky-1',
+        title: 'Quick Note',
+        content: '',
+        color: 'amber',
+        updatedAt: now
+      }
+    ]
+  };
+}
+
+function saveStickiesData(data) {
+  if (!data || typeof data !== 'object') return false;
+  try {
+    atomicWriteFileSync(STICKIES_PATH(), JSON.stringify(data, null, 2));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clampWindowToWorkArea(x, y, width, height) {
+  let display = null;
+  try {
+    display = screen.getDisplayMatching({ x: Math.round(x), y: Math.round(y), width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) });
+  } catch {
+    display = screen.getPrimaryDisplay();
+  }
+  const wa = (display && display.workArea) || { x: 0, y: 0, width: 1280, height: 800 };
+  const clampedX = Math.max(wa.x + 8, Math.min(Math.round(x), wa.x + wa.width - width - 8));
+  const clampedY = Math.max(wa.y + 8, Math.min(Math.round(y), wa.y + wa.height - height - 8));
+  return { x: clampedX, y: clampedY, width: Math.round(width), height: Math.round(height) };
+}
+
+function createOrShowStickyWindow(opts) {
+  const requestedMode = opts && (opts.mode === 'orb' || opts.mode === 'card') ? opts.mode : null;
+  if (stickyWindow && !stickyWindow.isDestroyed()) {
+    if (requestedMode && requestedMode !== stickyMode) {
+      applyStickyWindowMode(requestedMode);
+    } else if (stickyMode === 'orb' && !(opts && opts.keepOrb)) {
+      applyStickyWindowMode('card');
+    }
+    stickyWindow.show();
+    stickyWindow.focus();
+    stickyWindow.webContents.send('sticky:mode-changed', stickyMode);
+    return { ok: true, mode: stickyMode };
+  }
+
+  const data = loadStickiesData();
+  stickyMode = requestedMode || (data.mode === 'orb' ? 'orb' : 'card');
+  const savedBounds = data.cardBounds || {};
+  stickyCardBounds = {
+    width: Math.max(276, Math.min(Number(savedBounds.width) || 348, 680)),
+    height: Math.max(280, Math.min(Number(savedBounds.height) || 410, 820))
+  };
+
+  const primary = screen.getPrimaryDisplay().workArea;
+  const initW = stickyMode === 'orb' ? STICKY_ORB_SIZE : stickyCardBounds.width;
+  const initH = stickyMode === 'orb' ? STICKY_ORB_SIZE : stickyCardBounds.height;
+  const defaultX = typeof data.posX === 'number' ? data.posX : (primary.x + primary.width - initW - 28);
+  const defaultY = typeof data.posY === 'number' ? data.posY : (primary.y + 92);
+  const clamped = clampWindowToWorkArea(defaultX, defaultY, initW, initH);
+
+  const winIconIco = path.join(__dirname, '..', 'build', 'icon.ico');
+  const winIconPng = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconPath = process.platform === 'win32' && fs.existsSync(winIconIco) ? winIconIco : winIconPng;
+
+  stickyWindow = new BrowserWindow({
+    x: clamped.x,
+    y: clamped.y,
+    width: clamped.width,
+    height: clamped.height,
+    minWidth: stickyMode === 'orb' ? STICKY_ORB_SIZE : 276,
+    minHeight: stickyMode === 'orb' ? STICKY_ORB_SIZE : 280,
+    maxWidth: 680,
+    maxHeight: 820,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    resizable: stickyMode !== 'orb',
+    skipTaskbar: true,
+    backgroundColor: '#00000000',
+    title: 'Glyph Sticky Notes',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: true
+    }
+  });
+
+  try {
+    stickyWindow.setAlwaysOnTop(true, 'floating');
+    stickyWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } catch {}
+
+  stickyWindow.loadFile(path.join(__dirname, 'sticky.html'));
+
+  stickyWindow.on('resized', () => {
+    if (!stickyWindow || stickyWindow.isDestroyed() || stickyMode !== 'card') return;
+    const b = stickyWindow.getBounds();
+    stickyCardBounds = { width: b.width, height: b.height };
+  });
+
+  stickyWindow.on('moved', () => {
+    if (!stickyWindow || stickyWindow.isDestroyed()) return;
+    const b = stickyWindow.getBounds();
+    const cur = loadStickiesData();
+    cur.posX = b.x;
+    cur.posY = b.y;
+    cur.cardBounds = stickyCardBounds;
+    cur.mode = stickyMode;
+    saveStickiesData(cur);
+  });
+
+  stickyWindow.on('closed', () => {
+    stickyWindow = null;
+  });
+
+  return { ok: true, mode: stickyMode };
+}
+
+function applyStickyWindowMode(nextMode) {
+  if (!stickyWindow || stickyWindow.isDestroyed()) return;
+  const target = nextMode === 'orb' ? 'orb' : 'card';
+  const curBounds = stickyWindow.getBounds();
+  if (stickyMode === 'card') {
+    stickyCardBounds = {
+      width: Math.max(276, Math.min(curBounds.width, 680)),
+      height: Math.max(280, Math.min(curBounds.height, 820))
+    };
+  }
+  stickyMode = target;
+
+  if (target === 'orb') {
+    // Anchor orb to top-right corner of the card so collapsing feels natural
+    const orbX = curBounds.x + curBounds.width - STICKY_ORB_SIZE;
+    const orbY = curBounds.y;
+    const next = clampWindowToWorkArea(orbX, orbY, STICKY_ORB_SIZE, STICKY_ORB_SIZE);
+    stickyWindow.setResizable(false);
+    stickyWindow.setMinimumSize(STICKY_ORB_SIZE, STICKY_ORB_SIZE);
+    stickyWindow.setBounds(next, false);
+  } else {
+    // Expand leftward from the orb's right edge so it stays pinned where user placed it
+    const cardX = curBounds.x + curBounds.width - stickyCardBounds.width;
+    const cardY = curBounds.y;
+    const next = clampWindowToWorkArea(cardX, cardY, stickyCardBounds.width, stickyCardBounds.height);
+    stickyWindow.setMinimumSize(276, 280);
+    stickyWindow.setResizable(true);
+    stickyWindow.setBounds(next, false);
+  }
+  try {
+    stickyWindow.setAlwaysOnTop(true, 'floating');
+  } catch {}
+  const data = loadStickiesData();
+  const b = stickyWindow.getBounds();
+  data.mode = stickyMode;
+  data.posX = b.x;
+  data.posY = b.y;
+  data.cardBounds = stickyCardBounds;
+  saveStickiesData(data);
+  if (!stickyWindow.isDestroyed()) {
+    stickyWindow.webContents.send('sticky:mode-changed', stickyMode);
+  }
+}
+
+ipcMain.handle('sticky:open', (_e, opts) => createOrShowStickyWindow(opts));
+ipcMain.handle('sticky:close', () => {
+  if (stickyWindow && !stickyWindow.isDestroyed()) {
+    stickyWindow.close();
+  }
+  return { ok: true };
+});
+ipcMain.handle('sticky:load', () => ({ ...loadStickiesData(), mode: stickyMode }));
+ipcMain.handle('sticky:save', (_e, payload) => {
+  const existing = loadStickiesData();
+  const merged = {
+    ...existing,
+    ...(payload && typeof payload === 'object' ? payload : {}),
+    mode: stickyMode,
+    cardBounds: stickyCardBounds
+  };
+  return { ok: saveStickiesData(merged) };
+});
+ipcMain.handle('sticky:setMode', (_e, mode) => {
+  applyStickyWindowMode(mode);
+  return { ok: true, mode: stickyMode };
+});
+ipcMain.handle('sticky:getPosition', () => {
+  if (!stickyWindow || stickyWindow.isDestroyed()) return { x: 0, y: 0 };
+  const [x, y] = stickyWindow.getPosition();
+  return { x, y };
+});
+ipcMain.on('sticky:setPosition', (_e, pos) => {
+  if (!stickyWindow || stickyWindow.isDestroyed() || !pos) return;
+  const x = Math.round(Number(pos.x) || 0);
+  const y = Math.round(Number(pos.y) || 0);
+  stickyWindow.setPosition(x, y, false);
+});
+ipcMain.handle('sticky:sendToMain', (_e, note) => {
+  if (!note || typeof note !== 'object') return { ok: false };
+  const payload = {
+    title: String(note.title || 'Sticky Note').trim() || 'Sticky Note',
+    content: String(note.content || '')
+  };
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('app:open-sticky-tab', payload);
+        }
+      }, 350);
+    });
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('app:open-sticky-tab', payload);
+  }
+  return { ok: true };
 });
 
 /* ---------- Session Persistence IPC ---------- */

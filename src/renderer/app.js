@@ -37,6 +37,10 @@
     autoSuggestJava: true,
     autoFindOnSelect: false,
     multiWordSelect: false,
+    codeFolding: true,
+    showWhitespace: false,
+    splitTabId: null,
+    csvView: 'source', // source | table
     autoCheckUpdates: true,
     updateRepoOverride: null,
     autoClose: true,
@@ -77,6 +81,7 @@
       btnTabsRight: $('#btn-tabs-right'),
       btnAddTab: $('#btn-add-tab'),
       btnUpdatePill: $('#btn-update-pill'),
+      btnStickyNotes: $('#btn-sticky-notes'),
       btnTabsList: $('#btn-tabs-list'),
       btnCmdPalette: $('#btn-cmd-palette'),
       btnSidebar: $('#btn-sidebar'),
@@ -117,6 +122,9 @@
       btnSqlSingle: $('#btn-sql-single'),
       btnSyntaxPal: $('#btn-syntax-pal'),
       segMd: $('#seg-md'),
+      segCsv: $('#seg-csv'),
+      segCsvSource: $('#seg-csv-source'),
+      segCsvTable: $('#seg-csv-table'),
       btnAi: $('#btn-ai'),
       btnDiff: $('#btn-diff'),
       btnWrap: $('#btn-wrap'),
@@ -146,8 +154,16 @@
       ed: $('#ed'),
       rt: $('#rt'),
       trk: $('#trk'),
+      csvView: $('#csv-view'),
       splitHandle: $('#split-handle'),
       pv: $('#pv'),
+      splitPane: $('#split-pane'),
+      splitTabSelect: $('#split-tab-select'),
+      splitRoBadge: $('#split-ro-badge'),
+      splitSwapBtn: $('#split-swap-btn'),
+      splitCloseBtn: $('#split-close-btn'),
+      splitEd: $('#split-ed'),
+      splitRt: $('#split-rt'),
 
       // Find widget
       findWidget: $('#find-widget'),
@@ -160,6 +176,7 @@
       findWord: $('#find-word'),
       findRegex: $('#find-regex'),
       findInSel: $('#find-in-sel'),
+      findAllTabs: $('#find-all-tabs'),
       findPrev: $('#find-prev'),
       findNext: $('#find-next'),
       findRepOne: $('#find-rep-one'),
@@ -168,6 +185,7 @@
 
       // Status bar
       sbLang: $('#sb-lang'),
+      sbReadonly: $('#sb-readonly'),
       sbPos: $('#sb-pos'),
       sbSel: $('#sb-sel'),
       sbStats: $('#sb-stats'),
@@ -327,6 +345,11 @@
     if (global.api && global.api.setThemeColor) {
       global.api.setThemeColor(S.theme);
     }
+    // Re-render Mermaid diagrams when switching Light / Dark / Ubuntu Cobalt
+    if (isMd() && els.pv && !els.pv.classList.contains('hide') && els.pv.querySelector('.md-mermaid-wrap')) {
+      const t = curTab();
+      if (t) Glyph.Markdown.renderToElement(t.content, els.pv);
+    }
   }
 
   let lastAppliedCodeTypoKey = '';
@@ -379,6 +402,7 @@
       content: '',
       saved: true,
       pinned: false,
+      readOnly: false,
       eol: 'LF',
       mtime: null,
       view: null,
@@ -413,6 +437,7 @@
     } else if (t.type === 'tracker') {
       t.scrollTop = els.trk.scrollTop;
     } else {
+      t.content = Glyph.CodeEditor.getUnfoldedValue();
       t.scrollTop = els.ed.scrollTop;
       t.selStart = els.ed.selectionStart;
       t.selEnd = els.ed.selectionEnd;
@@ -427,18 +452,22 @@
     if (Glyph.Find && Glyph.Find.clearSelectionScope) Glyph.Find.clearSelectionScope();
     if (Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
     S.activeId = id;
+    if (S.splitTabId === id) {
+      const other = S.tabs.find((x) => x.id !== id);
+      S.splitTabId = other ? other.id : null;
+    }
     renderAll();
     focusEditor();
     Glyph.Storage.scheduleMeta(S);
   }
 
-  async function closeTabById(id, force = false) {
+  async function closeTabById(id, force = false, allowPinned = false) {
     const idx = S.tabs.findIndex((t) => t.id === id);
     if (idx < 0) return;
     const tab = S.tabs[idx];
 
-    if (!force && tab.pinned) {
-      Glyph.UI.toast(`"${tab.name}" is pinned — unpin to close`, 'info');
+    if (!force && !allowPinned && tab.pinned) {
+      Glyph.UI.toast(`"${tab.name}" is pinned — unpin or right-click → Close`, 'info');
       return;
     }
 
@@ -473,6 +502,9 @@
     Glyph.CodeEditor.clearTabHistory(tab.id);
     Glyph.Tracker.clearTabHistory(tab.id);
 
+    if (S.splitTabId === id) {
+      S.splitTabId = null;
+    }
     if (!S.tabs.length) {
       createTab();
       return;
@@ -581,12 +613,14 @@
     const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
     const active = t.id === S.activeId;
     const dirty = !t.saved;
+    const lockHtml = t.readOnly ? `<span class="tab-lock-icon" title="Read-Only Locked">${Glyph.Icons.lock}</span>` : '';
     if (t.pinned) {
       const initials = getPinnedInitials(t.name);
-      const tip = `${t.name} (${lang.label})${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin`;
+      const tip = `${t.name} (${lang.label})${t.readOnly ? ' [Read-Only]' : ''}${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin or close`;
       return `
         <div class="tab pinned${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(tip)}">
           <span class="tab-pin-icon">${Glyph.Icons.pin}</span>
+          ${lockHtml}
           <span class="tab-lang-dot" style="--badge-color:${lang.badgeColor}"></span>
           <span class="tab-initials">${esc(initials)}</span>
           ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
@@ -594,8 +628,9 @@
       `;
     }
     return `
-      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(t.path || t.name)}">
+      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc((t.path || t.name) + (t.readOnly ? ' [Read-Only]' : ''))}">
         <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+        ${lockHtml}
         <span class="tab-title">${esc(t.name)}</span>
         <span class="tab-end">
           ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
@@ -771,6 +806,9 @@
     if (S.closedTabs.length > 15) S.closedTabs.length = 15;
 
     S.tabs = S.tabs.filter((t) => !idSet.has(t.id));
+    if (S.splitTabId && idSet.has(S.splitTabId)) {
+      S.splitTabId = null;
+    }
     if (!S.tabs.length) {
       createTab();
       return;
@@ -803,13 +841,15 @@
     const html = `
       <button type="button" class="popover-menu-item" data-act="rename"><span>Rename Tab</span></button>
       <button type="button" class="popover-menu-item" data-act="pin"><span>${tab.pinned ? 'Unpin Tab' : 'Pin Tab'}</span></button>
+      <button type="button" class="popover-menu-item" data-act="readOnly"><span>${tab.readOnly ? 'Unlock Read-Only' : 'Lock Read-Only'}</span></button>
+      <button type="button" class="popover-menu-item" data-act="openSide"><span>Open to the Side (Split Edit)</span></button>
       <button type="button" class="popover-menu-item" data-act="dup"><span>Duplicate Tab</span></button>
       <button type="button" class="popover-menu-item" data-act="diffTab"><span>Compare in Diff Checker…</span></button>
       ${tab.path ? `<div class="popover-divider"></div>
       <button type="button" class="popover-menu-item" data-act="copyPath"><span>Copy File Path</span></button>
       <button type="button" class="popover-menu-item" data-act="reveal"><span>Reveal in File Explorer</span></button>` : ''}
       <div class="popover-divider"></div>
-      <button type="button" class="popover-menu-item" data-act="close"><span>Close</span><span class="shortcut">${esc(scLabel('tab.close'))}</span></button>
+      <button type="button" class="popover-menu-item" data-act="close"><span>Close${tab.pinned ? ' Pinned Tab' : ''}</span><span class="shortcut">${esc(scLabel('tab.close'))}</span></button>
       <button type="button" class="popover-menu-item" data-act="closeOthers"><span>Close Other Tabs…</span></button>
       <button type="button" class="popover-menu-item" data-act="closeRight"><span>Close Tabs to Right…</span></button>
       <button type="button" class="popover-menu-item" data-act="closeSaved"><span>Close Saved Tabs</span></button>
@@ -822,6 +862,8 @@
         close();
         if (act === 'rename') startInlineRename(tabId);
         else if (act === 'pin') togglePinTab(tabId);
+        else if (act === 'readOnly') toggleReadOnlyTab(tabId);
+        else if (act === 'openSide') openTabToSide(tabId);
         else if (act === 'dup') duplicateTab(tabId);
         else if (act === 'diffTab') openDiffChecker(tabId);
         else if (act === 'copyPath' && tab.path) {
@@ -829,7 +871,7 @@
           Glyph.UI.toast('File path copied', 'info');
         } else if (act === 'reveal' && tab.path && global.api) {
           global.api.revealInFolder(tab.path);
-        } else if (act === 'close') closeTabById(tabId);
+        } else if (act === 'close') closeTabById(tabId, false, true);
         else if (act === 'closeOthers') {
           closeOtherTabs(tabId);
         } else if (act === 'closeRight') {
@@ -865,6 +907,7 @@
         return `
           <div class="sb-item${t.id === S.activeId ? ' active' : ''}${t.pinned ? ' is-pinned' : ''}" data-sb-tab="${t.id}" title="${esc(t.path || t.name)}">
             <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+            ${t.readOnly ? `<span class="tab-lock-icon" title="Read-Only Locked">${Glyph.Icons.lock}</span>` : ''}
             <span class="sb-item-text">
               ${esc(t.name)}${!t.saved ? ' •' : ''}
               ${t.path ? `<span class="sb-item-sub">${esc(t.path)}</span>` : ''}
@@ -997,18 +1040,42 @@
       b.classList.toggle('active', b.dataset.view === view);
     });
 
+    const isCsv = t.type === 'csv';
+    const csvTableMode = isCsv && S.csvView === 'table';
+    if (els.segCsv) {
+      els.segCsv.classList.toggle('hide', !isCsv);
+      els.segCsv.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.csvView === (csvTableMode ? 'table' : 'source'));
+      });
+    }
+    if (els.csvView) {
+      els.csvView.classList.toggle('hide', !csvTableMode);
+      if (csvTableMode && Glyph.CsvView) {
+        Glyph.CsvView.render(t.content || '');
+      }
+    }
+
+    const splitTab = S.splitTabId ? S.tabs.find((x) => x.id === S.splitTabId && x.id !== t.id) : null;
+    if (S.splitTabId && !splitTab) S.splitTabId = null;
+
     const hideEditor = md && view === 'preview';
-    const showPreview = md && view !== 'source';
-    const showSplit = md && view === 'split';
+    const showPreview = md && view !== 'source' && !splitTab;
+    const showMdSplit = md && view === 'split' && !splitTab;
+    const showSideSplit = Boolean(splitTab) && !hideEditor;
 
     els.editorPane.classList.toggle('hide', hideEditor);
-    els.splitHandle.classList.toggle('hide', !showSplit);
+    els.splitHandle.classList.toggle('hide', !(showMdSplit || showSideSplit));
     els.pv.classList.toggle('hide', !showPreview);
+    if (els.splitPane) {
+      els.splitPane.classList.toggle('hide', !showSideSplit);
+      if (showSideSplit) renderSplitPane(splitTab);
+    }
 
-    if (showSplit) {
+    if (showMdSplit || showSideSplit) {
       const pct = Math.max(20, Math.min(80, Math.round((S.splitRatio || 0.5) * 100)));
       els.editorPane.style.flex = `0 0 ${pct}%`;
       els.pv.style.flex = '1 1 0';
+      if (els.splitPane) els.splitPane.style.flex = '1 1 0';
     } else {
       els.editorPane.style.flex = '1 1 0';
       els.pv.style.flex = '1 1 0';
@@ -1016,15 +1083,16 @@
 
     els.editorWrap.classList.toggle('rich-mode', rich);
     els.editorWrap.classList.toggle('tracker-mode', tracker);
-    els.editorWrap.classList.toggle('code-mode', isCode);
+    els.editorWrap.classList.toggle('code-mode', isCode && !csvTableMode);
+    els.editorWrap.classList.toggle('csv-table-mode', csvTableMode);
     els.editorWrap.classList.toggle('plain-mode', t.type === 'plain');
     els.editorWrap.classList.toggle('word-wrap', S.wordWrap);
-    els.gutter.classList.toggle('hide', !isCode || !S.lineNumbers);
+    els.gutter.classList.toggle('hide', !isCode || csvTableMode || !S.lineNumbers);
 
     els.btnWrap.classList.toggle('active', S.wordWrap);
-    els.btnWrap.classList.toggle('hide', !isCode);
+    els.btnWrap.classList.toggle('hide', !isCode || csvTableMode);
     els.btnLineNum.classList.toggle('active', S.lineNumbers);
-    els.btnLineNum.classList.toggle('hide', !isCode);
+    els.btnLineNum.classList.toggle('hide', !isCode || csvTableMode);
 
     // Editor default foreground tint: empty string inherits theme-adaptive var(--fg-editor)!
     const customFg = S.color || '';
@@ -1033,10 +1101,11 @@
     els.ed.style.color = Glyph.Syntax.hasHighlight(t.type) ? '' : customFg;
 
     applySpellCheck();
+    applyReadOnlyState();
 
     syncRichToolbarButtons(rich ? Glyph.RichEditor.getFormatState() : {});
     const findState = Glyph.Find.getState();
-    if (isCode) {
+    if (isCode && !csvTableMode) {
       Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, true, findState.scope);
     }
     if (md && showPreview) {
@@ -1228,8 +1297,9 @@
   function handleContentEdited() {
     const t = curTab();
     if (!t) return;
+    if (t.readOnly) return;
     clearSelectedWordHighlights();
-    t.content = t.type === 'text' ? els.rt.innerHTML : els.ed.value;
+    t.content = t.type === 'text' ? els.rt.innerHTML : Glyph.CodeEditor.getUnfoldedValue();
     if (t.saved) {
       t.saved = false;
       renderTabs();
@@ -1294,7 +1364,7 @@
         '</body></html>'
       );
     }
-    const raw = normalizeLf(tab.content || '');
+    const raw = normalizeLf(tab.id === S.activeId && tab.type !== 'text' && tab.type !== 'tracker' ? Glyph.CodeEditor.getUnfoldedValue() : (tab.content || ''));
     return tab.eol === 'CRLF' ? raw.replace(/\n/g, '\r\n') : raw;
   }
 
@@ -1444,6 +1514,7 @@
         content,
         saved: true,
         pinned: false,
+        readOnly: false,
         eol,
         mtime: f.mtime || null,
         view: null,
@@ -1605,7 +1676,14 @@
   function transformSelectionOrDoc(fn, label) {
     const t = curTab();
     if (!t) return false;
+    if (t.readOnly) {
+      Glyph.UI.toast('This tab is Read-Only — unlock to edit', 'info');
+      return false;
+    }
     try {
+      if (t.type !== 'text' && t.type !== 'tracker' && Glyph.CodeEditor.hasActiveFolds()) {
+        Glyph.CodeEditor.unfoldAll();
+      }
       if (t.type === 'text') {
         const ok = Glyph.RichEditor.transformText(fn);
         if (ok && label) Glyph.UI.toast(label, 'success');
@@ -1958,7 +2036,7 @@
     const elAtPoint = document.elementFromPoint(x, y);
 
     // Don't override tab strip context menu, and ignore chrome/toolbar clicks without selection
-    if (elAtPoint && elAtPoint.closest('.tabs-scroll')) return;
+    if (elAtPoint && elAtPoint.closest('.tabs-bar-wrap')) return;
 
     const targetSnap = captureEditTarget();
     const isInputTarget = Boolean(
@@ -2536,6 +2614,9 @@
       case 'edit.replace':
         Glyph.Find.open(true);
         return true;
+      case 'edit.searchAll':
+        openSearchAllTabs();
+        return true;
       case 'edit.findNext':
         Glyph.Find.navigate(1);
         return true;
@@ -2545,6 +2626,28 @@
       case 'edit.goToLine':
         openGoToLine();
         return true;
+      case 'edit.toggleBookmark':
+        toggleBookmarkAction();
+        return true;
+      case 'edit.nextBookmark':
+        nextBookmarkAction();
+        return true;
+      case 'edit.prevBookmark':
+        prevBookmarkAction();
+        return true;
+      case 'edit.fold':
+        if (!isRich() && !isTracker()) {
+          if (!S.codeFolding) setCodeFolding(true);
+          if (!Glyph.CodeEditor.foldAtCursor()) Glyph.UI.toast('No foldable block at cursor', 'info');
+          return true;
+        }
+        return false;
+      case 'edit.unfold':
+        if (!isRich() && !isTracker()) {
+          if (!Glyph.CodeEditor.unfoldAtCursor()) Glyph.CodeEditor.unfoldAll();
+          return true;
+        }
+        return false;
       case 'edit.comment':
         if (!isRich() && !isTracker()) {
           Glyph.CodeEditor.toggleComment(curTab().type);
@@ -2597,6 +2700,9 @@
       case 'tools.diff':
         openDiffChecker();
         return true;
+      case 'tools.stickyNotes':
+        openStickyNotes();
+        return true;
       case 'format.bold':
         if (isMd() || isRich()) { applyBold(); return true; }
         return false;
@@ -2622,7 +2728,7 @@
     const active = curTab();
     if (active) {
       if (active.type === 'text') active.content = els.rt.innerHTML;
-      else if (active.type !== 'tracker') active.content = els.ed.value;
+      else if (active.type !== 'tracker') active.content = Glyph.CodeEditor.getUnfoldedValue();
     }
     Glyph.Diff.openModal({
       tabs: S.tabs,
@@ -2663,6 +2769,411 @@
     });
   }
 
+  /* ========================================================================
+     v1.0.4 Feature Controllers:
+     Read-Only Lock, Split Editing, Global Search, Bookmarks, Filter Lines,
+     Bulk Edits, Folding, Whitespace, CSV Mode, Image Paste, Micro-Utilities,
+     and Floating Sticky Notes
+     ======================================================================== */
+  function notifyReadOnlyBlocked() {
+    Glyph.UI.toast('Tab is locked Read-Only — click the lock in the status bar to unlock', 'info');
+  }
+
+  function applyReadOnlyState() {
+    const t = curTab();
+    const ro = Boolean(t && t.readOnly);
+    if (Glyph.CodeEditor && Glyph.CodeEditor.setReadOnly) Glyph.CodeEditor.setReadOnly(ro);
+    if (Glyph.RichEditor && Glyph.RichEditor.setReadOnly) Glyph.RichEditor.setReadOnly(ro);
+    if (els.sbReadonly) {
+      els.sbReadonly.classList.toggle('locked', ro);
+      els.sbReadonly.innerHTML = ro
+        ? `${Glyph.Icons.lock}<span>Read-Only</span>`
+        : `${Glyph.Icons.unlock}<span>Writable</span>`;
+      els.sbReadonly.title = ro
+        ? 'Tab is Read-Only — click to unlock editing'
+        : 'Tab is Writable — click to lock Read-Only';
+    }
+  }
+
+  function toggleReadOnlyTab(tabId = S.activeId) {
+    const tab = S.tabs.find((x) => x.id === tabId);
+    if (!tab) return;
+    tab.readOnly = !tab.readOnly;
+    if (tab.id === S.activeId) applyReadOnlyState();
+    if (tab.id === S.splitTabId) {
+      renderSplitPane(tab);
+    }
+    renderTabs();
+    renderSidebar();
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(tab.readOnly ? `Locked "${tab.name}" as Read-Only` : `Unlocked "${tab.name}" for editing`, 'info');
+  }
+
+  function setCodeFolding(on) {
+    S.codeFolding = Boolean(on);
+    if (!S.codeFolding && Glyph.CodeEditor && Glyph.CodeEditor.unfoldAll) {
+      Glyph.CodeEditor.unfoldAll();
+    }
+    Glyph.CodeEditor.invalidateMetrics();
+    Glyph.CodeEditor.updateGutter(true);
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`Code / Block Folding ${S.codeFolding ? 'enabled' : 'disabled'}`, 'info');
+  }
+
+  function setShowWhitespace(on) {
+    S.showWhitespace = Boolean(on);
+    const t = curTab();
+    if (t && t.type !== 'text' && t.type !== 'tracker') {
+      const findState = Glyph.Find.getState();
+      Glyph.CodeEditor.paintNow(t.type, findState.matches, findState.activeIdx, false, findState.scope);
+    }
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`Show Whitespace ${S.showWhitespace ? 'enabled' : 'disabled'}`, 'info');
+  }
+
+  function setCsvView(mode) {
+    S.csvView = mode === 'table' ? 'table' : 'source';
+    applyViewLayout();
+  }
+
+  /* ---------- Side-by-Side Split Editing of Two Tabs ---------- */
+  function renderSplitPane(splitTab) {
+    if (!els.splitPane || !splitTab) return;
+    if (els.splitTabSelect) {
+      els.splitTabSelect.innerHTML = S.tabs
+        .filter((x) => x.id !== S.activeId && x.type !== 'tracker')
+        .map((x) => `<option value="${esc(x.id)}"${x.id === splitTab.id ? ' selected' : ''}>${esc(x.name)}${x.readOnly ? ' 🔒' : ''}</option>`)
+        .join('');
+    }
+    if (els.splitRoBadge) {
+      els.splitRoBadge.classList.toggle('hide', !splitTab.readOnly);
+    }
+    const isRichSplit = splitTab.type === 'text';
+    if (els.splitEd && els.splitRt) {
+      els.splitEd.classList.toggle('hide', isRichSplit);
+      els.splitRt.classList.toggle('hide', !isRichSplit);
+      if (isRichSplit) {
+        if (document.activeElement !== els.splitRt) {
+          els.splitRt.innerHTML = splitTab.content || '';
+        }
+        els.splitRt.contentEditable = splitTab.readOnly ? 'false' : 'true';
+      } else {
+        if (document.activeElement !== els.splitEd) {
+          els.splitEd.value = splitTab.content || '';
+        }
+        els.splitEd.readOnly = Boolean(splitTab.readOnly);
+      }
+    }
+  }
+
+  function openTabToSide(tabId) {
+    let targetId = tabId;
+    if (!targetId || targetId === S.activeId) {
+      const candidate = S.tabs.find((x) => x.id !== S.activeId && x.type !== 'tracker');
+      if (candidate) {
+        targetId = candidate.id;
+      } else {
+        const created = createTab({ name: nextUntitledName(), type: 'plain', content: '' });
+        // Switch back so original stays on left and newly created scratch opens on right
+        const prev = S.tabs.find((x) => x.id !== created.id);
+        if (prev) S.activeId = prev.id;
+        targetId = created.id;
+      }
+    }
+    const target = S.tabs.find((x) => x.id === targetId);
+    if (!target) return;
+    if (target.type === 'tracker') {
+      Glyph.UI.toast('Select a text, Markdown, or code tab to edit side-by-side', 'info');
+      return;
+    }
+    if (isMd() && currentMdView() === 'split') {
+      const t = curTab();
+      if (t) t.view = 'source';
+    }
+    S.splitTabId = target.id;
+    renderAll();
+    Glyph.UI.toast(`Editing "${target.name}" side-by-side`, 'info');
+  }
+
+  function closeSplitPane() {
+    if (!S.splitTabId) return;
+    S.splitTabId = null;
+    applyViewLayout();
+    Glyph.CodeEditor.syncOverlayBox();
+    Glyph.CodeEditor.updateGutter(true);
+  }
+
+  function swapSplitTabs() {
+    if (!S.splitTabId) return;
+    const leftId = S.activeId;
+    const rightId = S.splitTabId;
+    if (!S.tabs.some((x) => x.id === rightId)) return;
+    captureCurrentTabCursor();
+    S.activeId = rightId;
+    S.splitTabId = leftId;
+    renderAll();
+  }
+
+  /* ---------- Search & Replace Across All Open Tabs (Ctrl+Shift+F) ---------- */
+  function openSearchAllTabs() {
+    const active = curTab();
+    if (active) {
+      if (active.type === 'text') active.content = els.rt.innerHTML;
+      else if (active.type !== 'tracker') active.content = Glyph.CodeEditor.getUnfoldedValue();
+    }
+    let initialQuery = '';
+    if (active && active.type !== 'text' && active.type !== 'tracker' && els.ed.selectionEnd > els.ed.selectionStart) {
+      const sel = els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd);
+      if (sel && !sel.includes('\n') && sel.length <= 80) initialQuery = sel;
+    }
+    if (!Glyph.GlobalSearch) return;
+    Glyph.GlobalSearch.openModal({
+      tabs: S.tabs,
+      activeId: S.activeId,
+      edEl: els.ed,
+      rtEl: els.rt,
+      initialQuery,
+      onJump(tabId, hit) {
+        const target = S.tabs.find((x) => x.id === tabId);
+        if (!target || !hit) return;
+        if (S.activeId !== tabId) switchTab(tabId);
+        if (target.type !== 'text' && target.type !== 'tracker') {
+          if (Glyph.CodeEditor.hasActiveFolds()) Glyph.CodeEditor.unfoldAll();
+          els.ed.focus();
+          Glyph.CodeEditor.scrollMatchToCenter(hit.start, hit.end, true);
+          updateCursorPosOnly();
+        }
+      },
+      onReplaceTabs({ re, rep, regex, tabs: targetTabs }) {
+        let updatedTabs = 0;
+        let skippedRo = 0;
+        for (const target of targetTabs || []) {
+          if (!target || target.type === 'tracker') continue;
+          if (target.readOnly) { skippedRo++; continue; }
+          const srcText = target.type === 'text'
+            ? (target.id === S.activeId ? (els.rt.innerText || els.rt.textContent || '') : (() => { const d = document.createElement('div'); d.innerHTML = target.content || ''; return d.innerText || d.textContent || ''; })())
+            : (target.id === S.activeId ? Glyph.CodeEditor.getUnfoldedValue() : String(target.content || ''));
+          const r = new RegExp(re.source, re.flags);
+          const nextText = regex ? srcText.replace(r, rep) : srcText.replace(r, () => rep);
+          if (nextText === srcText) continue;
+          const normalized = normalizeLf(nextText);
+          if (target.type === 'text') {
+            target.content = Glyph.RichEditor.plainTextToHtml(normalized);
+            if (target.id === S.activeId) {
+              els.rt.innerHTML = target.content;
+              Glyph.RichEditor.upgradeDom(els.rt);
+            }
+          } else {
+            target.content = normalized;
+            if (target.id === S.activeId) {
+              if (Glyph.CodeEditor.hasActiveFolds()) Glyph.CodeEditor.unfoldAll();
+              Glyph.CodeEditor.replaceRange(0, els.ed.value.length, normalized, 0, 0, { focus: false });
+              Glyph.CodeEditor.paintNow(target.type, [], -1, true);
+            } else {
+              Glyph.CodeEditor.clearTabHistory(target.id);
+            }
+          }
+          target.saved = false;
+          if (target.id === S.splitTabId) renderSplitPane(target);
+          Glyph.Storage.scheduleDraft(target, S);
+          updatedTabs++;
+        }
+        renderTabs();
+        updateWindowTitle();
+        const roNote = skippedRo ? ` (${skippedRo} Read-Only skipped)` : '';
+        Glyph.UI.toast(`Replaced across ${updatedTabs} tab${updatedTabs === 1 ? '' : 's'}${roNote}`, 'success');
+        return updatedTabs > 0;
+      }
+    });
+  }
+
+  /* ---------- Line Bookmarks & Log Extraction ---------- */
+  function toggleBookmarkAction() {
+    if (isRich() || isTracker()) {
+      Glyph.UI.toast('Line Bookmarks work in Code, Markdown, CSV, and Plain Text modes', 'info');
+      return;
+    }
+    const added = Glyph.CodeEditor.toggleBookmark();
+    const pos = Glyph.CodeEditor.getCursorLineCol();
+    Glyph.UI.toast(added ? `Bookmarked line ${pos.line}` : `Removed bookmark on line ${pos.line}`, 'info');
+  }
+
+  function nextBookmarkAction() {
+    if (isRich() || isTracker()) return;
+    const ln = Glyph.CodeEditor.nextBookmark();
+    if (ln < 0) Glyph.UI.toast('No bookmarked lines in this tab (press Ctrl+F2 to bookmark)', 'info');
+    else updateCursorPosOnly();
+  }
+
+  function prevBookmarkAction() {
+    if (isRich() || isTracker()) return;
+    const ln = Glyph.CodeEditor.prevBookmark();
+    if (ln < 0) Glyph.UI.toast('No bookmarked lines in this tab (press Ctrl+F2 to bookmark)', 'info');
+    else updateCursorPosOnly();
+  }
+
+  function copyBookmarkedAction(keepBookmarked = true) {
+    if (isRich() || isTracker()) return;
+    const txt = Glyph.CodeEditor.getBookmarkedText(keepBookmarked);
+    if (!txt) {
+      Glyph.UI.toast('No matching bookmarked lines', 'info');
+      return;
+    }
+    if (global.api && global.api.clipboardWrite) global.api.clipboardWrite(txt);
+    else navigator.clipboard?.writeText(txt).catch(() => {});
+    Glyph.UI.toast(`Copied ${txt.split('\n').length} ${keepBookmarked ? 'bookmarked' : 'unbookmarked'} lines`, 'success');
+  }
+
+  function extractBookmarkedAction(keepBookmarked = true) {
+    if (isRich() || isTracker()) return;
+    const txt = Glyph.CodeEditor.getBookmarkedText(keepBookmarked);
+    if (!txt) {
+      Glyph.UI.toast('No matching bookmarked lines to extract', 'info');
+      return;
+    }
+    const cur = curTab();
+    createTab({
+      name: `${(cur && cur.name) || 'Lines'} (${keepBookmarked ? 'bookmarked' : 'unbookmarked'}).txt`,
+      type: cur && cur.type !== 'text' && cur.type !== 'tracker' ? cur.type : 'plain',
+      content: txt,
+      saved: false
+    });
+    Glyph.UI.toast(`Extracted ${txt.split('\n').length} lines to new tab`, 'success');
+  }
+
+  function deleteBookmarkedAction(deleteBookmarked = true) {
+    if (isRich() || isTracker()) return;
+    const n = Glyph.CodeEditor.deleteBookmarkedLines(deleteBookmarked);
+    if (!n) Glyph.UI.toast('No bookmarked lines to delete', 'info');
+    else Glyph.UI.toast(`Deleted ${n} ${deleteBookmarked ? 'bookmarked' : 'unbookmarked'} line${n === 1 ? '' : 's'}`, 'success');
+  }
+
+  function openFilterLinesAction() {
+    const t = curTab();
+    if (!t || t.type === 'tracker') return;
+    const src = t.type === 'text' ? (els.rt.innerText || els.rt.textContent || '') : Glyph.CodeEditor.getUnfoldedValue();
+    Glyph.Utils.openFilterLinesModal((opts) => {
+      try {
+        const res = Glyph.Utils.filterLines(src, opts.query, opts);
+        if (!res.count) {
+          Glyph.UI.toast('No lines matched that filter', 'info');
+          return;
+        }
+        createTab({
+          name: `Filtered (${opts.invert ? 'exclude ' : ''}${opts.query.slice(0, 18)}).txt`,
+          type: t.type !== 'text' && t.type !== 'tracker' ? t.type : 'plain',
+          content: res.text,
+          saved: false
+        });
+        Glyph.UI.toast(`Extracted ${res.count} line${res.count === 1 ? '' : 's'} to new tab`, 'success');
+      } catch (err) {
+        Glyph.UI.toast('Invalid filter pattern: ' + (err && err.message ? err.message : ''), 'error');
+      }
+    });
+  }
+
+  function openPrefixSuffixAction() {
+    const t = curTab();
+    if (!t || t.type === 'tracker') return;
+    if (t.readOnly) { notifyReadOnlyBlocked(); return; }
+    const hasSel = t.type !== 'text' && els.ed.selectionEnd > els.ed.selectionStart;
+    const sample = t.type === 'text'
+      ? (els.rt.innerText || '').slice(0, 800)
+      : (hasSel ? els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd) : els.ed.value.slice(0, 800));
+    Glyph.Utils.openPrefixSuffixModal(sample, (transformFn) => {
+      transformSelectionOrDoc(transformFn, 'Added prefix / suffix to lines');
+    });
+  }
+
+  /* ---------- Built-in Micro-Utilities Dispatcher ---------- */
+  async function runMicroUtility(kind) {
+    const t = curTab();
+    if (!Glyph.Utils) return;
+    if (kind === 'urlEncode') return transformSelectionOrDoc(Glyph.Utils.urlEncode, 'URL encoded');
+    if (kind === 'urlDecode') return transformSelectionOrDoc(Glyph.Utils.urlDecode, 'URL decoded');
+    if (kind === 'htmlEncode') return transformSelectionOrDoc(Glyph.Utils.htmlEncode, 'HTML entities encoded');
+    if (kind === 'htmlDecode') return transformSelectionOrDoc(Glyph.Utils.htmlDecode, 'HTML entities decoded');
+    if (kind === 'uuid') {
+      if (t && t.readOnly) { notifyReadOnlyBlocked(); return; }
+      const id = Glyph.Utils.generateUuidV4();
+      insertTextIntoTarget(captureEditTarget(), id);
+      Glyph.UI.toast(`Inserted UUID: ${id}`, 'success');
+      return;
+    }
+    if (kind === 'epoch') {
+      const sel = !isRich() && !isTracker() && els.ed.selectionEnd > els.ed.selectionStart
+        ? els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd).trim()
+        : '';
+      Glyph.Utils.openEpochModal(sel, (txt) => {
+        if (t && t.readOnly) { notifyReadOnlyBlocked(); return; }
+        insertTextIntoTarget(captureEditTarget(), txt);
+      });
+      return;
+    }
+    if (kind === 'jwt') {
+      const sel = !isRich() && !isTracker() && els.ed.selectionEnd > els.ed.selectionStart
+        ? els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd).trim()
+        : (t && t.type !== 'text' && t.type !== 'tracker' ? els.ed.value.trim() : '');
+      Glyph.Utils.openJwtModal(sel.includes('.') ? sel : '');
+      return;
+    }
+    if (kind === 'jsonToYaml') return transformSelectionOrDoc(Glyph.Utils.jsonToYaml, 'Converted JSON → YAML');
+    if (kind === 'yamlToJson') return transformSelectionOrDoc(Glyph.Utils.yamlToJson, 'Converted YAML → JSON');
+    if (kind === 'csvToMd') return transformSelectionOrDoc(Glyph.Utils.csvToMarkdownTable, 'Converted CSV/TSV → Markdown Table');
+    if (kind === 'joinLines') return transformSelectionOrDoc((s) => Glyph.Utils.joinLines(s, ', '), 'Joined lines with comma');
+    if (kind === 'sqlIn') return transformSelectionOrDoc((s) => Glyph.Utils.formatLinesAsSqlIn(s, 'auto'), 'Formatted as SQL IN (...)');
+    if (kind === 'prefixSuffix') return openPrefixSuffixAction();
+    if (kind === 'sha256') {
+      const src =
+        t && t.type === 'text'
+          ? (global.getSelection()?.toString() || els.rt.innerText || '')
+          : t && t.type !== 'tracker'
+            ? (els.ed.selectionEnd > els.ed.selectionStart ? els.ed.value.slice(els.ed.selectionStart, els.ed.selectionEnd) : Glyph.CodeEditor.getUnfoldedValue())
+            : '';
+      try {
+        const hash = await Glyph.Utils.sha256Hex(src);
+        if (global.api && global.api.clipboardWrite) global.api.clipboardWrite(hash);
+        else navigator.clipboard?.writeText(hash).catch(() => {});
+        Glyph.UI.toast(`SHA-256 copied: ${hash.slice(0, 20)}…`, 'success');
+      } catch (err) {
+        Glyph.UI.toast('SHA-256 failed: ' + (err && err.message ? err.message : 'Unavailable'), 'error');
+      }
+    }
+  }
+
+  /* ---------- Markdown Clipboard Image Paste ---------- */
+  function handleMarkdownImagePaste(file) {
+    const t = curTab();
+    if (!t || t.type !== 'md' || t.readOnly || !file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      let targetRef = dataUrl;
+      if (global.api && typeof global.api.savePastedImage === 'function') {
+        const res = await global.api.savePastedImage({ dataUrl, docPath: t.path || '' });
+        if (res && res.ok) {
+          targetRef = res.fileUrl || res.relativePath || dataUrl;
+        }
+      }
+      const mdImg = `![pasted-image](${targetRef})`;
+      const s = els.ed.selectionStart || 0;
+      const e = els.ed.selectionEnd || s;
+      Glyph.CodeEditor.replaceRange(s, e, mdImg, s + mdImg.length, s + mdImg.length);
+      Glyph.UI.toast('Pasted image into Markdown', 'success');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  /* ---------- Floating Always-on-Top Sticky Notes Launcher ---------- */
+  function openStickyNotes(mode = 'card') {
+    if (global.api && global.api.sticky && typeof global.api.sticky.open === 'function') {
+      global.api.sticky.open({ mode });
+    } else {
+      Glyph.UI.toast('Floating Sticky Notes runs in the Glyph desktop app', 'info');
+    }
+  }
+
   function openShortcutsEditor() {
     Glyph.UI.openShortcutsModal(() => {
       S.customShortcuts = Glyph.Shortcuts.exportCustom();
@@ -2689,7 +3200,40 @@
 
       { category: 'Edit', label: 'Find', shortcut: scLabel('edit.find'), run: () => Glyph.Find.open(false) },
       { category: 'Edit', label: 'Find and Replace', shortcut: scLabel('edit.replace'), run: () => Glyph.Find.open(true) },
+      { category: 'Edit', label: 'Search & Replace Across All Open Tabs…', shortcut: scLabel('edit.searchAll'), keywords: 'global search all tabs grep find files', run: openSearchAllTabs },
+      { category: 'Edit', label: 'Filter / Extract Matching Lines to New Tab…', keywords: 'grep log extract lines filter', run: openFilterLinesAction },
       { category: 'Edit', label: 'Go to Line…', shortcut: scLabel('edit.goToLine'), run: openGoToLine },
+      { category: 'Bookmarks', label: 'Toggle Line Bookmark', shortcut: scLabel('edit.toggleBookmark'), keywords: 'bookmark mark line', run: toggleBookmarkAction },
+      { category: 'Bookmarks', label: 'Next Line Bookmark', shortcut: scLabel('edit.nextBookmark'), run: nextBookmarkAction },
+      { category: 'Bookmarks', label: 'Previous Line Bookmark', shortcut: scLabel('edit.prevBookmark'), run: prevBookmarkAction },
+      { category: 'Bookmarks', label: 'Copy Bookmarked Lines', run: () => copyBookmarkedAction(true) },
+      { category: 'Bookmarks', label: 'Extract Bookmarked Lines to New Tab', run: () => extractBookmarkedAction(true) },
+      { category: 'Bookmarks', label: 'Extract Unbookmarked Lines to New Tab', run: () => extractBookmarkedAction(false) },
+      { category: 'Bookmarks', label: 'Delete Bookmarked Lines', run: () => deleteBookmarkedAction(true) },
+      { category: 'Bookmarks', label: 'Delete Unbookmarked Lines', run: () => deleteBookmarkedAction(false) },
+      { category: 'Bookmarks', label: 'Clear All Bookmarks', run: () => { Glyph.CodeEditor.clearBookmarks(); Glyph.UI.toast('Cleared bookmarks', 'info'); } },
+      { category: 'Edit', label: 'Add Prefix / Suffix to Every Line…', keywords: 'bulk column prepend append lines', run: openPrefixSuffixAction },
+      { category: 'Edit', label: 'Join Selected Lines (Comma)', keywords: 'bulk merge single line join', run: () => runMicroUtility('joinLines') },
+      { category: 'Edit', label: 'Format Lines as SQL IN (…)', keywords: 'sql in list quotes bulk column', run: () => runMicroUtility('sqlIn') },
+      { category: 'Folding', label: 'Fold Current Code / Block', shortcut: scLabel('edit.fold'), keywords: 'collapse block fold', run: () => runActionById('edit.fold') },
+      { category: 'Folding', label: 'Unfold Current Code / Block', shortcut: scLabel('edit.unfold'), keywords: 'expand block unfold', run: () => runActionById('edit.unfold') },
+      { category: 'Folding', label: 'Fold All Blocks', keywords: 'collapse all blocks', run: () => { if (!S.codeFolding) setCodeFolding(true); const n = Glyph.CodeEditor.foldAll(); Glyph.UI.toast(n ? `Folded ${n} block${n === 1 ? '' : 's'}` : 'No foldable blocks found', 'info'); } },
+      { category: 'Folding', label: 'Unfold All Blocks', keywords: 'expand all blocks', run: () => { Glyph.CodeEditor.unfoldAll(); Glyph.UI.toast('Unfolded all blocks', 'info'); } },
+      { category: 'Tabs', label: 'Split Edit Tab Side-by-Side', keywords: 'split view two tabs side by side dual pane', run: () => openTabToSide() },
+      { category: 'Tabs', label: 'Close Side-by-Side Split Editor', run: closeSplitPane },
+      { category: 'Tabs', label: 'Toggle Read-Only Lock for Current Tab', keywords: 'lock unlock readonly protect log', run: () => toggleReadOnlyTab(S.activeId) },
+      { category: 'Tools', label: 'Open Floating Sticky Notes (Always on Top)', shortcut: scLabel('tools.stickyNotes'), keywords: 'sticky note floating pin always on top orb widget', run: () => openStickyNotes('card') },
+      { category: 'Utilities', label: 'URL Encode', keywords: 'percent encode uri', run: () => runMicroUtility('urlEncode') },
+      { category: 'Utilities', label: 'URL Decode', keywords: 'percent decode uri', run: () => runMicroUtility('urlDecode') },
+      { category: 'Utilities', label: 'HTML Entities Encode', run: () => runMicroUtility('htmlEncode') },
+      { category: 'Utilities', label: 'HTML Entities Decode', run: () => runMicroUtility('htmlDecode') },
+      { category: 'Utilities', label: 'Insert Random UUID v4', keywords: 'guid uuid id generate', run: () => runMicroUtility('uuid') },
+      { category: 'Utilities', label: 'Epoch Timestamp ↔ Human Date Converter…', keywords: 'unix time timestamp date convert', run: () => runMicroUtility('epoch') },
+      { category: 'Utilities', label: 'JWT Token Inspector (Offline)…', keywords: 'jwt decode header payload token expiry', run: () => runMicroUtility('jwt') },
+      { category: 'Utilities', label: 'Convert JSON → YAML', keywords: 'yaml json convert', run: () => runMicroUtility('jsonToYaml') },
+      { category: 'Utilities', label: 'Convert YAML → JSON', keywords: 'yaml json convert', run: () => runMicroUtility('yamlToJson') },
+      { category: 'Utilities', label: 'Convert CSV / TSV → Markdown Table', keywords: 'csv tsv markdown table convert', run: () => runMicroUtility('csvToMd') },
+      { category: 'Utilities', label: 'Compute SHA-256 Hash (Copy to Clipboard)', keywords: 'sha256 hash checksum digest', run: () => runMicroUtility('sha256') },
       { category: 'Edit', label: 'Delete Line', shortcut: scLabel('edit.deleteLine'), keywords: 'remove line ctrl+d', run: () => runActionById('edit.deleteLine') },
       { category: 'Edit', label: 'Select Line', shortcut: scLabel('edit.selectLine'), run: () => runActionById('edit.selectLine') },
       { category: 'Edit', label: 'Toggle Line Comment', shortcut: scLabel('edit.comment'), run: () => !isRich() && !isTracker() && Glyph.CodeEditor.toggleComment(curTab().type) },
@@ -2726,6 +3270,10 @@
       { category: 'View', label: 'Toggle Focus / Zen Mode', shortcut: scLabel('view.zen'), run: toggleZenMode },
       { category: 'View', label: 'Toggle Word Wrap', shortcut: scLabel('view.wordWrap'), run: () => setWordWrap(!S.wordWrap) },
       { category: 'View', label: 'Toggle Line Numbers', run: () => setLineNumbers(!S.lineNumbers) },
+      { category: 'View', label: 'Toggle Code / Block Folding', keywords: 'fold collapse gutter chevrons', run: () => setCodeFolding(!S.codeFolding) },
+      { category: 'View', label: 'Toggle Show Whitespace & Invisible Characters', keywords: 'spaces tabs eol invisibles whitespace', run: () => setShowWhitespace(!S.showWhitespace) },
+      { category: 'View', label: 'CSV Mode: Source (Rainbow Columns)', run: () => setCsvView('source') },
+      { category: 'View', label: 'CSV Mode: Interactive Table Reading Mode', run: () => setCsvView('table') },
       { category: 'View', label: 'Toggle Spell Checker', keywords: 'spelling dictionary grammar', run: () => setSpellCheck(!(S.spellCheck !== false)) },
       { category: 'View', label: 'Toggle Auto-Suggest (Words, SQL, Terminal, Java)', keywords: 'autocomplete suggest intellisense sql java terminal words', run: () => setAutoSuggest('enabled', !(S.autoSuggest !== false)) },
       { category: 'View', label: 'Markdown View: Source Only', run: () => setMdView('source') },
@@ -3070,6 +3618,8 @@
       },
       setWordWrap,
       setLineNumbers,
+      setCodeFolding,
+      setShowWhitespace,
       setSpellCheck,
       setAutoSuggest,
       setAutoFindOnSelect,
@@ -3205,6 +3755,7 @@
 
     els.btnRecentBrand.addEventListener('click', openRecentFilesDropdown);
     els.btnUpdatePill.addEventListener('click', openUpdateChecker);
+    els.btnStickyNotes?.addEventListener('click', () => openStickyNotes('card'));
     els.btnAddTab.addEventListener('click', () => createTab());
     els.btnCmdPalette.addEventListener('click', openPalette);
     els.btnSidebar.addEventListener('click', toggleSidebar);
@@ -3492,17 +4043,88 @@
     els.segMd.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => setMdView(btn.dataset.view));
     });
+    if (els.segCsv) {
+      els.segCsv.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => setCsvView(btn.dataset.csvView));
+      });
+    }
+    els.findAllTabs?.addEventListener('click', openSearchAllTabs);
+    els.sbReadonly?.addEventListener('click', () => toggleReadOnlyTab(S.activeId));
+
+    // Side-by-Side Split Editor pane wiring
+    els.splitTabSelect?.addEventListener('change', (e) => {
+      const nextId = e.target.value;
+      if (nextId && nextId !== S.activeId) {
+        S.splitTabId = nextId;
+        const t2 = S.tabs.find((x) => x.id === nextId);
+        if (t2) renderSplitPane(t2);
+      }
+    });
+    els.splitSwapBtn?.addEventListener('click', swapSplitTabs);
+    els.splitCloseBtn?.addEventListener('click', closeSplitPane);
+    els.splitEd?.addEventListener('input', () => {
+      const t2 = S.tabs.find((x) => x.id === S.splitTabId);
+      if (!t2 || t2.readOnly || t2.type === 'text' || t2.type === 'tracker') return;
+      t2.content = els.splitEd.value;
+      if (t2.saved) {
+        t2.saved = false;
+        renderTabs();
+      }
+      Glyph.Storage.scheduleDraft(t2, S);
+    });
+    els.splitRt?.addEventListener('input', () => {
+      const t2 = S.tabs.find((x) => x.id === S.splitTabId);
+      if (!t2 || t2.readOnly || t2.type !== 'text') return;
+      t2.content = els.splitRt.innerHTML;
+      if (t2.saved) {
+        t2.saved = false;
+        renderTabs();
+      }
+      Glyph.Storage.scheduleDraft(t2, S);
+    });
     els.btnAi.addEventListener('click', openAiMenuPopover);
     els.btnDiff.addEventListener('click', () => openDiffChecker());
     els.btnWrap.addEventListener('click', () => setWordWrap(!S.wordWrap));
     els.btnLineNum.addEventListener('click', () => setLineNumbers(!S.lineNumbers));
     els.btnFind.addEventListener('click', () => Glyph.Find.open(false));
 
-    // More Tools & Export Menu
+    // More Tools & Export Menu (organized, zero toolbar clutter)
     els.btnMore.addEventListener('click', () => {
+      const t = curTab();
+      const isCode = t && t.type !== 'text' && t.type !== 'tracker';
       const html = `
+        <button type="button" class="popover-menu-item" data-m="searchAll"><span>Search Across All Open Tabs…</span><span class="shortcut">${esc(scLabel('edit.searchAll'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="splitSide"><span>${S.splitTabId ? 'Close Side-by-Side Split' : 'Split Edit Tab Side-by-Side'}</span></button>
+        <button type="button" class="popover-menu-item" data-m="stickyNotes"><span>Floating Sticky Notes (Always on Top)</span><span class="shortcut">${esc(scLabel('tools.stickyNotes'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="toggleRo"><span>${t && t.readOnly ? 'Unlock Read-Only Tab' : 'Lock Tab as Read-Only'}</span></button>
         <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
         <button type="button" class="popover-menu-item" data-m="diffCheck"><span>Diff Checker (Side-by-Side)…</span><span class="shortcut">${esc(scLabel('tools.diff'))}</span></button>
+        <div class="popover-divider"></div>
+        <div class="popover-title" style="padding:2px 10px 3px;font-size:10.5px;opacity:0.75">Bookmarks, Logs & Bulk Edits</div>
+        <button type="button" class="popover-menu-item" data-m="filterLines"><span>Filter / Extract Matching Lines…</span></button>
+        ${isCode ? `
+        <button type="button" class="popover-menu-item" data-m="bmToggle"><span>Toggle Line Bookmark</span><span class="shortcut">${esc(scLabel('edit.toggleBookmark'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="bmExtract"><span>Extract Bookmarked Lines to New Tab</span></button>
+        <button type="button" class="popover-menu-item" data-m="bmDel"><span>Delete Bookmarked Lines</span></button>
+        <button type="button" class="popover-menu-item" data-m="foldAll"><span>Fold All Code Blocks</span></button>
+        <button type="button" class="popover-menu-item" data-m="unfoldAll"><span>Unfold All Code Blocks</span></button>
+        ` : ''}
+        <button type="button" class="popover-menu-item" data-m="prefixSuffix"><span>Add Prefix / Suffix to Lines…</span></button>
+        <button type="button" class="popover-menu-item" data-m="joinLines"><span>Join Lines (Comma)</span></button>
+        <button type="button" class="popover-menu-item" data-m="sqlIn"><span>Format Lines as SQL IN (…)</span></button>
+        <div class="popover-divider"></div>
+        <div class="popover-title" style="padding:2px 10px 3px;font-size:10.5px;opacity:0.75">Micro-Utilities (100% Offline)</div>
+        <button type="button" class="popover-menu-item" data-m="uEpoch"><span>Epoch Timestamp ↔ Date…</span></button>
+        <button type="button" class="popover-menu-item" data-m="uJwt"><span>JWT Token Inspector…</span></button>
+        <button type="button" class="popover-menu-item" data-m="uUuid"><span>Insert UUID v4</span></button>
+        <button type="button" class="popover-menu-item" data-m="uUrlEnc"><span>URL Encode / Decode…</span><span class="shortcut">Enc</span></button>
+        <button type="button" class="popover-menu-item" data-m="uUrlDec"><span>URL Decode</span></button>
+        <button type="button" class="popover-menu-item" data-m="uHtmlEnc"><span>HTML Entities Encode</span></button>
+        <button type="button" class="popover-menu-item" data-m="uHtmlDec"><span>HTML Entities Decode</span></button>
+        <button type="button" class="popover-menu-item" data-m="uJsonYaml"><span>Convert JSON → YAML</span></button>
+        <button type="button" class="popover-menu-item" data-m="uYamlJson"><span>Convert YAML → JSON</span></button>
+        <button type="button" class="popover-menu-item" data-m="uCsvMd"><span>Convert CSV/TSV → Markdown Table</span></button>
+        <button type="button" class="popover-menu-item" data-m="uSha256"><span>Copy SHA-256 Hash</span></button>
         <div class="popover-divider"></div>
         <button type="button" class="popover-menu-item" data-m="expHtml"><span>Export Styled HTML…</span></button>
         <button type="button" class="popover-menu-item" data-m="expPdf"><span>Export / Print PDF…</span></button>
@@ -3517,23 +4139,48 @@
         <button type="button" class="popover-menu-item" data-m="sortDesc"><span>Sort Lines (Z → A)</span></button>
         <button type="button" class="popover-menu-item" data-m="dedup"><span>Remove Duplicate Lines</span></button>
         <button type="button" class="popover-menu-item" data-m="trim"><span>Trim Trailing Spaces</span></button>
-        <button type="button" class="popover-menu-item" data-m="upper"><span>UPPERCASE</span></button>
-        <button type="button" class="popover-menu-item" data-m="lower"><span>lowercase</span></button>
-        <button type="button" class="popover-menu-item" data-m="title"><span>Title Case</span></button>
         <button type="button" class="popover-menu-item" data-m="stamp"><span>Insert Timestamp</span><span class="shortcut">${esc(scLabel('edit.timestamp'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="toggleWs"><span>${S.showWhitespace ? 'Hide Whitespace & Invisibles' : 'Show Whitespace & Invisibles'}</span></button>
         <div class="popover-divider"></div>
         <button type="button" class="popover-menu-item" data-m="reopen"><span>Reopen Closed Tab</span><span class="shortcut">${esc(scLabel('tab.reopen'))}</span></button>
         <button type="button" class="popover-menu-item" data-m="shortcuts"><span>Customize Shortcuts…</span><span class="shortcut">${esc(scLabel('help.shortcuts'))}</span></button>
         <button type="button" class="popover-menu-item" data-m="updates"><span>Check for Updates…</span></button>
       `;
       Glyph.UI.openPopover(els.btnMore, html, (pop, close) => {
+        pop.style.maxHeight = '76vh';
+        pop.style.overflowY = 'auto';
         pop.addEventListener('click', (e) => {
           const btn = e.target.closest('[data-m]');
           if (!btn) return;
           const m = btn.dataset.m;
           close();
-          if (m === 'newTracker') createTrackerTab();
+          if (m === 'searchAll') openSearchAllTabs();
+          else if (m === 'splitSide') S.splitTabId ? closeSplitPane() : openTabToSide();
+          else if (m === 'stickyNotes') openStickyNotes('card');
+          else if (m === 'toggleRo') toggleReadOnlyTab(S.activeId);
+          else if (m === 'newTracker') createTrackerTab();
           else if (m === 'diffCheck') openDiffChecker();
+          else if (m === 'filterLines') openFilterLinesAction();
+          else if (m === 'bmToggle') toggleBookmarkAction();
+          else if (m === 'bmExtract') extractBookmarkedAction(true);
+          else if (m === 'bmDel') deleteBookmarkedAction(true);
+          else if (m === 'foldAll') { if (!S.codeFolding) setCodeFolding(true); Glyph.CodeEditor.foldAll(); }
+          else if (m === 'unfoldAll') Glyph.CodeEditor.unfoldAll();
+          else if (m === 'prefixSuffix') openPrefixSuffixAction();
+          else if (m === 'joinLines') runMicroUtility('joinLines');
+          else if (m === 'sqlIn') runMicroUtility('sqlIn');
+          else if (m === 'uEpoch') runMicroUtility('epoch');
+          else if (m === 'uJwt') runMicroUtility('jwt');
+          else if (m === 'uUuid') runMicroUtility('uuid');
+          else if (m === 'uUrlEnc') runMicroUtility('urlEncode');
+          else if (m === 'uUrlDec') runMicroUtility('urlDecode');
+          else if (m === 'uHtmlEnc') runMicroUtility('htmlEncode');
+          else if (m === 'uHtmlDec') runMicroUtility('htmlDecode');
+          else if (m === 'uJsonYaml') runMicroUtility('jsonToYaml');
+          else if (m === 'uYamlJson') runMicroUtility('yamlToJson');
+          else if (m === 'uCsvMd') runMicroUtility('csvToMd');
+          else if (m === 'uSha256') runMicroUtility('sha256');
+          else if (m === 'toggleWs') setShowWhitespace(!S.showWhitespace);
           else if (m === 'expHtml') exportCurrentAsHtml();
           else if (m === 'expPdf') exportCurrentAsPdf();
           else if (m === 'fmtJson') formatJsonAction(false);
@@ -3545,9 +4192,6 @@
           else if (m === 'sortDesc') transformSelectionOrDoc((s) => s.split('\n').sort((a, b) => b.localeCompare(a)).join('\n'), 'Sorted Z → A');
           else if (m === 'dedup') transformSelectionOrDoc((s) => [...new Set(s.split('\n'))].join('\n'), 'Removed duplicate lines');
           else if (m === 'trim') transformSelectionOrDoc((s) => s.split('\n').map((l) => l.trimEnd()).join('\n'), 'Trailing spaces trimmed');
-          else if (m === 'upper') transformSelectionOrDoc((s) => s.toUpperCase(), 'Converted to UPPERCASE');
-          else if (m === 'lower') transformSelectionOrDoc((s) => s.toLowerCase(), 'Converted to lowercase');
-          else if (m === 'title') transformSelectionOrDoc((s) => s.replace(/\b\w/g, (c) => c.toUpperCase()), 'Converted to Title Case');
           else if (m === 'stamp') insertTimestamp();
           else if (m === 'reopen') reopenClosedTab();
           else if (m === 'shortcuts') openShortcutsEditor();
@@ -3914,6 +4558,19 @@
 
     if (global.api) {
       if (global.api.onOpenFiles) global.api.onOpenFiles((files) => ingestOpenedFiles(files));
+      if (global.api.onOpenStickyTab) {
+        global.api.onOpenStickyTab((note) => {
+          if (!note) return;
+          const title = String(note.title || 'Sticky Note').trim() || 'Sticky Note';
+          createTab({
+            name: title.endsWith('.txt') ? title : `${title}.txt`,
+            type: 'plain',
+            content: String(note.content || ''),
+            saved: false
+          });
+          Glyph.UI.toast(`Opened Sticky Note "${title}" in tab`, 'success');
+        });
+      }
       if (global.api.onContextMenu) global.api.onContextMenu((params) => showEditorContextMenu(params));
       if (global.api.onRequestFlush) {
         global.api.onRequestFlush(() => {
@@ -3951,6 +4608,7 @@
     if (els.btnTabsRight) els.btnTabsRight.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
     if (els.btnTbOverflow) els.btnTbOverflow.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg><span>Tools</span>';
     els.btnAddTab.innerHTML = Glyph.Icons.plus;
+    if (els.btnStickyNotes) els.btnStickyNotes.innerHTML = Glyph.Icons.sticky;
     els.btnTabsList.innerHTML = Glyph.Icons.listTabs;
     els.btnSidebar.innerHTML = Glyph.Icons.sidebar;
     els.btnZen.innerHTML = Glyph.Icons.zen;
@@ -3992,6 +4650,9 @@
     els.findClose.innerHTML = Glyph.Icons.close;
     els.findToggleReplace.innerHTML = Glyph.Icons.chevRight;
     if (els.findInSel) els.findInSel.innerHTML = Glyph.Icons.inSelection;
+    if (els.findAllTabs) els.findAllTabs.innerHTML = Glyph.Icons.searchAll;
+    if (els.splitSwapBtn) els.splitSwapBtn.innerHTML = Glyph.Icons.swap;
+    if (els.splitCloseBtn) els.splitCloseBtn.innerHTML = Glyph.Icons.close;
 
     Glyph.CodeEditor.init(
       {
@@ -4007,6 +4668,10 @@
         getType: () => (curTab() ? curTab().type : 'plain'),
         getAutoClose: () => S.autoClose,
         getMultiWordSelect: () => Boolean(S.multiWordSelect),
+        getCodeFolding: () => S.codeFolding !== false,
+        getShowWhitespace: () => Boolean(S.showWhitespace),
+        onReadOnlyBlocked: notifyReadOnlyBlocked,
+        onPasteImage: handleMarkdownImagePaste,
         onSelectionChange: updateCursorPosOnly,
         onScroll: (ed) => {
           if (isSyncingScroll || !isMd() || currentMdView() !== 'split') return;
@@ -4025,12 +4690,19 @@
       onEdit: handleContentEdited,
       onStateChange: syncRichToolbarButtons,
       getMultiWordSelect: () => Boolean(S.multiWordSelect),
-      onMultiSelectionChange: updateCursorPosOnly
+      onMultiSelectionChange: updateCursorPosOnly,
+      onReadOnlyBlocked: notifyReadOnlyBlocked
     });
 
     Glyph.Tracker.init(els.trk, {
       onEdit: handleTrackerEdited
     });
+
+    if (Glyph.CsvView && els.csvView) {
+      Glyph.CsvView.init(els.csvView, {
+        onToast: Glyph.UI.toast
+      });
+    }
 
     if (Glyph.AutoComplete && Glyph.AutoComplete.init) {
       Glyph.AutoComplete.init(
@@ -4040,6 +4712,11 @@
           getTabId: () => S.activeId || 'default',
           isRich,
           isTracker,
+          getOtherTabsText: () =>
+            S.tabs
+              .filter((x) => x.id !== S.activeId && x.type !== 'tracker' && x.type !== 'text' && x.content)
+              .map((x) => String(x.content).slice(0, 8000))
+              .join('\n'),
           getConfig: () => ({
             enabled: S.autoSuggest !== false,
             words: S.autoSuggestWords === true,
@@ -4132,6 +4809,7 @@
                 : t.content || '',
           saved: Boolean(t.saved),
           pinned: Boolean(t.pinned),
+          readOnly: Boolean(t.readOnly),
           eol: t.eol || 'LF',
           mtime: t.mtime || null,
           view: t.view || null,
@@ -4155,6 +4833,7 @@
         content: '',
         saved: true,
         pinned: false,
+        readOnly: false,
         eol: 'LF',
         mtime: null,
         view: null,
@@ -4211,6 +4890,24 @@
     setAutoSuggest,
     setAutoFindOnSelect,
     setMultiWordSelect,
+    setCodeFolding,
+    setShowWhitespace,
+    toggleReadOnlyTab,
+    openTabToSide,
+    closeSplitPane,
+    swapSplitTabs,
+    openSearchAllTabs,
+    setCsvView,
+    openStickyNotes,
+    toggleBookmarkAction,
+    nextBookmarkAction,
+    prevBookmarkAction,
+    copyBookmarkedAction,
+    extractBookmarkedAction,
+    deleteBookmarkedAction,
+    openFilterLinesAction,
+    openPrefixSuffixAction,
+    runMicroUtility,
     syncResponsiveToolbar,
     updateTabScrollArrows,
     openEmojiPickerAt,
