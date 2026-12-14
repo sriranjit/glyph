@@ -387,7 +387,7 @@ button {
 
 .tab-rename-input {
   width: 110px;
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   border: 1px solid var(--accent);
   border-radius: 4px;
   padding: 1px 5px;
@@ -817,13 +817,15 @@ button {
   padding: 0 9px;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   color: var(--fg-primary);
   font-size: 12px;
   outline: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 .sidebar-search input:focus {
   border-color: var(--accent);
+  background: var(--bg-elevated);
 }
 
 .sidebar-body {
@@ -2638,7 +2640,7 @@ button {
   padding: 0 8px;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   color: var(--fg-primary);
   font-size: 12.5px;
   outline: none;
@@ -3169,7 +3171,7 @@ button.sb-pill:hover {
   padding: 0 9px;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   color: var(--fg-primary);
   font-size: 12.5px;
   outline: none;
@@ -3444,7 +3446,7 @@ button.sb-pill:hover {
   padding: 0 12px;
   border-radius: 9px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   color: var(--fg-primary);
   font-size: 13px;
   outline: none;
@@ -3524,7 +3526,7 @@ button.sb-pill:hover {
   padding: 13px 15px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   color: var(--fg-primary);
   font-family: var(--font-ui);
   font-size: 13.5px;
@@ -3591,7 +3593,7 @@ button.sb-pill:hover {
   padding: 16px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3659,7 +3661,7 @@ button.sb-pill:hover {
   padding: 14px 16px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   font-size: 13.5px;
   line-height: 1.68;
   color: var(--fg-primary);
@@ -3708,7 +3710,7 @@ button.sb-pill:hover {
   padding: 11px 13px;
   border-radius: 9px;
   border: 1px solid var(--border);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   font-size: 12.5px;
   line-height: 1.6;
   user-select: text;
@@ -4084,7 +4086,7 @@ body.zen-mode .statusbar {
   padding: 0 5px;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-editor);
+  background: var(--bg-input, var(--bg-subtle));
   color: var(--fg-primary);
   font-size: 11.5px;
   text-align: center;
@@ -4494,7 +4496,7 @@ body.zen-mode .statusbar {
   resize: none;
   padding: 12px 14px;
   background: var(--bg-editor);
-  color: var(--fg-primary);
+  color: var(--fg-editor);
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.58;
@@ -4514,6 +4516,7 @@ body.zen-mode .statusbar {
   min-height: 0;
   overflow: auto;
   background: var(--bg-editor);
+  color: var(--fg-editor);
   user-select: text;
 }
 /* Gerrit-Style Diff Scrollbar Overview Ruler */
@@ -5114,8 +5117,8 @@ body.zen-mode .statusbar {
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-editor);
-  color: var(--fg-editor);
+  background: var(--bg-input, var(--bg-subtle));
+  color: var(--fg-primary);
   font-size: 13px;
   outline: none;
   user-select: text;
@@ -5583,8 +5586,8 @@ body.zen-mode .statusbar {
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-editor);
-  color: var(--fg-editor);
+  background: var(--bg-input, var(--bg-subtle));
+  color: var(--fg-primary);
   font-family: var(--font-mono);
   font-size: 12.5px;
   outline: none;
@@ -5699,4 +5702,105 @@ body.zen-mode .statusbar {
 }
 .modal-btn.primary:hover {
   filter: brightness(1.06);
+}
+
+/* ==========================================================================
+   Wider Settings Modal + Collapsible Accordion Panels + Compact More Submenus
+   ========================================================================== */
+.settings-modal-card {
+  width: min(720px, 94vw) !important;
+  max-height: 85vh !important;
+}
+.settings-modal-card .modal-body {
+  gap: 10px;
+}
+.settings-modal-card .app-theme-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.settings-modal-card .syntax-token-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings-accordion {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.settings-acc-head {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+  user-select: none;
+  background: var(--bg-toolbar);
+  transition: background-color 0.12s ease;
+}
+.settings-acc-head::-webkit-details-marker {
+  display: none;
+}
+.settings-acc-head:hover {
+  background: var(--bg-hover);
+}
+.settings-acc-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.settings-acc-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--fg-primary);
+}
+.settings-acc-sub {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.settings-acc-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--fg-muted);
+  transition: transform 0.16s ease, color 0.14s ease;
+  flex-shrink: 0;
+}
+.settings-accordion[open] > .settings-acc-head {
+  border-bottom: 1px solid var(--border);
+}
+.settings-accordion[open] > .settings-acc-head .settings-acc-chev {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+.settings-acc-body {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--bg-elevated);
+}
+
+/* Compact More Menu with Left/Right Flyout Submenus */
+.more-menu-popover {
+  min-width: 248px;
+  overflow: visible !important;
+}
+.more-menu-popover .ctx-submenu {
+  min-width: 244px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.more-sub-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.more-sub-arrow {
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-left: 10px;
 }

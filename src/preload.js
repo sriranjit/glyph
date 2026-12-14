@@ -87,6 +87,7 @@ contextBridge.exposeInMainWorld('api', {
     load: () => ipcRenderer.invoke('sticky:load'),
     save: (data) => ipcRenderer.invoke('sticky:save', data),
     setMode: (mode) => ipcRenderer.invoke('sticky:setMode', mode),
+    syncTheme: (themePayload) => ipcRenderer.invoke('sticky:syncTheme', themePayload),
     getPosition: () => ipcRenderer.invoke('sticky:getPosition'),
     setPosition: (x, y) => ipcRenderer.send('sticky:setPosition', { x, y }),
     sendToMain: (note) => ipcRenderer.invoke('sticky:sendToMain', note),
@@ -94,6 +95,11 @@ contextBridge.exposeInMainWorld('api', {
       const listener = (_e, mode) => cb(mode);
       ipcRenderer.on('sticky:mode-changed', listener);
       return () => ipcRenderer.removeListener('sticky:mode-changed', listener);
+    },
+    onThemeChanged: (cb) => {
+      const listener = (_e, themePayload) => cb(themePayload);
+      ipcRenderer.on('sticky:theme-changed', listener);
+      return () => ipcRenderer.removeListener('sticky:theme-changed', listener);
     }
   },
 

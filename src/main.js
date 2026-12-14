@@ -1950,8 +1950,19 @@ ipcMain.handle('image:savePasted', async (_e, opts) => {
 let stickyWindow = null;
 let stickyMode = 'card';
 let stickyCardBounds = { width: 348, height: 410 };
+let stickyThemeSnapshot = null;
 const STICKY_ORB_SIZE = 84;
 const STICKIES_PATH = () => path.join(app.getPath('userData'), 'glyph-stickies.json');
+
+function getStickyThemeSnapshot() {
+  if (stickyThemeSnapshot) return stickyThemeSnapshot;
+  const meta = readJsonSafe(META_PATH()) || readJsonSafe(META_BAK_PATH()) || {};
+  return {
+    theme: meta.theme === 'light' ? 'light' : 'dark',
+    appTheme: meta.appTheme || meta.theme || 'dark',
+    customTheme: (meta.customTheme && typeof meta.customTheme === 'object') ? meta.customTheme : {}
+  };
+}
 
 function loadStickiesData() {
   const saved = readJsonSafe(STICKIES_PATH());
@@ -2140,7 +2151,20 @@ ipcMain.handle('sticky:close', () => {
   }
   return { ok: true };
 });
-ipcMain.handle('sticky:load', () => ({ ...loadStickiesData(), mode: stickyMode }));
+ipcMain.handle('sticky:load', () => ({ ...loadStickiesData(), mode: stickyMode, mainTheme: getStickyThemeSnapshot() }));
+ipcMain.handle('sticky:syncTheme', (_e, themePayload) => {
+  if (themePayload && typeof themePayload === 'object') {
+    stickyThemeSnapshot = {
+      theme: themePayload.theme === 'light' ? 'light' : 'dark',
+      appTheme: themePayload.appTheme || themePayload.theme || 'dark',
+      customTheme: (themePayload.customTheme && typeof themePayload.customTheme === 'object') ? themePayload.customTheme : {}
+    };
+    if (stickyWindow && !stickyWindow.isDestroyed()) {
+      stickyWindow.webContents.send('sticky:theme-changed', stickyThemeSnapshot);
+    }
+  }
+  return { ok: true };
+});
 ipcMain.handle('sticky:save', (_e, payload) => {
   const existing = loadStickiesData();
   const merged = {

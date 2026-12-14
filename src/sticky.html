@@ -1,30 +1,30 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Glyph Sticky Notes</title>
+  <link rel="stylesheet" href="styles/theme.css" />
   <link rel="stylesheet" href="styles/sticky.css" />
 </head>
-<body data-mode="card" data-color="amber">
-  <!-- Floating Orb State (Glowing BG-Border-Blur Floating Icon) -->
-  <div id="sticky-orb-wrap" class="sticky-orb-wrap" title="Click to open Sticky Notes • Drag to move">
+<body data-mode="card">
+  <!-- Floating Orb State (Exact Glyph App Icon & Brand Color with Blurred Glow Halo) -->
+  <div id="sticky-orb-wrap" class="sticky-orb-wrap" title="Click to open Glyph Sticky Notes • Drag to move">
     <div class="sticky-orb-halo" aria-hidden="true"></div>
-    <button id="sticky-orb-btn" class="sticky-orb-btn" type="button" aria-label="Open Sticky Notes">
+    <button id="sticky-orb-btn" class="sticky-orb-btn" type="button" aria-label="Open Glyph Sticky Notes">
       <span class="sticky-orb-ring" aria-hidden="true"></span>
       <span class="sticky-orb-core">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 4h14a1 1 0 0 1 1 1v9l-5 6H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/>
-          <path d="M14 20v-5a1 1 0 0 1 1-1h5"/>
-          <path d="M8 9h8"/>
-          <path d="M8 13h4"/>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.5 3H6a2.2 2.2 0 0 0-2.2 2.2v13.6A2.2 2.2 0 0 0 6 21h12a2.2 2.2 0 0 0 2.2-2.2v-6.3"/>
+          <path d="M8 16.8h8"/>
+          <path d="M18.6 2.4a1.85 1.85 0 1 1 2.62 2.62L13.1 13.14l-3.65.91.91-3.65L18.6 2.4Z"/>
         </svg>
       </span>
       <span id="sticky-orb-badge" class="sticky-orb-badge">1</span>
     </button>
   </div>
 
-  <!-- Expanded Glassmorphic Sticky Note Card -->
+  <!-- Expanded Sticky Note Card (Automatically Follows Main Glyph Theme) -->
   <div id="sticky-card-shell" class="sticky-card-shell">
     <div class="sticky-card-glow" aria-hidden="true"></div>
     <div id="sticky-card" class="sticky-card">
@@ -39,7 +39,7 @@
           <button id="sticky-send-btn" class="st-btn" type="button" title="Open note in Glyph main tab">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h3.5v3.5M13 3L7 9M6.5 4.5H3.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3"/></svg>
           </button>
-          <button id="sticky-collapse-btn" class="st-btn st-btn-orb" type="button" title="Collapse to floating icon">
+          <button id="sticky-collapse-btn" class="st-btn st-btn-orb" type="button" title="Collapse to floating Glyph icon">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg>
           </button>
           <button id="sticky-close-btn" class="st-btn st-btn-close" type="button" title="Close Sticky Notes">
@@ -50,17 +50,9 @@
 
       <div class="sticky-title-row">
         <input id="sticky-title" class="sticky-title" type="text" placeholder="Note title…" spellcheck="false" />
-        <div class="sticky-swatches" id="sticky-swatches" title="Sticky Color">
-          <button type="button" class="st-swatch" data-color="amber" title="Amber Gold"></button>
-          <button type="button" class="st-swatch" data-color="sky" title="Ocean Blue"></button>
-          <button type="button" class="st-swatch" data-color="mint" title="Emerald Mint"></button>
-          <button type="button" class="st-swatch" data-color="rose" title="Rose Quartz"></button>
-          <button type="button" class="st-swatch" data-color="violet" title="Soft Violet"></button>
-          <button type="button" class="st-swatch" data-color="frost" title="Midnight Frost"></button>
-        </div>
       </div>
 
-      <textarea id="sticky-body" class="sticky-body" placeholder="Write a quick note, checklist, or snippet…&#10;&#10;Tip: Click the circle icon top-right to shrink into a floating glowing orb!" spellcheck="true"></textarea>
+      <textarea id="sticky-body" class="sticky-body" placeholder="Write a quick note, checklist, or snippet…&#10;&#10;Tip: Click the circle icon top-right to shrink into the floating Glyph icon!" spellcheck="true"></textarea>
 
       <footer class="sticky-foot">
         <div class="sticky-foot-left">
@@ -70,9 +62,9 @@
         </div>
         <div class="sticky-foot-right">
           <label class="sticky-opacity-wrap" title="Window Opacity">
-            <input id="sticky-opacity" type="range" min="55" max="100" value="94" />
+            <input id="sticky-opacity" type="range" min="55" max="100" value="96" />
           </label>
-          <span id="sticky-meta" class="sticky-meta">0 chars</span>
+          <span id="sticky-meta" class="sticky-meta">0 ch · 0 ln</span>
         </div>
       </footer>
     </div>

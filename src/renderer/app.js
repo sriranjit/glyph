@@ -345,6 +345,13 @@
     if (global.api && global.api.setThemeColor) {
       global.api.setThemeColor(S.theme);
     }
+    if (global.api && global.api.sticky && typeof global.api.sticky.syncTheme === 'function') {
+      global.api.sticky.syncTheme({
+        theme: S.theme,
+        appTheme: S.appTheme,
+        customTheme: S.customTheme || {}
+      });
+    }
     // Re-render Mermaid diagrams when switching Light / Dark / Ubuntu Cobalt
     if (isMd() && els.pv && !els.pv.classList.contains('hide') && els.pv.querySelector('.md-mermaid-wrap')) {
       const t = curTab();
@@ -4088,67 +4095,129 @@
     els.btnLineNum.addEventListener('click', () => setLineNumbers(!S.lineNumbers));
     els.btnFind.addEventListener('click', () => Glyph.Find.open(false));
 
-    // More Tools & Export Menu (organized, zero toolbar clutter)
+    // More Tools & Export Menu (compact top-level with clean flyout submenus!)
     els.btnMore.addEventListener('click', () => {
       const t = curTab();
       const isCode = t && t.type !== 'text' && t.type !== 'tracker';
       const html = `
-        <button type="button" class="popover-menu-item" data-m="searchAll"><span>Search Across All Open Tabs…</span><span class="shortcut">${esc(scLabel('edit.searchAll'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="splitSide"><span>${S.splitTabId ? 'Close Side-by-Side Split' : 'Split Edit Tab Side-by-Side'}</span></button>
-        <button type="button" class="popover-menu-item" data-m="stickyNotes"><span>Floating Sticky Notes (Always on Top)</span><span class="shortcut">${esc(scLabel('tools.stickyNotes'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="toggleRo"><span>${t && t.readOnly ? 'Unlock Read-Only Tab' : 'Lock Tab as Read-Only'}</span></button>
-        <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
-        <button type="button" class="popover-menu-item" data-m="diffCheck"><span>Diff Checker (Side-by-Side)…</span><span class="shortcut">${esc(scLabel('tools.diff'))}</span></button>
+        <div class="ctx-submenu-wrap" data-more-sub="workspace">
+          <button type="button" class="popover-menu-item more-sub-trigger">
+            <span>Workspace &amp; Tools</span>
+            <span class="more-sub-arrow">▸</span>
+          </button>
+          <div class="ctx-submenu">
+            <button type="button" class="popover-menu-item" data-m="searchAll"><span>Search Across All Tabs…</span><span class="shortcut">${esc(scLabel('edit.searchAll'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="splitSide"><span>${S.splitTabId ? 'Close Side-by-Side Split' : 'Split Edit Side-by-Side'}</span></button>
+            <button type="button" class="popover-menu-item" data-m="stickyNotes"><span>Floating Sticky Notes</span><span class="shortcut">${esc(scLabel('tools.stickyNotes'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="toggleRo"><span>${t && t.readOnly ? 'Unlock Read-Only Tab' : 'Lock Tab as Read-Only'}</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
+            <button type="button" class="popover-menu-item" data-m="diffCheck"><span>Diff Checker…</span><span class="shortcut">${esc(scLabel('tools.diff'))}</span></button>
+          </div>
+        </div>
+
+        <div class="ctx-submenu-wrap" data-more-sub="bookmarks">
+          <button type="button" class="popover-menu-item more-sub-trigger">
+            <span>Bookmarks &amp; Lines</span>
+            <span class="more-sub-arrow">▸</span>
+          </button>
+          <div class="ctx-submenu">
+            <button type="button" class="popover-menu-item" data-m="filterLines"><span>Filter / Extract Lines…</span></button>
+            ${isCode ? `
+            <button type="button" class="popover-menu-item" data-m="bmToggle"><span>Toggle Line Bookmark</span><span class="shortcut">${esc(scLabel('edit.toggleBookmark'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="bmExtract"><span>Extract Bookmarked Lines</span></button>
+            <button type="button" class="popover-menu-item" data-m="bmDel"><span>Delete Bookmarked Lines</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="foldAll"><span>Fold All Blocks</span></button>
+            <button type="button" class="popover-menu-item" data-m="unfoldAll"><span>Unfold All Blocks</span></button>
+            ` : ''}
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="prefixSuffix"><span>Add Prefix / Suffix…</span></button>
+            <button type="button" class="popover-menu-item" data-m="joinLines"><span>Join Lines (Comma)</span></button>
+            <button type="button" class="popover-menu-item" data-m="sqlIn"><span>Format as SQL IN (…)</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="sortAsc"><span>Sort Lines (A → Z)</span></button>
+            <button type="button" class="popover-menu-item" data-m="sortDesc"><span>Sort Lines (Z → A)</span></button>
+            <button type="button" class="popover-menu-item" data-m="dedup"><span>Remove Duplicate Lines</span></button>
+            <button type="button" class="popover-menu-item" data-m="trim"><span>Trim Trailing Spaces</span></button>
+          </div>
+        </div>
+
+        <div class="ctx-submenu-wrap" data-more-sub="utilities">
+          <button type="button" class="popover-menu-item more-sub-trigger">
+            <span>Micro-Utilities</span>
+            <span class="more-sub-arrow">▸</span>
+          </button>
+          <div class="ctx-submenu">
+            <button type="button" class="popover-menu-item" data-m="uEpoch"><span>Epoch Timestamp ↔ Date…</span></button>
+            <button type="button" class="popover-menu-item" data-m="uJwt"><span>JWT Token Inspector…</span></button>
+            <button type="button" class="popover-menu-item" data-m="uUuid"><span>Insert UUID v4</span></button>
+            <button type="button" class="popover-menu-item" data-m="uSha256"><span>Copy SHA-256 Hash</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="uUrlEnc"><span>URL Encode</span></button>
+            <button type="button" class="popover-menu-item" data-m="uUrlDec"><span>URL Decode</span></button>
+            <button type="button" class="popover-menu-item" data-m="uHtmlEnc"><span>HTML Entities Encode</span></button>
+            <button type="button" class="popover-menu-item" data-m="uHtmlDec"><span>HTML Entities Decode</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="uJsonYaml"><span>Convert JSON → YAML</span></button>
+            <button type="button" class="popover-menu-item" data-m="uYamlJson"><span>Convert YAML → JSON</span></button>
+            <button type="button" class="popover-menu-item" data-m="uCsvMd"><span>CSV / TSV → Markdown Table</span></button>
+            <div class="popover-divider"></div>
+            <button type="button" class="popover-menu-item" data-m="fmtJson"><span>Format JSON</span><span class="shortcut">${esc(scLabel('edit.formatJson'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="minJson"><span>Minify JSON</span></button>
+            <button type="button" class="popover-menu-item" data-m="fmtSql"><span>Format SQL</span><span class="shortcut">${esc(scLabel('edit.formatSql'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="singleSql"><span>SQL: Single Line per Query</span><span class="shortcut">${esc(scLabel('edit.singleLineSql'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="fmtHtml"><span>Format HTML / XML</span></button>
+          </div>
+        </div>
+
+        <div class="ctx-submenu-wrap" data-more-sub="export">
+          <button type="button" class="popover-menu-item more-sub-trigger">
+            <span>Export</span>
+            <span class="more-sub-arrow">▸</span>
+          </button>
+          <div class="ctx-submenu">
+            <button type="button" class="popover-menu-item" data-m="expHtml"><span>Export Styled HTML…</span></button>
+            <button type="button" class="popover-menu-item" data-m="expPdf"><span>Export / Print PDF…</span></button>
+          </div>
+        </div>
+
         <div class="popover-divider"></div>
-        <div class="popover-title" style="padding:2px 10px 3px;font-size:10.5px;opacity:0.75">Bookmarks, Logs & Bulk Edits</div>
-        <button type="button" class="popover-menu-item" data-m="filterLines"><span>Filter / Extract Matching Lines…</span></button>
-        ${isCode ? `
-        <button type="button" class="popover-menu-item" data-m="bmToggle"><span>Toggle Line Bookmark</span><span class="shortcut">${esc(scLabel('edit.toggleBookmark'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="bmExtract"><span>Extract Bookmarked Lines to New Tab</span></button>
-        <button type="button" class="popover-menu-item" data-m="bmDel"><span>Delete Bookmarked Lines</span></button>
-        <button type="button" class="popover-menu-item" data-m="foldAll"><span>Fold All Code Blocks</span></button>
-        <button type="button" class="popover-menu-item" data-m="unfoldAll"><span>Unfold All Code Blocks</span></button>
-        ` : ''}
-        <button type="button" class="popover-menu-item" data-m="prefixSuffix"><span>Add Prefix / Suffix to Lines…</span></button>
-        <button type="button" class="popover-menu-item" data-m="joinLines"><span>Join Lines (Comma)</span></button>
-        <button type="button" class="popover-menu-item" data-m="sqlIn"><span>Format Lines as SQL IN (…)</span></button>
-        <div class="popover-divider"></div>
-        <div class="popover-title" style="padding:2px 10px 3px;font-size:10.5px;opacity:0.75">Micro-Utilities (100% Offline)</div>
-        <button type="button" class="popover-menu-item" data-m="uEpoch"><span>Epoch Timestamp ↔ Date…</span></button>
-        <button type="button" class="popover-menu-item" data-m="uJwt"><span>JWT Token Inspector…</span></button>
-        <button type="button" class="popover-menu-item" data-m="uUuid"><span>Insert UUID v4</span></button>
-        <button type="button" class="popover-menu-item" data-m="uUrlEnc"><span>URL Encode / Decode…</span><span class="shortcut">Enc</span></button>
-        <button type="button" class="popover-menu-item" data-m="uUrlDec"><span>URL Decode</span></button>
-        <button type="button" class="popover-menu-item" data-m="uHtmlEnc"><span>HTML Entities Encode</span></button>
-        <button type="button" class="popover-menu-item" data-m="uHtmlDec"><span>HTML Entities Decode</span></button>
-        <button type="button" class="popover-menu-item" data-m="uJsonYaml"><span>Convert JSON → YAML</span></button>
-        <button type="button" class="popover-menu-item" data-m="uYamlJson"><span>Convert YAML → JSON</span></button>
-        <button type="button" class="popover-menu-item" data-m="uCsvMd"><span>Convert CSV/TSV → Markdown Table</span></button>
-        <button type="button" class="popover-menu-item" data-m="uSha256"><span>Copy SHA-256 Hash</span></button>
-        <div class="popover-divider"></div>
-        <button type="button" class="popover-menu-item" data-m="expHtml"><span>Export Styled HTML…</span></button>
-        <button type="button" class="popover-menu-item" data-m="expPdf"><span>Export / Print PDF…</span></button>
-        <div class="popover-divider"></div>
-        <button type="button" class="popover-menu-item" data-m="fmtJson"><span>Format JSON</span><span class="shortcut">${esc(scLabel('edit.formatJson'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="minJson"><span>Minify JSON</span></button>
-        <button type="button" class="popover-menu-item" data-m="fmtSql"><span>Format SQL</span><span class="shortcut">${esc(scLabel('edit.formatSql'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="singleSql"><span>SQL: Single Line per Query</span><span class="shortcut">${esc(scLabel('edit.singleLineSql'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="fmtHtml"><span>Format HTML / XML</span></button>
-        <div class="popover-divider"></div>
-        <button type="button" class="popover-menu-item" data-m="sortAsc"><span>Sort Lines (A → Z)</span></button>
-        <button type="button" class="popover-menu-item" data-m="sortDesc"><span>Sort Lines (Z → A)</span></button>
-        <button type="button" class="popover-menu-item" data-m="dedup"><span>Remove Duplicate Lines</span></button>
-        <button type="button" class="popover-menu-item" data-m="trim"><span>Trim Trailing Spaces</span></button>
         <button type="button" class="popover-menu-item" data-m="stamp"><span>Insert Timestamp</span><span class="shortcut">${esc(scLabel('edit.timestamp'))}</span></button>
-        <button type="button" class="popover-menu-item" data-m="toggleWs"><span>${S.showWhitespace ? 'Hide Whitespace & Invisibles' : 'Show Whitespace & Invisibles'}</span></button>
-        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="toggleWs"><span>${S.showWhitespace ? 'Hide Whitespace' : 'Show Whitespace'}</span></button>
         <button type="button" class="popover-menu-item" data-m="reopen"><span>Reopen Closed Tab</span><span class="shortcut">${esc(scLabel('tab.reopen'))}</span></button>
+        <div class="popover-divider"></div>
         <button type="button" class="popover-menu-item" data-m="shortcuts"><span>Customize Shortcuts…</span><span class="shortcut">${esc(scLabel('help.shortcuts'))}</span></button>
         <button type="button" class="popover-menu-item" data-m="updates"><span>Check for Updates…</span></button>
       `;
       Glyph.UI.openPopover(els.btnMore, html, (pop, close) => {
-        pop.style.maxHeight = '76vh';
-        pop.style.overflowY = 'auto';
+        // Flip submenus left/up dynamically so they never clip off viewport edges!
+        const positionSubmenu = (wrap) => {
+          const sub = wrap && wrap.querySelector('.ctx-submenu');
+          if (!sub) return;
+          const wr = wrap.getBoundingClientRect();
+          const vw = window.innerWidth || 1200;
+          const vh = window.innerHeight || 800;
+          sub.classList.toggle('flip-left', wr.right + 256 > vw - 8);
+          sub.classList.toggle('flip-up', wr.top + 320 > vh - 12 && wr.top > 240);
+        };
+        pop.querySelectorAll('.ctx-submenu-wrap').forEach((wrap) => {
+          wrap.addEventListener('mouseenter', () => {
+            pop.querySelectorAll('.ctx-submenu-wrap.open').forEach((o) => { if (o !== wrap) o.classList.remove('open'); });
+            positionSubmenu(wrap);
+          });
+          wrap.querySelector('.more-sub-trigger')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const isOpen = wrap.classList.contains('open');
+            pop.querySelectorAll('.ctx-submenu-wrap.open').forEach((o) => o.classList.remove('open'));
+            if (!isOpen) {
+              positionSubmenu(wrap);
+              wrap.classList.add('open');
+            }
+          });
+        });
+
         pop.addEventListener('click', (e) => {
           const btn = e.target.closest('[data-m]');
           if (!btn) return;
@@ -4197,7 +4266,7 @@
           else if (m === 'shortcuts') openShortcutsEditor();
           else if (m === 'updates') openUpdateChecker();
         });
-      });
+      }, 'more-menu-popover');
     });
 
     // Sidebar controls

@@ -12,17 +12,39 @@
   const bodyEl = $('sticky-body');
   const metaEl = $('sticky-meta');
   const opacityEl = $('sticky-opacity');
-  const swatchesEl = $('sticky-swatches');
+
+  const CUSTOM_THEME_VARS = [
+    '--bg-editor', '--fg-editor', '--bg-toolbar', '--bg-chrome',
+    '--bg-sidebar', '--accent', '--bg-selection', '--border'
+  ];
 
   let state = {
     mode: 'card',
     activeId: 'sticky-1',
-    opacity: 0.94,
+    opacity: 0.96,
     notes: [
-      { id: 'sticky-1', title: 'Quick Note', content: '', color: 'amber', updatedAt: Date.now() }
+      { id: 'sticky-1', title: 'Quick Note', content: '', updatedAt: Date.now() }
     ]
   };
   let saveTimer = null;
+
+  function applyMainTheme(themePayload) {
+    if (!themePayload || typeof themePayload !== 'object') return;
+    const root = document.documentElement;
+    const base = themePayload.theme === 'light' ? 'light' : 'dark';
+    const appTheme = themePayload.appTheme || base;
+    root.dataset.theme = base;
+    if (appTheme === 'dark' || appTheme === 'light') {
+      delete root.dataset.appTheme;
+    } else {
+      root.dataset.appTheme = appTheme;
+    }
+    const custom = (themePayload.customTheme && typeof themePayload.customTheme === 'object') ? themePayload.customTheme : {};
+    for (const v of CUSTOM_THEME_VARS) {
+      if (custom[v]) root.style.setProperty(v, custom[v]);
+      else root.style.removeProperty(v);
+    }
+  }
 
   function activeNote() {
     let n = state.notes.find((x) => x.id === state.activeId);
@@ -40,7 +62,7 @@
   }
 
   function applyOpacityUI(val) {
-    const clamped = Math.max(0.55, Math.min(1, Number(val) || 0.94));
+    const clamped = Math.max(0.55, Math.min(1, Number(val) || 0.96));
     state.opacity = clamped;
     if (cardEl) cardEl.style.opacity = String(clamped);
     if (opacityEl) opacityEl.value = String(Math.round(clamped * 100));
@@ -72,20 +94,11 @@
     if (orbBadge) orbBadge.textContent = String(state.notes.length);
   }
 
-  function renderSwatches(color) {
-    document.body.dataset.color = color || 'amber';
-    if (!swatchesEl) return;
-    swatchesEl.querySelectorAll('.st-swatch').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.color === (color || 'amber'));
-    });
-  }
-
   function renderAll() {
     const n = activeNote();
     if (!n) return;
     if (titleEl && titleEl.value !== (n.title || '')) titleEl.value = n.title || '';
     if (bodyEl && bodyEl.value !== (n.content || '')) bodyEl.value = n.content || '';
-    renderSwatches(n.color || 'amber');
     renderTabs();
     applyOpacityUI(state.opacity);
     applyModeUI(state.mode);
@@ -122,9 +135,7 @@
       moved = false;
       startScreenX = e.screenX;
       startScreenY = e.screenY;
-      try {
-        orbBtn.setPointerCapture(e.pointerId);
-      } catch {}
+      try { orbBtn.setPointerCapture(e.pointerId); } catch {}
       if (api) {
         const pos = await api.getPosition();
         startWinX = pos.x;
@@ -145,9 +156,7 @@
     const finishPointer = (e) => {
       if (!dragging) return;
       dragging = false;
-      try {
-        orbBtn.releasePointerCapture(e.pointerId);
-      } catch {}
+      try { orbBtn.releasePointerCapture(e.pointerId); } catch {}
       if (!moved) {
         if (api) api.setMode('card');
         else applyModeUI('card');
@@ -160,14 +169,11 @@
 
   /* ---------- Card Controls ---------- */
   $('sticky-add-btn').addEventListener('click', () => {
-    const colors = ['amber', 'sky', 'mint', 'rose', 'violet', 'frost'];
-    const nextColor = colors[state.notes.length % colors.length];
     const id = `sticky-${Date.now().toString(36)}`;
     state.notes.push({
       id,
       title: `Note ${state.notes.length + 1}`,
       content: '',
-      color: nextColor,
       updatedAt: Date.now()
     });
     state.activeId = id;
@@ -194,17 +200,6 @@
     api.sendToMain({ title: n.title || 'Sticky Note', content: n.content || '' });
   });
 
-  swatchesEl.addEventListener('click', (e) => {
-    const btn = e.target.closest('.st-swatch');
-    if (!btn) return;
-    const n = activeNote();
-    if (!n) return;
-    n.color = btn.dataset.color || 'amber';
-    n.updatedAt = Date.now();
-    renderSwatches(n.color);
-    scheduleSave();
-  });
-
   titleEl.addEventListener('input', () => {
     const n = activeNote();
     if (!n) return;
@@ -223,7 +218,6 @@
     scheduleSave();
   });
 
-  // Toggle checklist checkbox with Ctrl+Enter or clicking inside line
   $('sticky-check-btn').addEventListener('click', () => {
     const n = activeNote();
     if (!n || !bodyEl) return;
@@ -276,7 +270,6 @@
     scheduleSave();
   });
 
-  // Escape collapses to floating orb cleanly
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.mode === 'card') {
       e.preventDefault();
@@ -291,17 +284,27 @@
       applyModeUI(mode);
     });
   }
+  if (api && api.onThemeChanged) {
+    api.onThemeChanged((themePayload) => {
+      applyMainTheme(themePayload);
+    });
+  }
 
-  /* ---------- Init ---------- */
+  /* ---------- Expose theme hook & Init ---------- */
+  window.__glyphStickyApplyTheme = applyMainTheme;
+
   (async () => {
     if (api) {
       try {
         const loaded = await api.load();
+        if (loaded && loaded.mainTheme) {
+          applyMainTheme(loaded.mainTheme);
+        }
         if (loaded && Array.isArray(loaded.notes) && loaded.notes.length) {
           state = {
             mode: loaded.mode === 'orb' ? 'orb' : 'card',
             activeId: loaded.activeId || loaded.notes[0].id,
-            opacity: typeof loaded.opacity === 'number' ? loaded.opacity : 0.94,
+            opacity: typeof loaded.opacity === 'number' ? loaded.opacity : 0.96,
             notes: loaded.notes
           };
         }

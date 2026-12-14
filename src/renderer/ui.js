@@ -431,177 +431,230 @@
       `;
     }).join('');
 
+    const chevSvg = '<span class="settings-acc-chev" aria-hidden="true">' + Glyph.Icons.chevDown + '</span>';
+
     openModal({
       title: 'Appearance, Themes & Editor Settings',
+      cardClass: 'settings-modal-card',
       bodyHtml: `
-        <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-            <div>
-              <div class="setting-label">Editor Theme</div>
-              <div class="setting-desc">Choose from 12 built-in dark & light editor themes</div>
+        <details class="settings-accordion" id="set-sec-themes" open>
+          <summary class="settings-acc-head">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">Editor Themes</span>
+              <span class="settings-acc-sub">12 built-in dark &amp; light presets including Ubuntu Cobalt</span>
             </div>
-            <div class="segmented" id="set-theme-seg">
-              <button type="button" data-th="light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
-              <button type="button" data-th="dark" class="${state.theme !== 'light' ? 'active' : ''}">Dark</button>
+            ${chevSvg}
+          </summary>
+          <div class="settings-acc-body">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <div class="setting-desc">Quick Base Mode</div>
+              <div class="segmented" id="set-theme-seg">
+                <button type="button" data-th="light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
+                <button type="button" data-th="dark" class="${state.theme !== 'light' ? 'active' : ''}">Dark</button>
+              </div>
             </div>
+            <div class="app-theme-grid" id="set-app-themes">${appThemesHtml}</div>
           </div>
-          <div class="app-theme-grid" id="set-app-themes">${appThemesHtml}</div>
-        </div>
+        </details>
 
-        <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-            <div class="setting-label">Customize Theme Colors</div>
-            <button type="button" class="btn-secondary" id="set-reset-theme" style="height:25px;padding:0 9px;font-size:11.5px">Reset Theme Colors</button>
+        <details class="settings-accordion" id="set-sec-custom-theme">
+          <summary class="settings-acc-head">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">Customize Theme Colors</span>
+              <span class="settings-acc-sub">Fine-tune editor background, text, toolbar, sidebar, selection &amp; accent</span>
+            </div>
+            ${chevSvg}
+          </summary>
+          <div class="settings-acc-body">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <span class="setting-desc">Overrides apply live across the workspace</span>
+              <button type="button" class="btn-secondary" id="set-reset-theme" style="height:26px;padding:0 10px;font-size:11.5px">Reset Theme Colors</button>
+            </div>
+            <div class="syntax-token-grid" id="set-theme-colors">${themeColorRowsHtml}</div>
           </div>
-          <div class="syntax-token-grid" id="set-theme-colors">${themeColorRowsHtml}</div>
-        </div>
+        </details>
 
-        <div>
-          <div class="setting-label" style="margin-bottom:8px">Syntax Color Theme (SQL, Java, Terminal, Markdown & Code)</div>
-          <div class="palette-cards" id="set-palettes">${palettesHtml}</div>
-        </div>
-
-        <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-            <div class="setting-label">Customize Individual Syntax Token Colors</div>
-            <button type="button" class="btn-secondary" id="set-reset-syn" style="height:25px;padding:0 9px;font-size:11.5px">Reset to Palette</button>
+        <details class="settings-accordion" id="set-sec-syntax">
+          <summary class="settings-acc-head">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">Syntax Highlighting Colors</span>
+              <span class="settings-acc-sub">Palettes &amp; per-token colors for SQL, Java, Terminal, Markdown &amp; Code</span>
+            </div>
+            ${chevSvg}
+          </summary>
+          <div class="settings-acc-body">
+            <div class="palette-cards" id="set-palettes">${palettesHtml}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+              <div class="setting-label">Individual Token Colors</div>
+              <button type="button" class="btn-secondary" id="set-reset-syn" style="height:26px;padding:0 10px;font-size:11.5px">Reset to Palette</button>
+            </div>
+            <div class="syntax-token-grid" id="set-tokens">${tokenRowsHtml}</div>
           </div>
-          <div class="syntax-token-grid" id="set-tokens">${tokenRowsHtml}</div>
-        </div>
+        </details>
 
-        <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:12px">
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Word Wrap</div><div class="setting-desc">Wrap long lines in code & Markdown editors</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-wrap" ${state.wordWrap ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Line Numbers</div><div class="setting-desc">Display line numbers gutter in code & Markdown modes</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-ln" ${state.lineNumbers ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Code / Block Folding</div><div class="setting-desc">Show gutter fold arrows to collapse JSON, XML, SQL, Java, JS, Python, YAML &amp; Markdown blocks</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-folding" ${state.codeFolding !== false ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Show Whitespace &amp; Invisible Characters</div><div class="setting-desc">Render spaces (·), tabs (→), line endings (¶), and hidden NBSP/zero-width chars (off by default)</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-whitespace" ${state.showWhitespace ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Spell Checker</div><div class="setting-desc">Underline misspelled words & show right-click suggestions in Plain Text, Rich Text, Markdown & Tracker</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-spell" ${state.spellCheck !== false ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Syntax Auto-Suggest Popup (SQL, Terminal &amp; Java)</div><div class="setting-desc">Show completion menu for SQL, Terminal &amp; Java syntax while typing (or press Ctrl+Space)</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-autosuggest" ${state.autoSuggest !== false ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <div class="setting-sub-group${state.autoSuggest === false ? ' disabled' : ''}" id="set-ac-subs">
-            <label class="setting-sub-row">
-              <span>SQL Syntax</span>
+        <details class="settings-accordion" id="set-sec-editor" open>
+          <summary class="settings-acc-head">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">Editor, Folding &amp; Display</span>
+              <span class="settings-acc-sub">Word wrap, line numbers, folding, whitespace, spell check &amp; selection</span>
+            </div>
+            ${chevSvg}
+          </summary>
+          <div class="settings-acc-body">
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Word Wrap</div><div class="setting-desc">Wrap long lines in code &amp; Markdown editors</div></div>
               <span class="toggle-switch">
-                <input type="checkbox" id="set-ac-sql" ${state.autoSuggestSql !== false ? 'checked' : ''}>
+                <input type="checkbox" id="set-wrap" ${state.wordWrap ? 'checked' : ''}>
                 <span class="toggle-slider"></span>
               </span>
             </label>
-            <label class="setting-sub-row">
-              <span>Terminal Syntax</span>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Line Numbers</div><div class="setting-desc">Display line numbers gutter in code &amp; Markdown modes</div></div>
               <span class="toggle-switch">
-                <input type="checkbox" id="set-ac-terminal" ${state.autoSuggestTerminal !== false ? 'checked' : ''}>
+                <input type="checkbox" id="set-ln" ${state.lineNumbers ? 'checked' : ''}>
                 <span class="toggle-slider"></span>
               </span>
             </label>
-            <label class="setting-sub-row">
-              <span>Java Syntax</span>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Code / Block Folding</div><div class="setting-desc">Show gutter fold arrows to collapse JSON, XML, SQL, Java, JS, Python, YAML &amp; Markdown blocks</div></div>
               <span class="toggle-switch">
-                <input type="checkbox" id="set-ac-java" ${state.autoSuggestJava !== false ? 'checked' : ''}>
+                <input type="checkbox" id="set-folding" ${state.codeFolding !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Show Whitespace &amp; Invisible Characters</div><div class="setting-desc">Render spaces (·), tabs (→), line endings (¶), and hidden NBSP/zero-width chars (off by default)</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-whitespace" ${state.showWhitespace ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Spell Checker</div><div class="setting-desc">Underline misspelled words &amp; show right-click suggestions in Plain Text, Rich Text, Markdown &amp; Tracker</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-spell" ${state.spellCheck !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Highlight Occurrences of Selected Word</div><div class="setting-desc">Highlight all matching occurrences in the editor when you select a word without opening Find (off by default)</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-autofind" ${state.autoFindOnSelect ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Multi-Word Non-Contiguous Selection</div><div class="setting-desc">Hold Ctrl+Click or Ctrl+Drag to select multiple separate words for simultaneous Copy &amp; Formatting (off by default)</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-multisel" ${state.multiWordSelect ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Auto-close Brackets &amp; Quotes</div><div class="setting-desc">Automatically close (), [], {}, &quot;&quot;, '' and wrap selections</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-ac" ${state.autoClose ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Auto-save Linked Files to Disk</div><div class="setting-desc">Note: Session drafts are ALWAYS auto-saved even on system shutdown</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-disk" ${state.autoDisk ? 'checked' : ''}>
                 <span class="toggle-slider"></span>
               </span>
             </label>
           </div>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Document Words Ghost-Text Suggestion</div><div class="setting-desc">Show subtle inline gray completion text for document words while typing — press Tab to accept (off by default)</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-ac-words" ${state.autoSuggestWords === true ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Highlight Occurrences of Selected Word</div><div class="setting-desc">Highlight all matching occurrences in the editor when you select a word without opening Find; clears on unselect (off by default)</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-autofind" ${state.autoFindOnSelect ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Multi-Word Non-Contiguous Selection</div><div class="setting-desc">Hold Ctrl+Click or Ctrl+Drag to select multiple separate words for simultaneous Copy & Formatting (off by default)</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-multisel" ${state.multiWordSelect ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Auto-close Brackets & Quotes</div><div class="setting-desc">Automatically close (), [], {}, "", '' and wrap selections</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-ac" ${state.autoClose ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Auto-save Linked Files to Disk</div><div class="setting-desc">Note: Session drafts are ALWAYS auto-saved even on system shutdown</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-disk" ${state.autoDisk ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-          <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Check for Updates Automatically</div><div class="setting-desc">Silently check GitHub Releases on launch when repository is configured</div></div>
-            <span class="toggle-switch">
-              <input type="checkbox" id="set-auto-upd" ${state.autoCheckUpdates !== false ? 'checked' : ''}>
-              <span class="toggle-slider"></span>
-            </span>
-          </label>
-        </div>
+        </details>
 
-        <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px">
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Google Gemini AI (Free API)</div>
-              <div class="setting-desc">Configure your personal free Gemini API key for Refine & Document Summary</div>
+        <details class="settings-accordion" id="set-sec-suggest">
+          <summary class="settings-acc-head">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">Auto-Suggest &amp; Completion</span>
+              <span class="settings-acc-sub">Syntax popups (SQL, Terminal, Java) &amp; Plain Text gray ghost text</span>
             </div>
-            <button type="button" class="btn-secondary" id="set-open-ai">Gemini AI Setup…</button>
-          </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Software Updates</div>
-              <div class="setting-desc">Check GitHub Releases & install .deb / .AppImage / .exe updates</div>
+            ${chevSvg}
+          </summary>
+          <div class="settings-acc-body">
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Syntax Auto-Suggest Popup (SQL, Terminal &amp; Java)</div><div class="setting-desc">Show completion menu while typing (or press Ctrl+Space)</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-autosuggest" ${state.autoSuggest !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <div class="setting-sub-group${state.autoSuggest === false ? ' disabled' : ''}" id="set-ac-subs">
+              <label class="setting-sub-row">
+                <span>SQL Syntax</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="set-ac-sql" ${state.autoSuggestSql !== false ? 'checked' : ''}>
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="setting-sub-row">
+                <span>Terminal Syntax</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="set-ac-terminal" ${state.autoSuggestTerminal !== false ? 'checked' : ''}>
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="setting-sub-row">
+                <span>Java Syntax</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="set-ac-java" ${state.autoSuggestJava !== false ? 'checked' : ''}>
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
             </div>
-            <button type="button" class="btn-secondary" id="set-open-updates">Check for Updates…</button>
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Document Words Ghost-Text Suggestion</div><div class="setting-desc">Show subtle inline gray completion text while typing — press Tab to accept (off by default)</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-ac-words" ${state.autoSuggestWords === true ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
           </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Keyboard Shortcuts</div>
-              <div class="setting-desc">Customize any shortcut key binding</div>
+        </details>
+
+        <details class="settings-accordion" id="set-sec-tools">
+          <summary class="settings-acc-head">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">AI, Shortcuts &amp; Software Updates</span>
+              <span class="settings-acc-sub">Google Gemini Free API, keyboard bindings &amp; GitHub Releases updater</span>
             </div>
-            <button type="button" class="btn-secondary" id="set-open-shortcuts">Customize Shortcuts…</button>
+            ${chevSvg}
+          </summary>
+          <div class="settings-acc-body">
+            <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">Check for Updates Automatically</div><div class="setting-desc">Silently check GitHub Releases on launch when repository is configured</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-auto-upd" ${state.autoCheckUpdates !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Google Gemini AI (Free API)</div>
+                <div class="setting-desc">Configure your personal free Gemini API key for Refine &amp; Document Summary</div>
+              </div>
+              <button type="button" class="btn-secondary" id="set-open-ai">Gemini AI Setup…</button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Software Updates</div>
+                <div class="setting-desc">Check GitHub Releases &amp; install .deb / .AppImage / .exe updates</div>
+              </div>
+              <button type="button" class="btn-secondary" id="set-open-updates">Check for Updates…</button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Keyboard Shortcuts</div>
+                <div class="setting-desc">Customize any shortcut key binding</div>
+              </div>
+              <button type="button" class="btn-secondary" id="set-open-shortcuts">Customize Shortcuts…</button>
+            </div>
           </div>
-        </div>
+        </details>
       `,
       footerHtml: `<span style="margin-right:auto;font-size:12px;color:var(--fg-muted)">Created by Sri Ranjit M &copy; 2026</span><button type="button" class="btn-primary" data-modal-done>Done</button>`,
       onBind(el, close) {
