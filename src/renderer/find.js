@@ -3,17 +3,28 @@
 (function (global) {
   const Glyph = (global.Glyph = global.Glyph || {});
 
-  const opts = { matchCase: false, wholeWord: false, regex: false, escape: false };
+  const opts = { matchCase: false, wholeWord: false, regex: false, inSelection: false };
   const MAX_VISUAL_MATCHES = 20000;
   let matches = []; // For code: [{start, end}]. For rich: [Range]. For tracker: [Element]
   let matchesTruncated = false;
   let activeIdx = -1;
   let isOpen = false;
+  let codeScope = null; // { start, end } when opts.inSelection is active in code/plain/md
+  let richScope = null; // Range when opts.inSelection is active in Rich Text
+  let lastOpenCodeSelection = null; // saved before Find input steals focus
+  let lastOpenRichSelection = null; // saved before Find input steals focus
   let els = {};
   let hooks = {};
   let queryDebounceTimer = 0;
 
-  /** Interpret \n, \r, \t, \\ escape sequences safely in a single pass */
+  /**
+   * Interpret \n (newline), \r (CR), \t (tab), and \\ (literal backslash) in a single pass.
+   * Examples (matching Ubuntu Text Editor):
+   *   "\n"   -> actual newline
+   *   "\\n"  -> literal "\n"
+   *   "\\\n" -> literal "\" followed by actual newline
+   *   "\t"   -> tab, "\\t" -> literal "\t"
+   */
   function unescapeEscapes(str) {
     return String(str || '').replace(/\\([nrt\\])/g, (_m, ch) => {
       if (ch === 'n') return '\n';
@@ -22,6 +33,85 @@
       if (ch === '\\') return '\\';
       return _m;
     });
+  }
+
+  /** Escape raw selected text so pre-filling Find matches it literally (e.g. literal \n becomes \\n) */
+  function escapeForQuery(str) {
+    return String(str || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\t/g, '\\t')
+      .replace(/\r/g, '\\r')
+      .replace(/\n/g, '\\n');
+  }
+
+  function getActiveCodeScope() {
+    if (!opts.inSelection || !codeScope || isRichMode() || isTrackerMode()) return null;
+    const ed = hooks.getCodeEl && hooks.getCodeEl();
+    if (!ed) return null;
+    const maxLen = ed.value.length;
+    const start = Math.max(0, Math.min(codeScope.start, maxLen));
+    const end = Math.max(start, Math.min(codeScope.end, maxLen));
+    return end > start ? { start, end } : null;
+  }
+
+  function syncInSelectionButton() {
+    if (els.btnInSel) {
+      els.btnInSel.classList.toggle('active', Boolean(opts.inSelection));
+    }
+  }
+
+  function clearSelectionScope() {
+    opts.inSelection = false;
+    codeScope = null;
+    richScope = null;
+    syncInSelectionButton();
+  }
+
+  function captureCurrentSelectionScope() {
+    if (isTrackerMode()) {
+      if (hooks.onToast) hooks.onToast('In Selection works in Text, Markdown, Rich Text & Code modes', 'info');
+      return false;
+    }
+    if (isRichMode()) {
+      const rt = hooks.getRichEl && hooks.getRichEl();
+      if (!rt) return false;
+      let r = null;
+      const sel = global.getSelection();
+      if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+        r = sel.getRangeAt(0).cloneRange();
+      } else if (lastOpenRichSelection && !lastOpenRichSelection.collapsed && rt.contains(lastOpenRichSelection.commonAncestorContainer)) {
+        r = lastOpenRichSelection.cloneRange();
+      } else if (Glyph.RichEditor && typeof Glyph.RichEditor.getLastRange === 'function') {
+        const lr = Glyph.RichEditor.getLastRange();
+        if (lr && !lr.collapsed) r = lr;
+      }
+      if (!r || r.collapsed) {
+        if (hooks.onToast) hooks.onToast('Select text in the editor first to scope Find & Replace', 'info');
+        return false;
+      }
+      richScope = r;
+      codeScope = null;
+      opts.inSelection = true;
+      syncInSelectionButton();
+      return true;
+    }
+    const ed = hooks.getCodeEl && hooks.getCodeEl();
+    if (!ed) return false;
+    let s = ed.selectionStart || 0;
+    let e = ed.selectionEnd || 0;
+    if (e <= s && lastOpenCodeSelection && lastOpenCodeSelection.end > lastOpenCodeSelection.start) {
+      s = Math.max(0, Math.min(lastOpenCodeSelection.start, ed.value.length));
+      e = Math.max(s, Math.min(lastOpenCodeSelection.end, ed.value.length));
+    }
+    if (e <= s) {
+      if (hooks.onToast) hooks.onToast('Select text in the editor first to scope Find & Replace', 'info');
+      return false;
+    }
+    codeScope = { start: s, end: e };
+    richScope = null;
+    opts.inSelection = true;
+    syncInSelectionButton();
+    return true;
   }
 
   function init(elements, callbacks) {
@@ -80,12 +170,16 @@
       activeIdx = -1;
       recompute(true);
     });
-    if (els.btnEscape) {
-      els.btnEscape.addEventListener('click', () => {
-        opts.escape = !opts.escape;
-        els.btnEscape.classList.toggle('active', opts.escape);
-        activeIdx = -1;
-        recompute(true);
+    if (els.btnInSel) {
+      els.btnInSel.addEventListener('click', () => {
+        if (opts.inSelection) {
+          clearSelectionScope();
+          activeIdx = -1;
+          recompute(false);
+        } else if (captureCurrentSelectionScope()) {
+          activeIdx = -1;
+          recompute(true);
+        }
       });
     }
 
@@ -112,7 +206,12 @@
       if (opts.regex) {
         src = q;
       } else {
-        const needle = opts.escape ? unescapeEscapes(q) : q;
+        // Always interpret \n (newline), \t (tab), \r (CR), and \\n (literal \n) like Ubuntu Text Editor!
+        const needle = unescapeEscapes(q);
+        if (!needle) {
+          if (els.query) els.query.classList.remove('invalid');
+          return null;
+        }
         src = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       }
       if (opts.wholeWord) src = `\\b(?:${src})\\b`;
@@ -128,8 +227,8 @@
 
   function getResolvedReplacement() {
     const raw = els.replace ? els.replace.value : '';
-    // Support \n, \t, \r, \\ in BOTH Regex mode (.*) and Escape mode (\n)
-    return (opts.regex || opts.escape) ? unescapeEscapes(raw) : raw;
+    // Always interpret \n, \t, \r, \\ in Replace (both Normal and Regex modes; $1/$& preserved)
+    return unescapeEscapes(raw);
   }
 
   function isRichMode() {
@@ -172,6 +271,7 @@
       if (global.CSS && global.CSS.highlights) {
         global.CSS.highlights.delete('glyph-find');
         global.CSS.highlights.delete('glyph-find-current');
+        global.CSS.highlights.delete('glyph-find-scope');
       }
     } catch {}
   }
@@ -180,6 +280,10 @@
     clearCssHighlights();
     try {
       if (!global.CSS || !global.CSS.highlights || typeof global.Highlight !== 'function') return;
+      const rt = hooks.getRichEl && hooks.getRichEl();
+      if (opts.inSelection && richScope && rt && rt.contains(richScope.commonAncestorContainer)) {
+        global.CSS.highlights.set('glyph-find-scope', new global.Highlight(richScope));
+      }
       if (!ranges.length) return;
       const other = [];
       for (let i = 0; i < ranges.length; i++) {
@@ -194,17 +298,105 @@
     } catch {}
   }
 
-  function collectRichRanges(re) {
-    const rt = hooks.getRichEl();
-    if (!rt || !re) return [];
+  /** Map all text nodes inside #rt (or clipped to richScope when opts.inSelection is ON) */
+  function collectRichTextMap(rt, useScope) {
     const nodes = [];
     const walker = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+    const activeScope = useScope && opts.inSelection && richScope && rt.contains(richScope.commonAncestorContainer) ? richScope : null;
     let text = '';
     let n;
     while ((n = walker.nextNode())) {
-      nodes.push({ node: n, offset: text.length, len: n.data.length });
-      text += n.data;
+      const fullLen = n.data.length;
+      if (!fullLen) continue;
+      let clipStart = 0;
+      let clipEnd = fullLen;
+      if (activeScope) {
+        try {
+          if (!activeScope.intersectsNode(n)) continue;
+          const nr = document.createRange();
+          nr.selectNodeContents(n);
+          if (nr.compareBoundaryPoints(Range.START_TO_START, activeScope) < 0) {
+            if (activeScope.startContainer === n) clipStart = activeScope.startOffset;
+            else continue;
+          }
+          if (nr.compareBoundaryPoints(Range.END_TO_END, activeScope) > 0) {
+            if (activeScope.endContainer === n) clipEnd = activeScope.endOffset;
+            else continue;
+          }
+        } catch {
+          continue;
+        }
+        if (clipEnd <= clipStart) continue;
+      }
+      const slice = (clipStart === 0 && clipEnd === fullLen) ? n.data : n.data.slice(clipStart, clipEnd);
+      nodes.push({ node: n, nodeStart: clipStart, offset: text.length, len: slice.length });
+      text += slice;
     }
+    return { nodes, text };
+  }
+
+  /** Convert a DOM Range inside #rt to flat character offsets [start, end] relative to #rt text */
+  function richRangeToCharOffsets(rt, range) {
+    if (!rt || !range || !rt.contains(range.commonAncestorContainer)) return null;
+    const { nodes } = collectRichTextMap(rt, false);
+    let startOff = -1;
+    let endOff = -1;
+    for (const item of nodes) {
+      const nr = document.createRange();
+      nr.selectNodeContents(item.node);
+      try {
+        if (!range.intersectsNode(item.node)) continue;
+        let cs = 0;
+        let ce = item.len;
+        if (nr.compareBoundaryPoints(Range.START_TO_START, range) < 0) {
+          if (range.startContainer === item.node) cs = range.startOffset;
+          else continue;
+        }
+        if (nr.compareBoundaryPoints(Range.END_TO_END, range) > 0) {
+          if (range.endContainer === item.node) ce = range.endOffset;
+          else continue;
+        }
+        if (ce > cs) {
+          if (startOff < 0) startOff = item.offset + cs;
+          endOff = item.offset + ce;
+        }
+      } catch {}
+    }
+    return startOff >= 0 && endOff > startOff ? { start: startOff, end: endOff } : null;
+  }
+
+  /** Reconstruct a DOM Range inside #rt from flat character offsets [start, end] */
+  function charOffsetsToRichRange(rt, startOff, endOff) {
+    if (!rt || endOff <= startOff) return null;
+    const { nodes, text } = collectRichTextMap(rt, false);
+    if (!nodes.length) return null;
+    const clampedS = Math.max(0, Math.min(startOff, text.length));
+    const clampedE = Math.max(clampedS, Math.min(endOff, text.length));
+    if (clampedE <= clampedS) return null;
+    const locate = (pos) => {
+      let lo = 0, hi = nodes.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const item = nodes[mid];
+        if (pos < item.offset) hi = mid - 1;
+        else if (pos >= item.offset + item.len) lo = mid + 1;
+        else return [item.node, item.nodeStart + (pos - item.offset)];
+      }
+      const last = nodes[nodes.length - 1];
+      return [last.node, last.nodeStart + last.len];
+    };
+    const sLoc = locate(clampedS);
+    const eLoc = locate(clampedE - 1);
+    const r = document.createRange();
+    r.setStart(sLoc[0], sLoc[1]);
+    r.setEnd(eLoc[0], eLoc[1] + 1);
+    return r;
+  }
+
+  function collectRichRanges(re) {
+    const rt = hooks.getRichEl();
+    if (!rt || !re) return [];
+    const { nodes, text } = collectRichTextMap(rt, true);
     if (!nodes.length) return [];
 
     const locate = (pos) => {
@@ -214,10 +406,10 @@
         const item = nodes[mid];
         if (pos < item.offset) hi = mid - 1;
         else if (pos >= item.offset + item.len) lo = mid + 1;
-        else return [item.node, pos - item.offset];
+        else return [item.node, item.nodeStart + (pos - item.offset)];
       }
       const last = nodes[nodes.length - 1];
-      return [last.node, last.len];
+      return [last.node, last.nodeStart + last.len];
     };
 
     const ranges = [];
@@ -241,14 +433,18 @@
     matchesTruncated = false;
     if (!ed || !re) return [];
     const val = ed.value;
+    const scope = getActiveCodeScope();
+    const rangeStart = scope ? scope.start : 0;
+    const rangeEnd = scope ? scope.end : val.length;
+    const sub = (rangeStart === 0 && rangeEnd === val.length) ? val : val.slice(rangeStart, rangeEnd);
     const list = [];
 
-    // Ultra-fast indexOf search when Regex & Whole-Word are OFF (10x faster on multi-MB files!)
+    // Ultra-fast indexOf search when Regex & Whole-Word are OFF (10x faster on multi-MB / 25,000+ line files!)
     if (!opts.regex && !opts.wholeWord) {
       const rawQ = els.query ? els.query.value : '';
-      const needle = opts.escape ? unescapeEscapes(rawQ) : rawQ;
+      const needle = unescapeEscapes(rawQ);
       if (!needle) return [];
-      const hay = opts.matchCase ? val : val.toLowerCase();
+      const hay = opts.matchCase ? sub : sub.toLowerCase();
       const target = opts.matchCase ? needle : needle.toLowerCase();
       const nLen = target.length;
       let pos = 0;
@@ -257,7 +453,7 @@
           matchesTruncated = true;
           break;
         }
-        list.push({ start: pos, end: pos + nLen });
+        list.push({ start: rangeStart + pos, end: rangeStart + pos + nLen });
         pos += nLen;
       }
       return list;
@@ -265,13 +461,13 @@
 
     const r = new RegExp(re.source, re.flags);
     let m;
-    while ((m = r.exec(val)) !== null) {
+    while ((m = r.exec(sub)) !== null) {
       if (m[0].length === 0) { r.lastIndex++; continue; }
       if (list.length >= MAX_VISUAL_MATCHES) {
         matchesTruncated = true;
         break;
       }
-      list.push({ start: m.index, end: m.index + m[0].length });
+      list.push({ start: rangeStart + m.index, end: rangeStart + m.index + m[0].length });
     }
     return list;
   }
@@ -279,29 +475,31 @@
   function updateCountUi() {
     if (!els.count) return;
     const q = els.query.value;
+    const scopeTag = opts.inSelection ? ' (sel)' : '';
     if (!q) {
-      els.count.textContent = '';
+      els.count.textContent = opts.inSelection ? 'In selection' : '';
       els.count.classList.remove('none');
       return;
     }
     if (!matches.length) {
-      els.count.textContent = 'No results';
+      els.count.textContent = `No results${scopeTag}`;
       els.count.classList.add('none');
       return;
     }
     els.count.classList.remove('none');
     const totalLabel = matchesTruncated ? `${matches.length}+` : `${matches.length}`;
-    els.count.textContent = activeIdx >= 0 ? `${activeIdx + 1} / ${totalLabel}` : `${totalLabel} found`;
+    els.count.textContent = activeIdx >= 0 ? `${activeIdx + 1} / ${totalLabel}${scopeTag}` : `${totalLabel} found${scopeTag}`;
   }
 
   function recompute(jumpToFirst = false) {
+    const scope = getActiveCodeScope();
     if (!isOpen) {
       matches = [];
       matchesTruncated = false;
       activeIdx = -1;
       clearCssHighlights();
       clearTrackerHighlights();
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
       return;
     }
     const re = buildRegex(true);
@@ -309,10 +507,11 @@
       matches = [];
       matchesTruncated = false;
       activeIdx = -1;
-      clearCssHighlights();
       clearTrackerHighlights();
+      if (isRichMode()) applyRichCssHighlights([], -1);
+      else clearCssHighlights();
       updateCountUi();
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, scope);
       return;
     }
 
@@ -326,7 +525,7 @@
       if (jumpToFirst && activeIdx >= 0 && matches[activeIdx]) {
         matches[activeIdx].scrollIntoView({ block: 'center', behavior: 'instant' });
       }
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
     } else if (isRichMode()) {
       clearTrackerHighlights();
       matches = collectRichRanges(re);
@@ -335,7 +534,7 @@
       if (jumpToFirst && matches.length && activeIdx < 0) activeIdx = 0;
       applyRichCssHighlights(matches, activeIdx);
       if (jumpToFirst && activeIdx >= 0) scrollRichMatchIntoView(matches[activeIdx]);
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
     } else {
       clearCssHighlights();
       clearTrackerHighlights();
@@ -343,12 +542,12 @@
       if (activeIdx >= matches.length) activeIdx = matches.length ? 0 : -1;
       if (jumpToFirst && matches.length && activeIdx < 0) {
         const ed = hooks.getCodeEl();
-        const cursor = ed ? ed.selectionStart : 0;
+        const cursor = scope ? scope.start : (ed ? ed.selectionStart : 0);
         const nextIdx = matches.findIndex((m) => m.start >= cursor);
         activeIdx = nextIdx >= 0 ? nextIdx : 0;
       }
       // Paint overlay FIRST so .fm-cur exists for exact wrap-aware centering!
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx, scope);
       if (jumpToFirst && activeIdx >= 0 && matches[activeIdx]) {
         scrollCodeMatchIntoView(matches[activeIdx], false);
       }
@@ -405,7 +604,7 @@
       scrollRichMatchIntoView(range);
     } else {
       // Paint overlay FIRST so .fm-cur is on the NEW match, then center accurately!
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx, getActiveCodeScope());
       scrollCodeMatchIntoView(matches[activeIdx], true);
     }
     updateCountUi();
@@ -439,12 +638,18 @@
     if (activeIdx < 0) activeIdx = 0;
 
     if (isRichMode()) {
+      const rt = hooks.getRichEl();
       const range = matches[activeIdx];
       if (!range) return;
+      const scopeOffs = opts.inSelection && richScope ? richRangeToCharOffsets(rt, richScope) : null;
       const matchedTxt = range.toString();
       const replaced = opts.regex ? matchedTxt.replace(reSingle, rep) : rep;
       insertRichReplacementText(range, replaced);
-      hooks.getRichEl().normalize();
+      rt.normalize();
+      if (scopeOffs) {
+        const plainDelta = replaced.replace(/\n/g, '').length - matchedTxt.length;
+        richScope = charOffsetsToRichRange(rt, scopeOffs.start, Math.max(scopeOffs.start, scopeOffs.end + plainDelta));
+      }
       if (hooks.onRichEdited) hooks.onRichEdited();
       recompute(false);
       if (matches.length) {
@@ -462,11 +667,14 @@
     const matchedTxt = ed.value.slice(m.start, m.end);
     const replaced = opts.regex ? matchedTxt.replace(reSingle, rep) : rep;
     Glyph.CodeEditor.replaceRange(m.start, m.end, replaced, m.start + replaced.length, m.start + replaced.length);
+    if (opts.inSelection && codeScope) {
+      codeScope.end = Math.max(codeScope.start, codeScope.end + (replaced.length - (m.end - m.start)));
+    }
     els.replace.focus();
     recompute(false);
     if (matches.length) {
       activeIdx = activeIdx % matches.length;
-      if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx);
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx, getActiveCodeScope());
       scrollCodeMatchIntoView(matches[activeIdx], false);
     }
     updateCountUi();
@@ -480,55 +688,68 @@
     const rep = getResolvedReplacement();
 
     if (isRichMode()) {
+      const rt = hooks.getRichEl();
+      const scopeOffs = opts.inSelection && richScope ? richRangeToCharOffsets(rt, richScope) : null;
       const ranges = collectRichRanges(reGlobal);
       if (!ranges.length) return;
+      let totalPlainDelta = 0;
       for (let i = ranges.length - 1; i >= 0; i--) {
         const g = ranges[i];
         const t = g.toString();
         const replaced = opts.regex ? t.replace(reSingle, rep) : rep;
+        totalPlainDelta += replaced.replace(/\n/g, '').length - t.length;
         insertRichReplacementText(g, replaced);
       }
-      hooks.getRichEl().normalize();
+      rt.normalize();
+      if (scopeOffs) {
+        richScope = charOffsetsToRichRange(rt, scopeOffs.start, Math.max(scopeOffs.start, scopeOffs.end + totalPlainDelta));
+      }
       if (hooks.onRichEdited) hooks.onRichEdited();
-      if (hooks.onToast) hooks.onToast(`Replaced ${ranges.length} occurrence${ranges.length === 1 ? '' : 's'}`, 'success');
+      if (hooks.onToast) {
+        hooks.onToast(`Replaced ${ranges.length} occurrence${ranges.length === 1 ? '' : 's'}${opts.inSelection ? ' in selection' : ''}`, 'success');
+      }
       activeIdx = -1;
       recompute(false);
       return;
     }
 
-    // Ultra-fast single-pass Replace All (instant even on multi-MB files!)
+    // Ultra-fast single-pass Replace All (works on full file OR strictly inside locked selection scope!)
     const ed = hooks.getCodeEl();
     const orig = ed.value;
+    const scope = getActiveCodeScope();
+    const sStart = scope ? scope.start : 0;
+    const sEnd = scope ? scope.end : orig.length;
+    const targetSrc = scope ? orig.slice(sStart, sEnd) : orig;
     let count = 0;
-    let nextVal;
+    let nextSub;
 
     if (!opts.regex && !opts.wholeWord && opts.matchCase) {
       const rawQ = els.query ? els.query.value : '';
-      const needle = opts.escape ? unescapeEscapes(rawQ) : rawQ;
+      const needle = unescapeEscapes(rawQ);
       if (!needle) return;
-      const parts = orig.split(needle);
+      const parts = targetSrc.split(needle);
       count = parts.length - 1;
       if (!count) return;
-      nextVal = parts.join(rep);
+      nextSub = parts.join(rep);
     } else if (opts.regex) {
       if (!rep.includes('$')) {
-        nextVal = orig.replace(reGlobal, () => {
+        nextSub = targetSrc.replace(reGlobal, () => {
           count++;
           return rep;
         });
       } else {
         const cr = new RegExp(reGlobal.source, reGlobal.flags);
         let cm;
-        while ((cm = cr.exec(orig)) !== null) {
+        while ((cm = cr.exec(targetSrc)) !== null) {
           if (cm[0].length === 0) { cr.lastIndex++; continue; }
           count++;
         }
         if (!count) return;
-        nextVal = orig.replace(reGlobal, rep);
+        nextSub = targetSrc.replace(reGlobal, rep);
       }
       if (!count) return;
     } else {
-      nextVal = orig.replace(reGlobal, () => {
+      nextSub = targetSrc.replace(reGlobal, () => {
         count++;
         return rep;
       });
@@ -536,7 +757,12 @@
     }
 
     const prevScroll = Glyph.CodeEditor.getScrollTop ? Glyph.CodeEditor.getScrollTop() : 0;
-    Glyph.CodeEditor.replaceRange(0, orig.length, nextVal, 0, 0, { focus: false, preserveScroll: true });
+    if (scope) {
+      Glyph.CodeEditor.replaceRange(sStart, sEnd, nextSub, sStart, sStart + nextSub.length, { focus: false, preserveScroll: true });
+      codeScope.end = sStart + nextSub.length;
+    } else {
+      Glyph.CodeEditor.replaceRange(0, orig.length, nextSub, 0, 0, { focus: false, preserveScroll: true });
+    }
     // Restore scrollTop on next frame to avoid forcing synchronous 60k-line Blink layout right after ed.value mutation!
     if (prevScroll > 0) {
       requestAnimationFrame(() => {
@@ -549,7 +775,9 @@
     } else {
       els.replace.focus();
     }
-    if (hooks.onToast) hooks.onToast(`Replaced ${count} occurrence${count === 1 ? '' : 's'}`, 'success');
+    if (hooks.onToast) {
+      hooks.onToast(`Replaced ${count} occurrence${count === 1 ? '' : 's'}${scope ? ' in selection' : ''}`, 'success');
+    }
     activeIdx = -1;
     recompute(false);
   }
@@ -560,17 +788,49 @@
     els.replaceRow.classList.toggle('hide', !showReplace || isTrackerMode());
     els.btnToggleReplace.classList.toggle('active', showReplace && !isTrackerMode());
 
-    // Pre-fill query with current single-line selection
+    // Eclipse-style selection detection:
+    // - Multi-line or long selection (>= 160 chars) -> auto-enable "In Selection" scope!
+    // - Short single-line selection -> pre-fill Find box (escaped so literal \n stays \\n)
     let sel = '';
+    lastOpenCodeSelection = null;
+    lastOpenRichSelection = null;
     if (isRichMode()) {
-      sel = (global.getSelection() || '').toString();
+      const rt = hooks.getRichEl && hooks.getRichEl();
+      const sObj = global.getSelection();
+      if (sObj && sObj.rangeCount && !sObj.isCollapsed && rt && rt.contains(sObj.anchorNode)) {
+        lastOpenRichSelection = sObj.getRangeAt(0).cloneRange();
+        sel = sObj.toString();
+        if (sel.includes('\n') || sel.length >= 160) {
+          richScope = lastOpenRichSelection.cloneRange();
+          codeScope = null;
+          opts.inSelection = true;
+        } else {
+          clearSelectionScope();
+          if (sel) els.query.value = opts.regex ? sel : escapeForQuery(sel);
+        }
+      } else {
+        clearSelectionScope();
+      }
     } else if (!isTrackerMode()) {
       const ed = hooks.getCodeEl();
-      if (ed) sel = ed.value.slice(ed.selectionStart, ed.selectionEnd);
+      if (ed) {
+        const s = ed.selectionStart || 0;
+        const e = ed.selectionEnd || 0;
+        if (e > s) lastOpenCodeSelection = { start: s, end: e };
+        sel = ed.value.slice(s, e);
+        if (e > s && (sel.includes('\n') || sel.length >= 160)) {
+          codeScope = { start: s, end: e };
+          richScope = null;
+          opts.inSelection = true;
+        } else {
+          clearSelectionScope();
+          if (sel) els.query.value = opts.regex ? sel : escapeForQuery(sel);
+        }
+      }
+    } else {
+      clearSelectionScope();
     }
-    if (sel && !sel.includes('\n') && sel.length < 160) {
-      els.query.value = sel;
-    }
+    syncInSelectionButton();
 
     els.query.focus();
     els.query.select();
@@ -585,9 +845,10 @@
     const clean = String(word || '');
     if (!clean || clean.includes('\n') || clean.length < 2 || clean.length > 100) return;
     if (isTrackerMode()) return;
+    clearSelectionScope();
     isOpen = true;
     els.widget.classList.remove('hide');
-    els.query.value = clean;
+    els.query.value = opts.regex ? clean : escapeForQuery(clean);
     activeIdx = -1;
     recompute(false);
     // Mark the occurrence at/overlapping the user's current selection as active without moving scroll or focus
@@ -595,7 +856,7 @@
       const hitIdx = matches.findIndex((m) => anchorOffset >= m.start && anchorOffset <= m.end);
       if (hitIdx >= 0) {
         activeIdx = hitIdx;
-        if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx);
+        if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx, null);
         updateCountUi();
       }
     } else if (isRichMode() && matches.length) {
@@ -622,10 +883,13 @@
     matches = [];
     matchesTruncated = false;
     activeIdx = -1;
+    clearSelectionScope();
+    lastOpenCodeSelection = null;
+    lastOpenRichSelection = null;
     clearCssHighlights();
     clearTrackerHighlights();
     els.widget.classList.add('hide');
-    if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1);
+    if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
     if (hooks.onFocusEditor) hooks.onFocusEditor();
   }
 
@@ -634,12 +898,16 @@
     open,
     autoHighlightWord,
     close,
+    clearSelectionScope,
     recompute,
     navigate,
     unescapeEscapes,
+    escapeForQuery,
     getState() {
       return {
         isOpen,
+        inSelection: opts.inSelection,
+        scope: getActiveCodeScope(),
         matches: (isRichMode() || isTrackerMode()) ? [] : matches,
         activeIdx
       };

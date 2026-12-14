@@ -17,6 +17,7 @@
     </button>
 
     <div class="tabs-bar-wrap" id="tabs-bar-wrap">
+      <div class="tabs-pinned hide" id="tabs-pinned" role="tablist" aria-label="Pinned tabs"></div>
       <button type="button" class="tab-scroll-arrow hide" id="btn-tabs-left" title="Scroll Tabs Left" aria-label="Scroll Tabs Left"></button>
       <div class="tabs-scroll" id="tabs-scroll" role="tablist"></div>
       <button type="button" class="tab-scroll-arrow hide" id="btn-tabs-right" title="Scroll Tabs Right" aria-label="Scroll Tabs Right"></button>
@@ -172,12 +173,12 @@
           <div class="find-row">
             <button type="button" class="find-btn" id="find-toggle-replace" title="Toggle Replace (Ctrl+H)"></button>
             <div class="find-input-wrap">
-              <input type="text" class="find-input" id="find-query" placeholder="Find…" autocomplete="off">
+              <input type="text" class="find-input" id="find-query" placeholder="Find…" title="Supports \n (newline), \t (tab), \\n (literal \n)" autocomplete="off">
             </div>
             <button type="button" class="find-btn" id="find-case" title="Match Case">Aa</button>
             <button type="button" class="find-btn" id="find-word" title="Whole Word">ab</button>
             <button type="button" class="find-btn" id="find-regex" title="Regular Expression (supports \n, \t, $1 in Replace)">.*</button>
-            <button type="button" class="find-btn" id="find-escape" title="Escape Sequences (\n, \t, \r in Find & Replace)">\n</button>
+            <button type="button" class="find-btn" id="find-in-sel" title="Find & Replace in Selected Text Only (Eclipse-style)"></button>
             <span class="find-count" id="find-count"></span>
             <button type="button" class="find-btn" id="find-prev" title="Previous Match (Shift+Enter)"></button>
             <button type="button" class="find-btn" id="find-next" title="Next Match (Enter)"></button>
@@ -186,7 +187,7 @@
           <div class="find-row hide" id="find-replace-row">
             <span style="width:27px;flex-shrink:0"></span>
             <div class="find-input-wrap">
-              <input type="text" class="find-input" id="find-replace" placeholder="Replace with…" autocomplete="off">
+              <input type="text" class="find-input" id="find-replace" placeholder="Replace with…" title="Supports \n (newline), \t (tab), \\n (literal \n)" autocomplete="off">
             </div>
             <button type="button" class="find-btn action" id="find-rep-one">Replace</button>
             <button type="button" class="find-btn action" id="find-rep-all">All</button>
@@ -264,6 +265,7 @@
   <script src="renderer/ui.js"></script>
   <script src="renderer/ai.js"></script>
   <script src="renderer/diff.js"></script>
+  <script src="renderer/autocomplete.js"></script>
   <script src="renderer/app.js"></script>
 </body>
 </html>

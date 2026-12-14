@@ -141,6 +141,22 @@ button {
   gap: 2px;
 }
 
+.tabs-pinned {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding-top: 5px;
+  padding-right: 4px;
+  margin-right: 2px;
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.tabs-pinned.no-unpinned {
+  border-right: none;
+  padding-right: 0;
+  margin-right: 0;
+}
+
 .tab-scroll-arrow {
   align-self: center;
   width: 22px;
@@ -697,8 +713,78 @@ button {
 
 .sidebar-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 6px;
+}
+.sidebar-body.sb-tabs-mode {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.sb-pinned-section {
+  flex-shrink: 0;
+  max-height: 46%;
+  overflow-y: auto;
+  padding: 6px 6px 5px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+.sb-section-hdr {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+}
+.sb-section-hdr svg {
+  width: 10px;
+  height: 10px;
+  color: var(--accent);
+}
+.sb-unpinned-section {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+.sb-item-pin {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.sb-item:hover .sb-item-pin {
+  opacity: 0.68;
+}
+.sb-item-pin.pinned {
+  opacity: 1 !important;
+  color: var(--accent);
+}
+.sb-item-pin:hover {
+  opacity: 1 !important;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.sb-item-pin svg {
+  width: 12px;
+  height: 12px;
+  display: block;
 }
 
 .sb-item {
@@ -858,6 +944,7 @@ button {
   min-height: 0;
   position: relative;
   background: var(--bg-editor);
+  user-select: text;
 }
 
 /* Line Numbers Gutter */
@@ -906,6 +993,7 @@ button {
   min-height: 0;
   overflow: hidden;
   background: var(--bg-editor);
+  user-select: text;
 }
 
 /* Active line indicator behind code textarea */
@@ -916,6 +1004,7 @@ button {
   height: var(--lh-px);
   background: var(--bg-active-line);
   pointer-events: none;
+  user-select: none;
   z-index: 0;
   display: none;
 }
@@ -962,6 +1051,7 @@ button {
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
+  user-select: none;
   color: var(--fg-editor);
   display: none;
 }
@@ -1045,7 +1135,12 @@ button {
   font-style: normal;
 }
 
-/* Find Match Highlights in Code Overlay */
+/* Find Match & In-Selection Scope Highlights in Code Overlay */
+.fsel-scope {
+  background: rgba(99, 102, 241, 0.14);
+  border-radius: 2px;
+  color: inherit;
+}
 .fm-hit {
   background: var(--find-hit-bg);
   box-shadow: 0 0 0 1px var(--find-hit-border);
@@ -1073,6 +1168,10 @@ button {
 }
 
 /* Native CSS Custom Highlights for Rich Text Find */
+::highlight(glyph-find-scope) {
+  background-color: rgba(99, 102, 241, 0.16);
+  color: inherit;
+}
 ::highlight(glyph-find) {
   background-color: rgba(250, 204, 21, 0.42);
   color: inherit;
@@ -4477,4 +4576,115 @@ body.zen-mode .statusbar {
   color: var(--success);
   background: var(--success-soft);
   font-weight: 600;
+}
+
+/* ==========================================================================
+   Auto-Suggest Popup (Words, SQL, Terminal & Java)
+   ========================================================================== */
+.ac-popup {
+  position: fixed;
+  z-index: 95;
+  min-width: 210px;
+  max-width: 340px;
+  max-height: 248px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: var(--shadow-lg);
+  padding: 4px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  user-select: none;
+}
+.ac-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--fg-primary);
+  transition: background-color 0.08s ease;
+}
+.ac-item:hover {
+  background: var(--bg-hover);
+}
+.ac-item.active {
+  background: var(--accent-soft);
+  color: var(--fg-primary);
+}
+.ac-kind {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1.5px 4.5px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+  min-width: 34px;
+  text-align: center;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.ac-kind.kw   { color: var(--syn-kw, #c678dd); border-color: rgba(198, 120, 221, 0.35); }
+.ac-kind.fn   { color: var(--syn-fn, #61afef); border-color: rgba(97, 175, 239, 0.35); }
+.ac-kind.type { color: var(--syn-type, #e5c07b); border-color: rgba(229, 192, 123, 0.35); }
+.ac-kind.cmd  { color: var(--syn-fn, #61afef); border-color: rgba(97, 175, 239, 0.35); }
+.ac-kind.flag { color: var(--syn-flag, #56b6c2); border-color: rgba(86, 182, 194, 0.35); }
+.ac-kind.ann  { color: var(--syn-ann, #d19a66); border-color: rgba(209, 154, 102, 0.35); }
+.ac-kind.snip { color: var(--accent); border-color: rgba(139, 123, 255, 0.35); }
+.ac-kind.word { color: var(--fg-muted); }
+.ac-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.ac-match {
+  color: var(--accent);
+  font-weight: 700;
+}
+.ac-hint {
+  font-size: 10px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.ac-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 2px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+.setting-sub-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  margin-top: -4px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  transition: opacity 0.14s ease;
+}
+.setting-sub-group.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.setting-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--fg-secondary);
 }

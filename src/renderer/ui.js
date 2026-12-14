@@ -492,6 +492,43 @@
             </span>
           </label>
           <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Auto-Suggest (Words, SQL, Terminal &amp; Java)</div><div class="setting-desc">Show live completion popup while typing (also press Ctrl+Space anytime)</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-autosuggest" ${state.autoSuggest !== false ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <div class="setting-sub-group${state.autoSuggest === false ? ' disabled' : ''}" id="set-ac-subs">
+            <label class="setting-sub-row">
+              <span>Document Words</span>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-ac-words" ${state.autoSuggestWords !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-sub-row">
+              <span>SQL Syntax</span>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-ac-sql" ${state.autoSuggestSql !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-sub-row">
+              <span>Terminal Syntax</span>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-ac-terminal" ${state.autoSuggestTerminal !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-sub-row">
+              <span>Java Syntax</span>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-ac-java" ${state.autoSuggestJava !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+          </div>
+          <label class="setting-row" style="cursor:pointer">
             <div><div class="setting-label">Auto-Find & Highlight Selected Word</div><div class="setting-desc">Automatically open Find and highlight all occurrences whenever you select a word (off by default)</div></div>
             <span class="toggle-switch">
               <input type="checkbox" id="set-autofind" ${state.autoFindOnSelect ? 'checked' : ''}>
@@ -624,6 +661,16 @@
         el.querySelector('#set-wrap').addEventListener('change', (e) => callbacks.setWordWrap(e.target.checked));
         el.querySelector('#set-ln').addEventListener('change', (e) => callbacks.setLineNumbers(e.target.checked));
         el.querySelector('#set-spell').addEventListener('change', (e) => callbacks.setSpellCheck && callbacks.setSpellCheck(e.target.checked));
+        const acSubWrap = el.querySelector('#set-ac-subs');
+        el.querySelector('#set-autosuggest')?.addEventListener('change', (e) => {
+          const on = e.target.checked;
+          if (acSubWrap) acSubWrap.classList.toggle('disabled', !on);
+          if (callbacks.setAutoSuggest) callbacks.setAutoSuggest('enabled', on);
+        });
+        el.querySelector('#set-ac-words')?.addEventListener('change', (e) => callbacks.setAutoSuggest && callbacks.setAutoSuggest('words', e.target.checked));
+        el.querySelector('#set-ac-sql')?.addEventListener('change', (e) => callbacks.setAutoSuggest && callbacks.setAutoSuggest('sql', e.target.checked));
+        el.querySelector('#set-ac-terminal')?.addEventListener('change', (e) => callbacks.setAutoSuggest && callbacks.setAutoSuggest('terminal', e.target.checked));
+        el.querySelector('#set-ac-java')?.addEventListener('change', (e) => callbacks.setAutoSuggest && callbacks.setAutoSuggest('java', e.target.checked));
         el.querySelector('#set-autofind')?.addEventListener('change', (e) => callbacks.setAutoFindOnSelect && callbacks.setAutoFindOnSelect(e.target.checked));
         el.querySelector('#set-multisel')?.addEventListener('change', (e) => callbacks.setMultiWordSelect && callbacks.setMultiWordSelect(e.target.checked));
         el.querySelector('#set-ac').addEventListener('change', (e) => callbacks.setAutoClose(e.target.checked));

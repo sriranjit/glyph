@@ -12,6 +12,9 @@
   let pendingCustomTypingColor = '';
   let draggingPollOpt = null;
   let isTripleClickRt = false;
+  let rtMouseDownX = 0;
+  let rtMouseDownY = 0;
+  let isRtPointerDragging = false;
   let rtLineSelAnchorIdx = -1;
   let rtLineSelFocusIdx = -1;
   let richMultiRanges = [];
@@ -854,6 +857,9 @@
 
     // Issue 10: Triple-click in Rich Text selects only that block's text (no trailing newline / next block bleed)
     rt.addEventListener('mousedown', (e) => {
+      rtMouseDownX = e.clientX;
+      rtMouseDownY = e.clientY;
+      isRtPointerDragging = e.button === 0;
       // Keep focused table cell intact when clicking table toolbar buttons (- Row / - Col / + Row / + Col)
       if (e.target.closest('[data-tbl-act]')) {
         e.preventDefault();
@@ -878,7 +884,7 @@
       }
       pendingRtMultiAdd = false;
       if (richMultiRanges.length) clearMultiSelections();
-      isTripleClickRt = e.detail === 3;
+      isTripleClickRt = e.detail === 3 && e.button === 0;
       // Enable option drag ONLY when grabbing the drag handle (so inline text selection inside options never conflicts!)
       const grip = e.target.closest('.rt-poll-drag');
       if (grip) {
@@ -887,11 +893,21 @@
       }
     });
 
-    rt.addEventListener('mouseup', (e) => {
+    const finalizeRtPointerUp = (e) => {
+      // Remove any leftover draggable="true" on poll options when pointer is released without dragging
+      if (rt && !draggingPollOpt) {
+        rt.querySelectorAll('.rt-poll-option[draggable="true"]').forEach((opt) => {
+          opt.removeAttribute('draggable');
+        });
+      }
+      if (!isRtPointerDragging && !pendingRtMultiAdd && !isTripleClickRt) return;
+      isRtPointerDragging = false;
+      const moved = e ? Math.hypot((e.clientX || 0) - rtMouseDownX, (e.clientY || 0) - rtMouseDownY) : 999;
+
       if (pendingRtMultiAdd) {
         pendingRtMultiAdd = false;
         const sel = global.getSelection();
-        if (sel && sel.rangeCount && rt.contains(sel.anchorNode)) {
+        if (sel && sel.rangeCount && rt && rt.contains(sel.anchorNode)) {
           const r = sel.getRangeAt(0);
           if (!r.collapsed) {
             addOrToggleRichMultiRange(r, true);
@@ -907,10 +923,10 @@
         }
         return;
       }
-      if (e.detail === 3 || isTripleClickRt) {
+      if ((e && e.detail === 3 && moved < 5) || (isTripleClickRt && moved < 5)) {
         isTripleClickRt = false;
         const sel = global.getSelection();
-        if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+        if (sel && sel.rangeCount && !sel.isCollapsed && rt && rt.contains(sel.anchorNode)) {
           const range = sel.getRangeAt(0);
           // If Chromium extended range to offset 0 of the NEXT block, pull end back to the start block!
           const startBlock = findDirectBlockInRt(range.startContainer);
@@ -928,6 +944,19 @@
             lastRange = r.cloneRange();
           }
         }
+      } else {
+        isTripleClickRt = false;
+      }
+    };
+
+    // Always clean up Rich Text drag / triple-click / poll-draggable flags even if mouse releases outside #rt!
+    global.addEventListener('mouseup', finalizeRtPointerUp);
+    global.addEventListener('blur', () => {
+      isRtPointerDragging = false;
+      isTripleClickRt = false;
+      pendingRtMultiAdd = false;
+      if (rt && !draggingPollOpt) {
+        rt.querySelectorAll('.rt-poll-option[draggable="true"]').forEach((opt) => opt.removeAttribute('draggable'));
       }
     });
 
@@ -1727,6 +1756,14 @@
   }
 
   function onKeyDown(e) {
+    // After Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z native Undo/Redo in Rich Text, scroll caret cleanly into view!
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') {
+        requestAnimationFrame(scrollCaretIntoView);
+      }
+    }
+
     // Clear Rich Text multi-word selections on Escape; delete all on Backspace/Delete
     if (richMultiRanges.length) {
       if (e.key === 'Escape') {
@@ -2418,6 +2455,33 @@
     nextPastePlain = true;
   }
 
+  function scrollCaretIntoView() {
+    if (!rt) return;
+    try {
+      const sel = global.getSelection();
+      if (!sel || !sel.rangeCount || !rt.contains(sel.anchorNode)) return;
+      const range = sel.getRangeAt(0);
+      let rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        const el = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        if (el && rt.contains(el)) rect = el.getBoundingClientRect();
+      }
+      if (!rect || (rect.width === 0 && rect.height === 0)) return;
+      const rtRect = rt.getBoundingClientRect();
+      if (rect.top < rtRect.top + 28 || rect.bottom > rtRect.bottom - 28) {
+        const targetTop = rt.scrollTop + (rect.top - rtRect.top) - (rt.clientHeight - rect.height) / 2;
+        rt.scrollTop = Math.max(0, targetTop);
+      }
+    } catch {}
+  }
+
+  function getLastRange() {
+    if (lastRange && rt && rt.contains(lastRange.commonAncestorContainer)) {
+      return lastRange.cloneRange();
+    }
+    return null;
+  }
+
   function plainTextToHtml(plain) {
     return Glyph.Syntax.escHtml(plain || '').replace(/\r\n/g, '\n').replace(/\n/g, '<br>');
   }
@@ -2448,6 +2512,8 @@
     notifyFormatState,
     pastePlainNext,
     plainTextToHtml,
+    scrollCaretIntoView,
+    getLastRange,
     getMultiSelections,
     setMultiSelections,
     clearMultiSelections

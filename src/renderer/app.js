@@ -30,6 +30,11 @@
     wordWrap: true,
     lineNumbers: true,
     spellCheck: true,
+    autoSuggest: true,
+    autoSuggestWords: true,
+    autoSuggestSql: true,
+    autoSuggestTerminal: true,
+    autoSuggestJava: true,
     autoFindOnSelect: false,
     multiWordSelect: false,
     autoCheckUpdates: true,
@@ -65,6 +70,7 @@
       btnRecentBrand: $('#btn-recent-brand'),
       brandChev: $('#brand-chev'),
       tabsBarWrap: $('#tabs-bar-wrap'),
+      tabsPinned: $('#tabs-pinned'),
       btnTabsLeft: $('#btn-tabs-left'),
       tabsScroll: $('#tabs-scroll'),
       btnTabsRight: $('#btn-tabs-right'),
@@ -152,7 +158,7 @@
       findCase: $('#find-case'),
       findWord: $('#find-word'),
       findRegex: $('#find-regex'),
-      findEscape: $('#find-escape'),
+      findInSel: $('#find-in-sel'),
       findPrev: $('#find-prev'),
       findNext: $('#find-next'),
       findRepOne: $('#find-rep-one'),
@@ -416,6 +422,8 @@
     if (id === S.activeId) return;
     if (!S.tabs.some((t) => t.id === id)) return;
     captureCurrentTabCursor();
+    if (Glyph.Find && Glyph.Find.clearSelectionScope) Glyph.Find.clearSelectionScope();
+    if (Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
     S.activeId = id;
     renderAll();
     focusEditor();
@@ -520,7 +528,8 @@
   function startInlineRename(tabId) {
     const tab = S.tabs.find((t) => t.id === tabId);
     if (!tab) return;
-    const titleSpan = els.tabsScroll.querySelector(`.tab[data-id="${tabId}"] .tab-title`);
+    const container = els.tabsBarWrap || els.tabsScroll;
+    const titleSpan = container.querySelector(`.tab[data-id="${tabId}"] .tab-title`);
     if (!titleSpan) return;
 
     const inp = document.createElement('input');
@@ -549,26 +558,33 @@
   }
 
   /* ---------- Rendering Tabs ---------- */
+  function buildTabChipHtml(t) {
+    const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+    const active = t.id === S.activeId;
+    const dirty = !t.saved;
+    return `
+      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}${t.pinned ? ' pinned' : ''}" data-id="${t.id}" draggable="true" title="${esc(t.path || t.name)}">
+        ${t.pinned ? `<span class="tab-pin-icon" title="Pinned tab">${Glyph.Icons.pin}</span>` : ''}
+        <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+        <span class="tab-title">${esc(t.name)}</span>
+        <span class="tab-end">
+          ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
+          <button type="button" class="tab-close" data-close-id="${t.id}" title="Close">${Glyph.Icons.close}</button>
+        </span>
+      </div>
+    `;
+  }
+
   function renderTabs(scrollActive = false) {
-    const html = S.tabs
-      .map((t) => {
-        const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
-        const active = t.id === S.activeId;
-        const dirty = !t.saved;
-        return `
-          <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(t.path || t.name)}">
-            ${t.pinned ? `<span class="tab-pin-icon">${Glyph.Icons.pin}</span>` : ''}
-            <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
-            <span class="tab-title">${esc(t.name)}</span>
-            <span class="tab-end">
-              ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
-              <button type="button" class="tab-close" data-close-id="${t.id}" title="Close">${Glyph.Icons.close}</button>
-            </span>
-          </div>
-        `;
-      })
-      .join('');
-    els.tabsScroll.innerHTML = html;
+    const pinnedTabs = S.tabs.filter((t) => t.pinned);
+    const unpinnedTabs = S.tabs.filter((t) => !t.pinned);
+
+    if (els.tabsPinned) {
+      els.tabsPinned.innerHTML = pinnedTabs.map(buildTabChipHtml).join('');
+      els.tabsPinned.classList.toggle('hide', pinnedTabs.length === 0);
+      els.tabsPinned.classList.toggle('no-unpinned', unpinnedTabs.length === 0);
+    }
+    els.tabsScroll.innerHTML = (els.tabsPinned ? unpinnedTabs : S.tabs).map(buildTabChipHtml).join('');
 
     if (scrollActive) {
       requestAnimationFrame(() => {
@@ -806,28 +822,36 @@
     els.sidebarSearchWrap.classList.toggle('hide', S.sidebarTab !== 'tabs');
 
     if (S.sidebarTab === 'tabs') {
+      els.sidebarBody.classList.add('sb-tabs-mode');
       const q = (els.sidebarSearch.value || '').trim().toLowerCase();
       const list = S.tabs.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.path || '').toLowerCase().includes(q));
       if (!list.length) {
         els.sidebarBody.innerHTML = '<div class="sb-empty">No matching open tabs</div>';
         return;
       }
-      els.sidebarBody.innerHTML = list
-        .map((t) => {
-          const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
-          return `
-            <div class="sb-item${t.id === S.activeId ? ' active' : ''}" data-sb-tab="${t.id}">
-              <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
-              <span class="sb-item-text">
-                ${esc(t.name)}${!t.saved ? ' •' : ''}
-                ${t.path ? `<span class="sb-item-sub">${esc(t.path)}</span>` : ''}
-              </span>
-              <button type="button" class="sb-item-close" data-sb-close="${t.id}" title="Close ${esc(t.name)}" aria-label="Close ${esc(t.name)}">${Glyph.Icons.close}</button>
-            </div>
-          `;
-        })
-        .join('');
+      const buildSidebarTabRow = (t) => {
+        const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
+        return `
+          <div class="sb-item${t.id === S.activeId ? ' active' : ''}${t.pinned ? ' is-pinned' : ''}" data-sb-tab="${t.id}" title="${esc(t.path || t.name)}">
+            <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+            <span class="sb-item-text">
+              ${esc(t.name)}${!t.saved ? ' •' : ''}
+              ${t.path ? `<span class="sb-item-sub">${esc(t.path)}</span>` : ''}
+            </span>
+            <button type="button" class="sb-item-pin${t.pinned ? ' pinned' : ''}" data-sb-pin="${t.id}" title="${t.pinned ? 'Unpin' : 'Pin'} ${esc(t.name)}" aria-label="${t.pinned ? 'Unpin' : 'Pin'} ${esc(t.name)}">${Glyph.Icons.pin}</button>
+            <button type="button" class="sb-item-close" data-sb-close="${t.id}" title="Close ${esc(t.name)}" aria-label="Close ${esc(t.name)}">${Glyph.Icons.close}</button>
+          </div>
+        `;
+      };
+      const pinnedList = list.filter((t) => t.pinned);
+      const unpinnedList = list.filter((t) => !t.pinned);
+      const pinnedHtml = pinnedList.length
+        ? `<div class="sb-pinned-section" id="sb-pinned-section"><div class="sb-section-hdr">${Glyph.Icons.pin}<span>Pinned (${pinnedList.length})</span></div>${pinnedList.map(buildSidebarTabRow).join('')}</div>`
+        : '';
+      const unpinnedHtml = `<div class="sb-unpinned-section" id="sb-unpinned-section">${unpinnedList.map(buildSidebarTabRow).join('')}</div>`;
+      els.sidebarBody.innerHTML = pinnedHtml + unpinnedHtml;
     } else if (S.sidebarTab === 'outline') {
+      els.sidebarBody.classList.remove('sb-tabs-mode');
       const t = curTab();
       const items = t ? Glyph.Syntax.extractOutline(t.type, t.content, els.rt) : [];
       if (!items.length) {
@@ -846,6 +870,7 @@
         })
         .join('');
     } else if (S.sidebarTab === 'recent') {
+      els.sidebarBody.classList.remove('sb-tabs-mode');
       if (!S.recentFiles.length) {
         els.sidebarBody.innerHTML = '<div class="sb-empty">No recent files yet.<br>Open or save a file to see it here.</div>';
         return;
@@ -1165,7 +1190,7 @@
       scheduleMarkdownPreview(t.content);
     }
     if (t.type !== 'text' && t.type !== 'tracker') {
-      Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, false);
+      Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, false, findState.scope);
     }
     if (findState.isOpen) {
       clearTimeout(findRecomputeTimer);
@@ -1518,6 +1543,7 @@
 
     t.type = newType;
     t.saved = false;
+    if (Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
     renderAll();
     Glyph.Storage.scheduleDraft(t, S);
     focusEditor();
@@ -1949,7 +1975,7 @@
               if (global.api && global.api.editAction) global.api.editAction('undo');
               else document.execCommand('undo');
             } else if (isTracker()) Glyph.Tracker.undo();
-            else if (isRich()) { focusEditor(); document.execCommand('undo'); }
+            else if (isRich()) { focusEditor(); document.execCommand('undo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
             else Glyph.CodeEditor.undo();
             return;
           }
@@ -1959,7 +1985,7 @@
               if (global.api && global.api.editAction) global.api.editAction('redo');
               else document.execCommand('redo');
             } else if (isTracker()) Glyph.Tracker.redo();
-            else if (isRich()) { focusEditor(); document.execCommand('redo'); }
+            else if (isRich()) { focusEditor(); document.execCommand('redo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
             else Glyph.CodeEditor.redo();
             return;
           }
@@ -2649,6 +2675,7 @@
       { category: 'View', label: 'Toggle Word Wrap', shortcut: scLabel('view.wordWrap'), run: () => setWordWrap(!S.wordWrap) },
       { category: 'View', label: 'Toggle Line Numbers', run: () => setLineNumbers(!S.lineNumbers) },
       { category: 'View', label: 'Toggle Spell Checker', keywords: 'spelling dictionary grammar', run: () => setSpellCheck(!(S.spellCheck !== false)) },
+      { category: 'View', label: 'Toggle Auto-Suggest (Words, SQL, Terminal, Java)', keywords: 'autocomplete suggest intellisense sql java terminal words', run: () => setAutoSuggest('enabled', !(S.autoSuggest !== false)) },
       { category: 'View', label: 'Markdown View: Source Only', run: () => setMdView('source') },
       { category: 'View', label: 'Markdown View: Split (Source + Preview)', run: () => setMdView('split') },
       { category: 'View', label: 'Markdown View: Preview Only', run: () => setMdView('preview') },
@@ -2736,6 +2763,25 @@
     Glyph.Storage.scheduleMeta(S);
   }
 
+  function setAutoSuggest(key, on) {
+    const val = Boolean(on);
+    if (key === 'enabled' || typeof key === 'boolean') {
+      const flag = typeof key === 'boolean' ? key : val;
+      S.autoSuggest = flag;
+      if (!flag && Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
+      Glyph.UI.toast(`Auto-Suggest ${flag ? 'enabled' : 'disabled'}`, 'info');
+    } else if (key === 'words') {
+      S.autoSuggestWords = val;
+    } else if (key === 'sql') {
+      S.autoSuggestSql = val;
+    } else if (key === 'terminal') {
+      S.autoSuggestTerminal = val;
+    } else if (key === 'java') {
+      S.autoSuggestJava = val;
+    }
+    Glyph.Storage.scheduleMeta(S);
+  }
+
   function setAutoFindOnSelect(on) {
     S.autoFindOnSelect = Boolean(on);
     Glyph.Storage.scheduleMeta(S);
@@ -2801,7 +2847,7 @@
     const t = curTab();
     if (t && t.type !== 'text' && t.type !== 'tracker') {
       const findState = Glyph.Find.getState();
-      Glyph.CodeEditor.paintNow(t.type, findState.matches, findState.activeIdx, true);
+      Glyph.CodeEditor.paintNow(t.type, findState.matches, findState.activeIdx, true, findState.scope);
     }
     Glyph.Storage.scheduleMeta(S);
   }
@@ -2870,6 +2916,7 @@
       setWordWrap,
       setLineNumbers,
       setSpellCheck,
+      setAutoSuggest,
       setAutoFindOnSelect,
       setMultiWordSelect,
       setAutoClose(on) {
@@ -3034,38 +3081,87 @@
       });
     });
 
-    els.tabsScroll.addEventListener('click', (e) => {
-      const closeBtn = e.target.closest('[data-close-id]');
-      if (closeBtn) {
-        e.stopPropagation();
-        closeTabById(closeBtn.dataset.closeId);
-        return;
-      }
-      const tabEl = e.target.closest('.tab');
-      if (tabEl) switchTab(tabEl.dataset.id);
-    });
-
-    els.tabsScroll.addEventListener('auxclick', (e) => {
-      if (e.button === 1) {
-        const tabEl = e.target.closest('.tab');
-        if (tabEl) {
-          e.preventDefault();
-          closeTabById(tabEl.dataset.id);
+    const tabContainers = [els.tabsPinned, els.tabsScroll].filter(Boolean);
+    tabContainers.forEach((container) => {
+      container.addEventListener('click', (e) => {
+        const closeBtn = e.target.closest('[data-close-id]');
+        if (closeBtn) {
+          e.stopPropagation();
+          closeTabById(closeBtn.dataset.closeId);
+          return;
         }
-      }
-    });
+        const tabEl = e.target.closest('.tab');
+        if (tabEl) switchTab(tabEl.dataset.id);
+      });
 
-    els.tabsScroll.addEventListener('dblclick', (e) => {
-      const tabEl = e.target.closest('.tab');
-      if (tabEl) startInlineRename(tabEl.dataset.id);
-      else createTab();
-    });
+      container.addEventListener('auxclick', (e) => {
+        if (e.button === 1) {
+          const tabEl = e.target.closest('.tab');
+          if (tabEl) {
+            e.preventDefault();
+            closeTabById(tabEl.dataset.id);
+          }
+        }
+      });
 
-    els.tabsScroll.addEventListener('contextmenu', (e) => {
-      const tabEl = e.target.closest('.tab');
-      if (!tabEl) return;
-      e.preventDefault();
-      showTabContextMenu(tabEl.dataset.id, e.clientX, e.clientY);
+      container.addEventListener('dblclick', (e) => {
+        const tabEl = e.target.closest('.tab');
+        if (tabEl) startInlineRename(tabEl.dataset.id);
+        else if (container === els.tabsScroll) createTab();
+      });
+
+      container.addEventListener('contextmenu', (e) => {
+        const tabEl = e.target.closest('.tab');
+        if (!tabEl) return;
+        e.preventDefault();
+        showTabContextMenu(tabEl.dataset.id, e.clientX, e.clientY);
+      });
+
+      container.addEventListener('dragstart', (e) => {
+        const tabEl = e.target.closest('.tab');
+        if (!tabEl) return;
+        draggingTabId = tabEl.dataset.id;
+        tabEl.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/glyph-tab', draggingTabId);
+      });
+
+      container.addEventListener('dragover', (e) => {
+        if (!draggingTabId) return;
+        const tabEl = e.target.closest('.tab');
+        if (!tabEl || tabEl.dataset.id === draggingTabId) return;
+        const draggedTab = S.tabs.find((t) => t.id === draggingTabId);
+        const targetTab = S.tabs.find((t) => t.id === tabEl.dataset.id);
+        if (!draggedTab || !targetTab || Boolean(draggedTab.pinned) !== Boolean(targetTab.pinned)) return;
+        e.preventDefault();
+        (els.tabsBarWrap || container).querySelectorAll('.tab').forEach((t) => t.classList.remove('drag-over-left', 'drag-over-right'));
+        const r = tabEl.getBoundingClientRect();
+        tabEl.classList.add(e.clientX < r.left + r.width / 2 ? 'drag-over-left' : 'drag-over-right');
+      });
+
+      container.addEventListener('drop', (e) => {
+        if (!draggingTabId) return;
+        e.preventDefault();
+        const targetEl = e.target.closest('.tab');
+        if (!targetEl || targetEl.dataset.id === draggingTabId) return;
+        const fromIdx = S.tabs.findIndex((t) => t.id === draggingTabId);
+        let toIdx = S.tabs.findIndex((t) => t.id === targetEl.dataset.id);
+        if (fromIdx < 0 || toIdx < 0) return;
+        if (Boolean(S.tabs[fromIdx].pinned) !== Boolean(S.tabs[toIdx].pinned)) return;
+        const r = targetEl.getBoundingClientRect();
+        const after = e.clientX >= r.left + r.width / 2;
+        const [moved] = S.tabs.splice(fromIdx, 1);
+        toIdx = S.tabs.findIndex((t) => t.id === targetEl.dataset.id);
+        S.tabs.splice(after ? toIdx + 1 : toIdx, 0, moved);
+        renderTabs();
+        renderSidebar();
+        Glyph.Storage.scheduleMeta(S);
+      });
+
+      container.addEventListener('dragend', () => {
+        draggingTabId = null;
+        (els.tabsBarWrap || container).querySelectorAll('.tab').forEach((t) => t.classList.remove('dragging', 'drag-over-left', 'drag-over-right'));
+      });
     });
 
     els.tabsScroll.addEventListener(
@@ -3105,56 +3201,17 @@
       syncResponsiveToolbar();
     });
 
-    els.tabsScroll.addEventListener('dragstart', (e) => {
-      const tabEl = e.target.closest('.tab');
-      if (!tabEl) return;
-      draggingTabId = tabEl.dataset.id;
-      tabEl.classList.add('dragging');
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/glyph-tab', draggingTabId);
-    });
-    els.tabsScroll.addEventListener('dragover', (e) => {
-      if (!draggingTabId) return;
-      const tabEl = e.target.closest('.tab');
-      if (!tabEl || tabEl.dataset.id === draggingTabId) return;
-      e.preventDefault();
-      els.tabsScroll.querySelectorAll('.tab').forEach((t) => t.classList.remove('drag-over-left', 'drag-over-right'));
-      const r = tabEl.getBoundingClientRect();
-      tabEl.classList.add(e.clientX < r.left + r.width / 2 ? 'drag-over-left' : 'drag-over-right');
-    });
-    els.tabsScroll.addEventListener('drop', (e) => {
-      if (!draggingTabId) return;
-      e.preventDefault();
-      const targetEl = e.target.closest('.tab');
-      if (!targetEl || targetEl.dataset.id === draggingTabId) return;
-      const fromIdx = S.tabs.findIndex((t) => t.id === draggingTabId);
-      let toIdx = S.tabs.findIndex((t) => t.id === targetEl.dataset.id);
-      if (fromIdx < 0 || toIdx < 0) return;
-      const r = targetEl.getBoundingClientRect();
-      const after = e.clientX >= r.left + r.width / 2;
-      const [moved] = S.tabs.splice(fromIdx, 1);
-      toIdx = S.tabs.findIndex((t) => t.id === targetEl.dataset.id);
-      S.tabs.splice(after ? toIdx + 1 : toIdx, 0, moved);
-      renderTabs();
-      renderSidebar();
-      Glyph.Storage.scheduleMeta(S);
-    });
-    els.tabsScroll.addEventListener('dragend', () => {
-      draggingTabId = null;
-      els.tabsScroll.querySelectorAll('.tab').forEach((t) => t.classList.remove('dragging', 'drag-over-left', 'drag-over-right'));
-    });
-
     els.btnOpen.addEventListener('click', openFilesDialog);
     els.btnSave.addEventListener('click', () => saveTab());
     els.btnSaveAs.addEventListener('click', () => saveTabAs());
     els.btnUndo.addEventListener('click', () => {
       if (isTracker()) Glyph.Tracker.undo();
-      else if (isRich()) { focusEditor(); document.execCommand('undo'); }
+      else if (isRich()) { focusEditor(); document.execCommand('undo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
       else Glyph.CodeEditor.undo();
     });
     els.btnRedo.addEventListener('click', () => {
       if (isTracker()) Glyph.Tracker.redo();
-      else if (isRich()) { focusEditor(); document.execCommand('redo'); }
+      else if (isRich()) { focusEditor(); document.execCommand('redo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
       else Glyph.CodeEditor.redo();
     });
     els.selType.addEventListener('change', (e) => changeTabType(e.target.value));
@@ -3354,6 +3411,12 @@
     });
     els.sidebarSearch.addEventListener('input', renderSidebar);
     els.sidebarBody.addEventListener('click', (e) => {
+      const pinBtn = e.target.closest('[data-sb-pin]');
+      if (pinBtn) {
+        e.stopPropagation();
+        togglePinTab(pinBtn.dataset.sbPin);
+        return;
+      }
       const closeBtn = e.target.closest('[data-sb-close]');
       if (closeBtn) {
         e.stopPropagation();
@@ -3386,6 +3449,13 @@
       }
     });
 
+    els.sidebarBody.addEventListener('contextmenu', (e) => {
+      const tabItem = e.target.closest('[data-sb-tab]');
+      if (!tabItem) return;
+      e.preventDefault();
+      showTabContextMenu(tabItem.dataset.sbTab, e.clientX, e.clientY);
+    });
+
     els.bannerActions.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-bact]');
       if (!btn) return;
@@ -3415,6 +3485,8 @@
     // Editor input & cursor listeners (lightweight cursor-only updates on navigation!)
     els.ed.addEventListener('input', handleContentEdited);
     els.rt.addEventListener('input', handleContentEdited);
+    els.ed.addEventListener('mousedown', () => clearTimeout(autoFindSelTimer));
+    els.rt.addEventListener('mousedown', () => clearTimeout(autoFindSelTimer));
     els.ed.addEventListener('keyup', (e) => { updateCursorPosOnly(); if (e.shiftKey) maybeAutoFindSelectedWord(e); });
     els.ed.addEventListener('click', updateCursorPosOnly);
     els.ed.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
@@ -3555,18 +3627,21 @@
       Glyph.Storage.scheduleMeta(S);
     });
 
-    // Drag-and-drop OS files
+    // Drag-and-drop OS files (strictly ignore internal tab, poll-option, or text selection drags!)
     let dragDepth = 0;
+    const isOsFileDrag = (e) => {
+      if (draggingTabId || !e.dataTransfer || !e.dataTransfer.types) return false;
+      const types = [...e.dataTransfer.types];
+      return types.includes('Files') && !types.includes('text/glyph-tab') && !types.includes('text/glyph-poll-opt');
+    };
     document.addEventListener('dragenter', (e) => {
-      if (draggingTabId) return;
-      if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) {
+      if (isOsFileDrag(e)) {
         dragDepth++;
         els.dropOverlay.classList.remove('hide');
       }
     });
     document.addEventListener('dragover', (e) => {
-      if (draggingTabId) return;
-      if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault();
+      if (isOsFileDrag(e)) e.preventDefault();
     });
     document.addEventListener('dragleave', () => {
       if (dragDepth > 0) {
@@ -3575,7 +3650,11 @@
       }
     });
     document.addEventListener('drop', async (e) => {
-      if (draggingTabId) return;
+      if (!isOsFileDrag(e)) {
+        dragDepth = 0;
+        els.dropOverlay.classList.add('hide');
+        return;
+      }
       dragDepth = 0;
       els.dropOverlay.classList.add('hide');
       if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
@@ -3691,7 +3770,7 @@
     // Fallback contextmenu handler when running in plain browser or tests without Electron preload IPC
     document.addEventListener('contextmenu', (e) => {
       if (global.api && global.api.isElectron && global.api.onContextMenu) return;
-      if (e.target.closest('.tabs-scroll')) return;
+      if (e.target.closest('.tabs-bar-wrap')) return;
       const inEditable = Boolean(e.target.closest('#ed, #rt') || (e.target.tagName === 'INPUT' && !['checkbox', 'radio', 'color', 'date'].includes(e.target.type)));
       const inPreview = Boolean(e.target.closest('#pv'));
       if (!inEditable && !inPreview) return;
@@ -3756,6 +3835,7 @@
     els.findNext.innerHTML = Glyph.Icons.chevDown;
     els.findClose.innerHTML = Glyph.Icons.close;
     els.findToggleReplace.innerHTML = Glyph.Icons.chevRight;
+    if (els.findInSel) els.findInSel.innerHTML = Glyph.Icons.inSelection;
 
     Glyph.CodeEditor.init(
       {
@@ -3796,6 +3876,26 @@
       onEdit: handleTrackerEdited
     });
 
+    if (Glyph.AutoComplete && Glyph.AutoComplete.init) {
+      Glyph.AutoComplete.init(
+        { ed: els.ed, rt: els.rt },
+        {
+          getType: () => (curTab() ? curTab().type : 'plain'),
+          getTabId: () => S.activeId || 'default',
+          isRich,
+          isTracker,
+          getConfig: () => ({
+            enabled: S.autoSuggest !== false,
+            words: S.autoSuggestWords !== false,
+            sql: S.autoSuggestSql !== false,
+            terminal: S.autoSuggestTerminal !== false,
+            java: S.autoSuggestJava !== false
+          }),
+          onRichAccepted: handleContentEdited
+        }
+      );
+    }
+
     Glyph.Find.init(
       {
         widget: els.findWidget,
@@ -3807,7 +3907,7 @@
         btnCase: els.findCase,
         btnWord: els.findWord,
         btnRegex: els.findRegex,
-        btnEscape: els.findEscape,
+        btnInSel: els.findInSel,
         btnPrev: els.findPrev,
         btnNext: els.findNext,
         btnRepOne: els.findRepOne,
@@ -3820,10 +3920,10 @@
         getRichEl: () => els.rt,
         getTrackerEl: () => els.trk,
         getCodeEl: () => els.ed,
-        onVisualUpdate: (hits, curIdx) => {
+        onVisualUpdate: (hits, curIdx, scope) => {
           const t = curTab();
           if (t && t.type !== 'text' && t.type !== 'tracker') {
-            Glyph.CodeEditor.paint(t.type, hits, curIdx, true);
+            Glyph.CodeEditor.paint(t.type, hits, curIdx, true, scope || null);
           }
         },
         onRichEdited: handleContentEdited,
@@ -3942,6 +4042,7 @@
     createTab,
     createTrackerTab,
     switchTab,
+    togglePinTab,
     closeTabById,
     closeOtherTabs,
     reopenClosedTab,
@@ -3951,6 +4052,7 @@
     setAppTheme,
     setWordWrap,
     setSpellCheck,
+    setAutoSuggest,
     setAutoFindOnSelect,
     setMultiWordSelect,
     syncResponsiveToolbar,
