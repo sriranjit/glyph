@@ -4,7 +4,7 @@
   const Glyph = (global.Glyph = global.Glyph || {});
 
   /* ========================================================================
-     Curated Syntax Dictionaries (SQL, Terminal/Shell, Java)
+     Curated Syntax Dictionaries (SQL, Terminal/Shell, Java) — Popup Mode
      ======================================================================== */
   const mkList = (items, kind, hint) => items.map((label) => ({ label, kind, hint: hint || '' }));
 
@@ -126,35 +126,47 @@
   ];
 
   const MAX_POPUP_ITEMS = 10;
-  const WORD_WINDOW_HALF = 32000; // 64 KB window around caret -> < 0.8ms even on 60,000+ line files!
+  const FULL_SCAN_MAX_CHARS = 150000;
+  const WORD_WINDOW_HALF = 32000; // 64 KB window around caret for > 150 KB huge files!
+  const HUGE_LAYOUT_GUARD_CHARS = 400000;
 
   let ed = null;
   let rt = null;
   let hooks = {};
+
+  // Popup state (SQL, Terminal, Java syntax ONLY)
   let popupEl = null;
   let isOpen = false;
   let items = [];
   let activeIdx = 0;
-  let activeSurface = null; // 'code' | 'rich'
-  let activeReplaceRange = null; // code: { start, end }, rich: { node, start, end }
-  let lastTypingTs = 0;
+  let activeReplaceRange = null;
 
-  // Bounded document-word cache (avoids re-scanning on every consecutive keystroke!)
-  let wordCacheKey = '';
-  let wordCacheMap = new Map();
+  // Inline gray ghost-text state (Document Words ONLY — NO popup!)
+  let ghostEl = null;
+  let ghostVisible = false;
+  let ghostSuffix = '';
+  let ghostFullWord = '';
+  let ghostSurface = null; // 'code' | 'rich'
+  let ghostRange = null;   // code: { pos }, rich: { node, offset }
+  let cachedEdFontCss = null;
+
+  let lastTypingTs = 0;
 
   function getConfig() {
     const cfg = typeof hooks.getConfig === 'function' ? hooks.getConfig() : null;
-    if (!cfg) return { enabled: true, words: true, sql: true, terminal: true, java: true };
+    if (!cfg) return { enabled: true, words: false, sql: true, terminal: true, java: true };
     return {
       enabled: cfg.enabled !== false,
-      words: cfg.words !== false,
+      words: cfg.words === true,
       sql: cfg.sql !== false,
       terminal: cfg.terminal !== false,
       java: cfg.java !== false
     };
   }
 
+  /* ========================================================================
+     1. Popup UI (Syntax Auto-Suggest: SQL, Terminal, Java)
+     ======================================================================== */
   function ensurePopup() {
     if (popupEl) return popupEl;
     popupEl = document.createElement('div');
@@ -162,7 +174,6 @@
     popupEl.id = 'ac-popup';
     popupEl.setAttribute('role', 'listbox');
     popupEl.addEventListener('mousedown', (e) => {
-      // Never steal focus from the editor when clicking a suggestion!
       e.preventDefault();
       const row = e.target.closest('.ac-item');
       if (!row) return;
@@ -173,12 +184,11 @@
     return popupEl;
   }
 
-  function hide() {
+  function hidePopup() {
     if (!isOpen && (!popupEl || popupEl.classList.contains('hide'))) return;
     isOpen = false;
     items = [];
     activeIdx = 0;
-    activeSurface = null;
     activeReplaceRange = null;
     if (popupEl) {
       popupEl.classList.add('hide');
@@ -186,40 +196,201 @@
     }
   }
 
-  /** Extract unique words & counts from a bounded 64 KB window around caret (huge-file safe!) */
-  function getDocumentWords(text, caretPos, currentWordStart, currentWordEnd) {
-    if (!text) return [];
-    const tabId = typeof hooks.getTabId === 'function' ? hooks.getTabId() : 'default';
-    const winStart = Math.max(0, caretPos - WORD_WINDOW_HALF);
-    const winEnd = Math.min(text.length, caretPos + WORD_WINDOW_HALF);
-    const bucket = Math.floor(caretPos / 4096);
-    const cacheKey = `${tabId}:${text.length}:${bucket}`;
-
-    let counts = wordCacheMap;
-    if (cacheKey !== wordCacheKey) {
-      counts = new Map();
-      const slice = (winStart === 0 && winEnd === text.length) ? text : text.slice(winStart, winEnd);
-      const re = /[A-Za-z_][A-Za-z0-9_-]{2,48}/g;
-      let m;
-      let scanned = 0;
-      while ((m = re.exec(slice)) !== null && scanned++ < 6000) {
-        const w = m[0];
-        counts.set(w, (counts.get(w) || 0) + 1);
-      }
-      wordCacheKey = cacheKey;
-      wordCacheMap = counts;
-    }
-
-    const currentToken = text.slice(currentWordStart, currentWordEnd);
-    const out = [];
-    for (const [w, freq] of counts.entries()) {
-      // Do not suggest the exact word being typed unless it appears elsewhere in the document!
-      if (w === currentToken && freq <= 1) continue;
-      out.push({ label: w, kind: 'word', hint: '', freq });
-    }
-    return out;
+  /* ========================================================================
+     2. Inline Gray Ghost-Text UI (Document Words — No Popup!)
+     ======================================================================== */
+  function ensureGhost() {
+    if (ghostEl) return ghostEl;
+    ghostEl = document.createElement('span');
+    ghostEl.className = 'ac-ghost hide';
+    ghostEl.id = 'ac-ghost';
+    ghostEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(ghostEl);
+    return ghostEl;
   }
 
+  function hideGhost() {
+    if (!ghostVisible && (!ghostEl || ghostEl.classList.contains('hide'))) return;
+    ghostVisible = false;
+    ghostSuffix = '';
+    ghostFullWord = '';
+    ghostSurface = null;
+    ghostRange = null;
+    if (ghostEl) {
+      ghostEl.classList.add('hide');
+      ghostEl.textContent = '';
+    }
+  }
+
+  function hide() {
+    hidePopup();
+    hideGhost();
+  }
+
+  function applyCodeFontToGhost(g) {
+    if (!ed) return;
+    if (ed.value.length <= HUGE_LAYOUT_GUARD_CHARS || !cachedEdFontCss) {
+      const cs = getComputedStyle(ed);
+      cachedEdFontCss = {
+        fontFamily: cs.fontFamily,
+        fontSize: cs.fontSize,
+        lineHeight: cs.lineHeight,
+        letterSpacing: cs.letterSpacing || '0px',
+        fontVariantLigatures: cs.fontVariantLigatures || 'none'
+      };
+    }
+    g.style.fontFamily = cachedEdFontCss.fontFamily;
+    g.style.fontSize = cachedEdFontCss.fontSize;
+    g.style.lineHeight = cachedEdFontCss.lineHeight;
+    g.style.letterSpacing = cachedEdFontCss.letterSpacing;
+    g.style.fontVariantLigatures = cachedEdFontCss.fontVariantLigatures;
+  }
+
+  /**
+   * Find the best document-word completion for `prefix` (excluding the exact token spanning
+   * [excludeStart, excludeEnd] unless it also appears elsewhere in the document!).
+   * Fast on huge 25,000+ line files (bounded 64 KB window around caret).
+   */
+  function findBestDocumentWord(text, prefix, caretPos, excludeStart, excludeEnd) {
+    if (!text || !prefix || prefix.length < 2) return '';
+    const qLower = prefix.toLowerCase();
+    const useWindow = text.length > FULL_SCAN_MAX_CHARS;
+    const winStart = useWindow ? Math.max(0, caretPos - WORD_WINDOW_HALF) : 0;
+    const winEnd = useWindow ? Math.min(text.length, caretPos + WORD_WINDOW_HALF) : text.length;
+    const slice = useWindow ? text.slice(winStart, winEnd) : text;
+
+    const candidates = new Map(); // word -> { word, freq, minDist }
+    const re = /[A-Za-z_][A-Za-z0-9_-]{2,48}/g;
+    let m;
+    let scanned = 0;
+    while ((m = re.exec(slice)) !== null && scanned++ < 10000) {
+      const w = m[0];
+      if (w.length <= prefix.length) continue;
+      const absStart = winStart + m.index;
+      const absEnd = absStart + w.length;
+      // Exclude the exact word currently being typed at the cursor!
+      if (excludeEnd > excludeStart && absStart < excludeEnd && absEnd > excludeStart) continue;
+
+      const wLower = w.toLowerCase();
+      if (!wLower.startsWith(qLower)) continue;
+
+      const dist = Math.abs(absStart - caretPos);
+      const prev = candidates.get(w);
+      if (prev) {
+        prev.freq++;
+        if (dist < prev.minDist) prev.minDist = dist;
+      } else {
+        candidates.set(w, { word: w, freq: 1, minDist: dist });
+      }
+    }
+
+    let best = null;
+    let bestScore = -Infinity;
+    for (const c of candidates.values()) {
+      const exactCase = c.word.startsWith(prefix);
+      let score = exactCase ? 100 : 70;
+      score += Math.min(30, c.freq * 6);
+      // Prefer nearby words slightly and avoid overly long words when a clean match exists
+      score += Math.max(0, 20 - Math.log10(c.minDist + 10) * 5);
+      score -= Math.min(18, (c.word.length - prefix.length) * 0.4);
+      if (score > bestScore) {
+        bestScore = score;
+        best = c.word;
+      }
+    }
+    return best || '';
+  }
+
+  function showGhostCode(prefix, fullWord, pos) {
+    const suffix = fullWord.slice(prefix.length);
+    if (!suffix) { hideGhost(); return false; }
+    const coords = Glyph.CodeEditor.getCaretViewportCoords(pos);
+    if (!coords) { hideGhost(); return false; }
+
+    const g = ensureGhost();
+    applyCodeFontToGhost(g);
+    g.textContent = suffix;
+    g.style.left = Math.round(coords.left) + 'px';
+    g.style.top = Math.round(coords.top) + 'px';
+    g.classList.remove('hide');
+
+    ghostVisible = true;
+    ghostSuffix = suffix;
+    ghostFullWord = fullWord;
+    ghostSurface = 'code';
+    ghostRange = { pos };
+    return true;
+  }
+
+  function showGhostRich(prefix, fullWord, node, offset, rect) {
+    const suffix = fullWord.slice(prefix.length);
+    if (!suffix || !rect) { hideGhost(); return false; }
+
+    const g = ensureGhost();
+    const refEl = node.parentElement || rt;
+    if (refEl) {
+      const cs = getComputedStyle(refEl);
+      g.style.fontFamily = cs.fontFamily;
+      g.style.fontSize = cs.fontSize;
+      g.style.lineHeight = cs.lineHeight;
+      g.style.letterSpacing = cs.letterSpacing || '0px';
+    }
+    g.textContent = suffix;
+    g.style.left = Math.round(rect.right) + 'px';
+    g.style.top = Math.round(rect.top) + 'px';
+    g.classList.remove('hide');
+
+    ghostVisible = true;
+    ghostSuffix = suffix;
+    ghostFullWord = fullWord;
+    ghostSurface = 'rich';
+    ghostRange = { node, offset };
+    return true;
+  }
+
+  function acceptGhost() {
+    if (!ghostVisible || !ghostSuffix || !ghostRange) {
+      hideGhost();
+      return false;
+    }
+    const suffix = ghostSuffix;
+    const surface = ghostSurface;
+    const rangeInfo = ghostRange;
+    hideGhost();
+
+    if (surface === 'code' && ed) {
+      const pos = ed.selectionStart || 0;
+      const end = ed.selectionEnd || 0;
+      if (pos !== end) return false;
+      const nextPos = pos + suffix.length;
+      Glyph.CodeEditor.replaceRange(pos, pos, suffix, nextPos, nextPos);
+      return true;
+    }
+
+    if (surface === 'rich' && rt) {
+      try {
+        const { node, offset } = rangeInfo;
+        if (node && rt.contains(node) && node.nodeType === Node.TEXT_NODE) {
+          const sel = global.getSelection();
+          const r = document.createRange();
+          const clamped = Math.min(offset, node.data.length);
+          r.setStart(node, clamped);
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
+          document.execCommand('insertText', false, suffix);
+          if (typeof hooks.onRichAccepted === 'function') hooks.onRichAccepted();
+          return true;
+        }
+      } catch {}
+    }
+
+    return false;
+  }
+
+  /* ========================================================================
+     3. Prefix Extraction & Syntax Ranking (SQL, Terminal, Java)
+     ======================================================================== */
   function extractCodePrefix(text, caretPos, langType) {
     const lineStart = text.lastIndexOf('\n', caretPos - 1) + 1;
     const before = text.slice(Math.max(lineStart, caretPos - 64), caretPos);
@@ -241,25 +412,23 @@
     return { prefix, start, end: caretPos, wordEnd };
   }
 
-  function rankSuggestions(prefix, candidates, force) {
+  function rankSyntaxSuggestions(prefix, candidates, force) {
     const q = prefix.toLowerCase();
     const seen = new Map();
 
     for (const item of candidates) {
       const label = item.label;
       const lower = label.toLowerCase();
-      // Skip identical match when auto-triggered (unless user pressed Ctrl+Space)
       if (!force && q && lower === q && label === prefix) continue;
 
       let score = 0;
       if (!q) {
-        score = item.kind === 'word' ? 10 : 50;
+        score = 50;
       } else if (label.startsWith(prefix)) {
         score = 120 - Math.min(40, label.length - prefix.length);
       } else if (lower.startsWith(q)) {
         score = 100 - Math.min(40, label.length - prefix.length);
       } else {
-        // Match camelCase / word boundary or substring for longer prefixes
         const idx = lower.indexOf(q);
         if (idx > 0 && (q.length >= 2 || force)) {
           const prevCh = label[idx - 1];
@@ -270,13 +439,9 @@
         }
       }
 
-      // Boost language-native syntax slightly ahead of generic document words
-      if (item.kind !== 'word') score += 18;
-      else if (item.freq > 1) score += Math.min(12, item.freq * 2);
-
       const dedupeKey = lower;
       const prev = seen.get(dedupeKey);
-      if (!prev || score > prev.score || (score === prev.score && prev.kind === 'word' && item.kind !== 'word')) {
+      if (!prev || score > prev.score) {
         seen.set(dedupeKey, { ...item, score });
       }
     }
@@ -301,25 +466,18 @@
   function renderPopup(prefix, coords) {
     const pop = ensurePopup();
     if (!items.length || !coords) {
-      hide();
+      hidePopup();
       return;
     }
     const kindLabels = {
-      kw: 'KW',
-      fn: 'FN',
-      type: 'TYPE',
-      cmd: 'CMD',
-      flag: 'FLAG',
-      ann: 'ANN',
-      snip: 'SNIP',
-      word: 'WORD'
+      kw: 'KW', fn: 'FN', type: 'TYPE', cmd: 'CMD', flag: 'FLAG', ann: 'ANN', snip: 'SNIP'
     };
 
     const rowsHtml = items
       .map(
         (it, idx) => `
         <div class="ac-item${idx === activeIdx ? ' active' : ''}" data-ac-idx="${idx}" role="option" aria-selected="${idx === activeIdx}">
-          <span class="ac-kind ${it.kind}">${kindLabels[it.kind] || 'WORD'}</span>
+          <span class="ac-kind ${it.kind}">${kindLabels[it.kind] || 'SYN'}</span>
           <span class="ac-label">${highlightMatchHtml(it.label, prefix)}</span>
           ${it.hint ? `<span class="ac-hint">${Glyph.Syntax.escHtml(it.hint)}</span>` : ''}
         </div>
@@ -331,7 +489,7 @@
     pop.classList.remove('hide');
     isOpen = true;
 
-    // Position cleanly inside viewport using zero-layout arithmetic (NEVER forces synchronous 25,000+ line Blink layout after typing!)
+    // Zero-layout positioning (never forces synchronous 25,000+ line Blink layout after typing!)
     const popW = 260;
     const popH = Math.min(256, items.length * 29 + 34);
     const vw = global.innerWidth || 1200;
@@ -358,53 +516,31 @@
   }
 
   function acceptSelected() {
-    if (!isOpen || !items.length || !activeReplaceRange) {
-      hide();
+    if (!isOpen || !items.length || !activeReplaceRange || !ed) {
+      hidePopup();
       return false;
     }
     const chosen = items[activeIdx] || items[0];
     if (!chosen) {
-      hide();
+      hidePopup();
       return false;
     }
     const textToInsert = chosen.label;
     const caretBack = textToInsert.endsWith('()') ? 1 : 0;
-
-    if (activeSurface === 'code' && ed) {
-      const { start, end } = activeReplaceRange;
-      const caretPos = start + textToInsert.length - caretBack;
-      hide();
-      Glyph.CodeEditor.replaceRange(start, end, textToInsert, caretPos, caretPos);
-      return true;
-    }
-
-    if (activeSurface === 'rich' && rt) {
-      const { node, start, end } = activeReplaceRange;
-      hide();
-      try {
-        if (node && rt.contains(node) && node.nodeType === Node.TEXT_NODE) {
-          const sel = global.getSelection();
-          const r = document.createRange();
-          r.setStart(node, Math.min(start, node.data.length));
-          r.setEnd(node, Math.min(end, node.data.length));
-          sel.removeAllRanges();
-          sel.addRange(r);
-          document.execCommand('insertText', false, textToInsert);
-          if (typeof hooks.onRichAccepted === 'function') hooks.onRichAccepted();
-          return true;
-        }
-      } catch {}
-    }
-
-    hide();
-    return false;
+    const { start, end } = activeReplaceRange;
+    const caretPos = start + textToInsert.length - caretBack;
+    hidePopup();
+    hideGhost();
+    Glyph.CodeEditor.replaceRange(start, end, textToInsert, caretPos, caretPos);
+    return true;
   }
 
+  /* ========================================================================
+     4. Trigger Pipeline (Syntax Popup vs. Document Words Gray Ghost Text)
+     ======================================================================== */
   function triggerCode(force = false) {
     if (!ed) return false;
     const cfg = getConfig();
-    if (!cfg.enabled) { hide(); return false; }
-
     const s = ed.selectionStart || 0;
     const e = ed.selectionEnd || 0;
     if (s !== e) { hide(); return false; }
@@ -412,99 +548,140 @@
     const langType = typeof hooks.getType === 'function' ? hooks.getType() : 'plain';
     const { prefix, start, end, wordEnd } = extractCodePrefix(ed.value, s, langType);
 
-    const isSpecialShort =
-      (langType === 'java' && prefix.startsWith('@') && prefix.length >= 1) ||
-      (langType === 'terminal' && prefix.startsWith('--') && prefix.length >= 2);
-    const minLen = force ? ((langType === 'sql' || langType === 'terminal' || langType === 'java') ? 0 : 1) : (isSpecialShort ? 1 : 2);
-    if (prefix.length < minLen) {
-      hide();
+    // 1. Syntax Auto-Suggest Popup (SQL, Terminal, Java ONLY — enabled by default)
+    const syntaxCandidates = [];
+    if (cfg.enabled) {
+      if (langType === 'sql' && cfg.sql) syntaxCandidates.push(...SQL_ITEMS);
+      if (langType === 'terminal' && cfg.terminal) syntaxCandidates.push(...TERMINAL_ITEMS);
+      if (langType === 'java' && cfg.java) syntaxCandidates.push(...JAVA_ITEMS);
+    }
+
+    if (syntaxCandidates.length > 0) {
+      const isSpecialShort =
+        (langType === 'java' && prefix.startsWith('@') && prefix.length >= 1) ||
+        (langType === 'terminal' && prefix.startsWith('--') && prefix.length >= 2);
+      const minLen = force ? 0 : (isSpecialShort ? 1 : 2);
+      if (prefix.length >= minLen) {
+        const ranked = rankSyntaxSuggestions(prefix, syntaxCandidates, force);
+        if (ranked.length > 0) {
+          const coords = Glyph.CodeEditor.getCaretViewportCoords(s);
+          if (coords) {
+            hideGhost();
+            items = ranked;
+            activeIdx = 0;
+            activeReplaceRange = { start, end };
+            renderPopup(prefix, coords);
+            return true;
+          }
+        }
+      }
+    }
+    hidePopup();
+
+    // 2. Document Words Inline Gray Ghost Text (NO popup; disabled by default in config!)
+    if (!cfg.words) {
+      hideGhost();
       return false;
     }
 
-    const candidates = [];
-    if (langType === 'sql' && cfg.sql) candidates.push(...SQL_ITEMS);
-    if (langType === 'terminal' && cfg.terminal) candidates.push(...TERMINAL_ITEMS);
-    if (langType === 'java' && cfg.java) candidates.push(...JAVA_ITEMS);
-    if (cfg.words && (prefix.length >= 2 || force)) {
-      candidates.push(...getDocumentWords(ed.value, s, start, wordEnd));
-    }
-
-    if (!candidates.length) {
-      hide();
+    // Only display inline gray ghost text when cursor is at the END of a word (never mid-word!)
+    const nextCh = ed.value[s] || '';
+    const atWordEnd = !nextCh || !/[A-Za-z0-9_-]/.test(nextCh);
+    if (!atWordEnd || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(prefix) || prefix.length < 2) {
+      hideGhost();
       return false;
     }
 
-    const ranked = rankSuggestions(prefix, candidates, force);
-    if (!ranked.length) {
-      hide();
+    const bestWord = findBestDocumentWord(ed.value, prefix, s, start, wordEnd);
+    if (!bestWord) {
+      hideGhost();
       return false;
     }
-
-    const coords = Glyph.CodeEditor.getCaretViewportCoords(s);
-    if (!coords) {
-      hide();
-      return false;
-    }
-
-    items = ranked;
-    activeIdx = 0;
-    activeSurface = 'code';
-    activeReplaceRange = { start, end };
-    renderPopup(prefix, coords);
-    return true;
+    return showGhostCode(prefix, bestWord, s);
   }
 
-  function triggerRich(force = false) {
+  function triggerRich() {
+    hidePopup();
     if (!rt) return false;
     const cfg = getConfig();
-    if (!cfg.enabled || !cfg.words) { hide(); return false; }
+    if (!cfg.words) { hideGhost(); return false; }
 
     const sel = global.getSelection();
     if (!sel || !sel.rangeCount || !sel.isCollapsed || !rt.contains(sel.anchorNode)) {
-      hide();
+      hideGhost();
       return false;
     }
     const node = sel.anchorNode;
     if (node.nodeType !== Node.TEXT_NODE) {
-      hide();
+      hideGhost();
       return false;
     }
     const offset = sel.anchorOffset;
+    const nextCh = node.data[offset] || '';
+    const atWordEnd = !nextCh || !/[A-Za-z0-9_-]/.test(nextCh);
+    if (!atWordEnd) { hideGhost(); return false; }
+
     const before = node.data.slice(Math.max(0, offset - 64), offset);
     const m = before.match(/([A-Za-z_][A-Za-z0-9_-]*)$/);
     const prefix = m ? m[1] : '';
-    if (prefix.length < (force ? 1 : 2)) {
-      hide();
+    if (prefix.length < 2) {
+      hideGhost();
       return false;
     }
 
-    const start = offset - prefix.length;
-    const fullText = rt.textContent || '';
-    const candidates = getDocumentWords(fullText, Math.min(fullText.length, offset), 0, 0)
-      .filter((w) => w.label.toLowerCase() !== prefix.toLowerCase() || w.freq > 1);
-    const ranked = rankSuggestions(prefix, candidates, force);
-    if (!ranked.length) {
-      hide();
+    // Compute exact offset of current token inside rt.textContent so we exclude ONLY the token being typed!
+    let flatBeforeNode = 0;
+    const walker = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+    let n;
+    let foundNode = false;
+    const chunks = [];
+    while ((n = walker.nextNode())) {
+      if (n === node) foundNode = true;
+      if (!foundNode) flatBeforeNode += n.data.length;
+      chunks.push(n.data);
+    }
+    const fullText = chunks.join('\n');
+    // Offset accounts for 1-char newline separators inserted between distinct text nodes
+    let exactCaret = 0;
+    const w2 = document.createTreeWalker(rt, NodeFilter.SHOW_TEXT);
+    let idx = 0;
+    while ((n = w2.nextNode())) {
+      if (n === node) {
+        exactCaret += offset;
+        break;
+      }
+      exactCaret += n.data.length + 1;
+      idx++;
+    }
+    const excludeStart = exactCaret - prefix.length;
+    const excludeEnd = exactCaret;
+
+    const bestWord = findBestDocumentWord(fullText, prefix, exactCaret, excludeStart, excludeEnd);
+    if (!bestWord) {
+      hideGhost();
       return false;
     }
 
-    const r = sel.getRangeAt(0).cloneRange();
+    // Measure caret pixel rect right after the typed character!
+    const r = document.createRange();
+    if (offset > 0) {
+      r.setStart(node, offset - 1);
+      r.setEnd(node, offset);
+    } else {
+      r.setStart(node, 0);
+      r.collapse(true);
+    }
     let rect = r.getBoundingClientRect();
     if (!rect || (rect.width === 0 && rect.height === 0)) {
       const parentEl = node.parentElement;
       if (parentEl) rect = parentEl.getBoundingClientRect();
     }
     if (!rect || (rect.top === 0 && rect.bottom === 0)) {
-      hide();
+      hideGhost();
       return false;
     }
 
-    items = ranked;
-    activeIdx = 0;
-    activeSurface = 'rich';
-    activeReplaceRange = { node, start, end: offset };
-    renderPopup(prefix, { left: rect.left, top: rect.top, bottom: rect.bottom || rect.top + 20, lineHeight: rect.height || 20 });
-    return true;
+    return showGhostRich(prefix, bestWord, node, offset, rect);
   }
 
   function trigger(force = false) {
@@ -513,24 +690,25 @@
       return false;
     }
     if (typeof hooks.isRich === 'function' && hooks.isRich()) {
-      return triggerRich(force);
+      return triggerRich();
     }
     return triggerCode(force);
   }
 
   function handleKeyDownCapture(e, surface) {
-    // Ctrl+Space manually triggers Auto-Suggest
+    // Ctrl+Space manually invokes Syntax Popup (or Ghost Text if words enabled)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'Space') {
       const cfg = getConfig();
-      if (cfg.enabled) {
+      if (cfg.enabled || cfg.words) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (surface === 'rich') triggerRich(true);
+        if (surface === 'rich') triggerRich();
         else triggerCode(true);
         return;
       }
     }
 
+    // Syntax Popup keyboard navigation & acceptance
     if (isOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -555,16 +733,36 @@
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        hide();
+        hidePopup();
         return;
       }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End' || e.key === 'PageUp' || e.key === 'PageDown') {
-        hide();
+        hidePopup();
         return;
       }
     }
 
-    // Track real user typing keys (ignore programmatic value mutations / Ctrl+Z / Ctrl+V)
+    // Inline Gray Ghost-Text acceptance (Tab) & dismissal (Esc / cursor motion)
+    if (ghostVisible) {
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        acceptGhost();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        hideGhost();
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End' || e.key === 'PageUp' || e.key === 'PageDown') {
+        hideGhost();
+        return;
+      }
+    }
+
+    // Track real user typing keys (ignore Ctrl+Z, Ctrl+V, etc.)
     if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key.length === 1 || e.key === 'Backspace')) {
       lastTypingTs = Date.now();
     }
@@ -572,9 +770,13 @@
 
   function shouldAutoTriggerFromInput(e) {
     if (e && typeof e.inputType === 'string' && e.inputType) {
-      return e.inputType === 'insertText' || e.inputType === 'deleteContentBackward';
+      return (
+        e.inputType === 'insertText' ||
+        e.inputType === 'insertCompositionText' ||
+        e.inputType === 'deleteContentBackward'
+      );
     }
-    return Date.now() - lastTypingTs < 180;
+    return Date.now() - lastTypingTs < 200;
   }
 
   function init(elements, callbacks) {
@@ -586,7 +788,7 @@
       ed.addEventListener('keydown', (e) => handleKeyDownCapture(e, 'code'), true);
       ed.addEventListener('input', (e) => {
         if (!shouldAutoTriggerFromInput(e)) {
-          if (isOpen) hide();
+          hide();
           return;
         }
         triggerCode(false);
@@ -600,10 +802,10 @@
       rt.addEventListener('keydown', (e) => handleKeyDownCapture(e, 'rich'), true);
       rt.addEventListener('input', (e) => {
         if (!shouldAutoTriggerFromInput(e)) {
-          if (isOpen) hide();
+          hide();
           return;
         }
-        triggerRich(false);
+        triggerRich();
       });
       rt.addEventListener('scroll', hide, { passive: true });
       rt.addEventListener('blur', () => setTimeout(hide, 120));
@@ -612,7 +814,7 @@
 
     document.addEventListener('mousedown', (e) => {
       if (isOpen && popupEl && !popupEl.contains(e.target)) {
-        hide();
+        hidePopup();
       }
     });
   }
@@ -621,8 +823,14 @@
     init,
     trigger,
     acceptSelected,
+    acceptGhost,
     hide,
+    hidePopup,
+    hideGhost,
     isOpen: () => isOpen,
+    hasGhost: () => ghostVisible,
+    getGhostText: () => (ghostVisible ? ghostSuffix : ''),
+    getGhostFullWord: () => (ghostVisible ? ghostFullWord : ''),
     getItems: () => items.slice(),
     SQL_ITEMS,
     TERMINAL_ITEMS,

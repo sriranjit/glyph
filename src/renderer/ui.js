@@ -355,18 +355,18 @@
 
   /* ---------- Built-In Editor Themes & Custom Theme Color Definitions ---------- */
   const APP_THEMES = [
-    { id: 'dark',            name: 'Obsidian Dark',   base: 'dark',  preview: ['#11141c', '#171b26', '#8b7bff'] },
-    { id: 'light',           name: 'Warm Paper',      base: 'light', preview: ['#f5f6fa', '#ffffff', '#5b4ee6'] },
-    { id: 'nord',            name: 'Nord',            base: 'dark',  preview: ['#292e39', '#2e3440', '#88c0d0'] },
-    { id: 'dracula',         name: 'Dracula',         base: 'dark',  preview: ['#21222c', '#282a36', '#bd93f9'] },
-    { id: 'monokai',         name: 'Monokai Pro',     base: 'dark',  preview: ['#21221c', '#272822', '#fd971f'] },
-    { id: 'tokyo-night',     name: 'Tokyo Night',     base: 'dark',  preview: ['#16161e', '#1a1b26', '#7aa2f7'] },
-    { id: 'catppuccin',      name: 'Catppuccin',      base: 'dark',  preview: ['#181825', '#1e1e2e', '#cba6f7'] },
-    { id: 'solarized-dark',  name: 'Solarized Dark',  base: 'dark',  preview: ['#03252e', '#002b36', '#2aa198'] },
-    { id: 'gruvbox',         name: 'Gruvbox Dark',    base: 'dark',  preview: ['#222222', '#282828', '#fabd2f'] },
-    { id: 'solarized-light', name: 'Solarized Light', base: 'light', preview: ['#eee8d5', '#fdf6e3', '#268bd2'] },
-    { id: 'sepia',           name: 'Sepia Reader',    base: 'light', preview: ['#efe5d1', '#f8f1e3', '#b45309'] },
-    { id: 'github-light',    name: 'GitHub Light',    base: 'light', preview: ['#f6f8fa', '#ffffff', '#0969da'] }
+    { id: 'dark',            name: 'Obsidian Dark',   base: 'dark',  syntax: 'one',       preview: ['#0c0e14', '#171b26', '#ffffff', '#8b7bff'] },
+    { id: 'light',           name: 'Warm Paper',      base: 'light', syntax: 'one',       preview: ['#ebedf3', '#ffffff', '#181c28', '#5b4ee6'] },
+    { id: 'nord',            name: 'Nord',            base: 'dark',  syntax: 'tokyo',     preview: ['#242933', '#2e3440', '#e5e9f0', '#88c0d0'] },
+    { id: 'dracula',         name: 'Dracula',         base: 'dark',  syntax: 'dracula',   preview: ['#1e1f29', '#282a36', '#f8f8f2', '#bd93f9'] },
+    { id: 'monokai',         name: 'Monokai Pro',     base: 'dark',  syntax: 'monokai',   preview: ['#1b1c17', '#272822', '#f8f8f2', '#fd971f'] },
+    { id: 'tokyo-night',     name: 'Tokyo Night',     base: 'dark',  syntax: 'tokyo',     preview: ['#13141c', '#1a1b26', '#dce3ff', '#7aa2f7'] },
+    { id: 'catppuccin',      name: 'Catppuccin',      base: 'dark',  syntax: 'dracula',   preview: ['#11111b', '#1e1e2e', '#e6ecff', '#cba6f7'] },
+    { id: 'solarized-dark',  name: 'Solarized Dark',  base: 'dark',  syntax: 'solarized', preview: ['#001f27', '#002b36', '#fdf6e3', '#2aa198'] },
+    { id: 'gruvbox',         name: 'Gruvbox Dark',    base: 'dark',  syntax: 'monokai',   preview: ['#1d2021', '#282828', '#fbf1c7', '#fabd2f'] },
+    { id: 'solarized-light', name: 'Solarized Light', base: 'light', syntax: 'solarized', preview: ['#e6dfc8', '#fdf6e3', '#073642', '#268bd2'] },
+    { id: 'sepia',           name: 'Sepia Reader',    base: 'light', syntax: 'solarized', preview: ['#e6dac3', '#f8f1e3', '#2b2016', '#b45309'] },
+    { id: 'github-light',    name: 'GitHub Light',    base: 'light', syntax: 'github',    preview: ['#f0f3f6', '#ffffff', '#1f2328', '#0969da'] }
   ];
 
   const CUSTOMIZABLE_THEME_COLORS = [
@@ -387,9 +387,9 @@
       (th) => `
         <button type="button" class="app-theme-card${activeAppTheme === th.id ? ' active' : ''}" data-app-th="${th.id}">
           <span class="app-theme-preview">
-            <span style="background:${th.preview[0]}"></span>
-            <span style="background:${th.preview[1]}"></span>
-            <span style="background:${th.preview[2]}"></span>
+            <span class="app-theme-sw-bar" style="background:${th.preview[0]}"></span>
+            <span class="app-theme-sw-ed" style="background:${th.preview[1]};color:${th.preview[2]}">Aa</span>
+            <span class="app-theme-sw-acc" style="background:${th.preview[3]}"></span>
           </span>
           <span class="app-theme-name">
             <span>${esc(th.name)}</span>
@@ -492,20 +492,13 @@
             </span>
           </label>
           <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Auto-Suggest (Words, SQL, Terminal &amp; Java)</div><div class="setting-desc">Show live completion popup while typing (also press Ctrl+Space anytime)</div></div>
+            <div><div class="setting-label">Syntax Auto-Suggest Popup (SQL, Terminal &amp; Java)</div><div class="setting-desc">Show completion menu for SQL, Terminal &amp; Java syntax while typing (or press Ctrl+Space)</div></div>
             <span class="toggle-switch">
               <input type="checkbox" id="set-autosuggest" ${state.autoSuggest !== false ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </span>
           </label>
           <div class="setting-sub-group${state.autoSuggest === false ? ' disabled' : ''}" id="set-ac-subs">
-            <label class="setting-sub-row">
-              <span>Document Words</span>
-              <span class="toggle-switch">
-                <input type="checkbox" id="set-ac-words" ${state.autoSuggestWords !== false ? 'checked' : ''}>
-                <span class="toggle-slider"></span>
-              </span>
-            </label>
             <label class="setting-sub-row">
               <span>SQL Syntax</span>
               <span class="toggle-switch">
@@ -529,7 +522,14 @@
             </label>
           </div>
           <label class="setting-row" style="cursor:pointer">
-            <div><div class="setting-label">Auto-Find & Highlight Selected Word</div><div class="setting-desc">Automatically open Find and highlight all occurrences whenever you select a word (off by default)</div></div>
+            <div><div class="setting-label">Document Words Ghost-Text Suggestion</div><div class="setting-desc">Show subtle inline gray completion text for document words while typing — press Tab to accept (off by default)</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-ac-words" ${state.autoSuggestWords === true ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Highlight Occurrences of Selected Word</div><div class="setting-desc">Highlight all matching occurrences in the editor when you select a word without opening Find; clears on unselect (off by default)</div></div>
             <span class="toggle-switch">
               <input type="checkbox" id="set-autofind" ${state.autoFindOnSelect ? 'checked' : ''}>
               <span class="toggle-slider"></span>
@@ -609,6 +609,7 @@
           const curApp = state.appTheme || (state.theme === 'light' ? 'light' : 'dark');
           el.querySelectorAll('#set-theme-seg button').forEach((b) => b.classList.toggle('active', b.dataset.th === state.theme));
           el.querySelectorAll('#set-app-themes .app-theme-card').forEach((c) => c.classList.toggle('active', c.dataset.appTh === curApp));
+          el.querySelectorAll('#set-palettes .palette-choice').forEach((b) => b.classList.toggle('active', b.dataset.pal === state.syntaxTheme));
           refreshThemeAndTokenInputs(el, state);
         };
 

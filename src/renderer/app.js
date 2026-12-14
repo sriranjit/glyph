@@ -31,7 +31,7 @@
     lineNumbers: true,
     spellCheck: true,
     autoSuggest: true,
-    autoSuggestWords: true,
+    autoSuggestWords: false,
     autoSuggestSql: true,
     autoSuggestTerminal: true,
     autoSuggestJava: true,
@@ -71,6 +71,7 @@
       brandChev: $('#brand-chev'),
       tabsBarWrap: $('#tabs-bar-wrap'),
       tabsPinned: $('#tabs-pinned'),
+      tabsScrollWrap: $('#tabs-scroll-wrap'),
       btnTabsLeft: $('#btn-tabs-left'),
       tabsScroll: $('#tabs-scroll'),
       btnTabsRight: $('#btn-tabs-right'),
@@ -422,6 +423,7 @@
     if (id === S.activeId) return;
     if (!S.tabs.some((t) => t.id === id)) return;
     captureCurrentTabCursor();
+    clearSelectedWordHighlights();
     if (Glyph.Find && Glyph.Find.clearSelectionScope) Glyph.Find.clearSelectionScope();
     if (Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
     S.activeId = id;
@@ -529,7 +531,7 @@
     const tab = S.tabs.find((t) => t.id === tabId);
     if (!tab) return;
     const container = els.tabsBarWrap || els.tabsScroll;
-    const titleSpan = container.querySelector(`.tab[data-id="${tabId}"] .tab-title`);
+    const titleSpan = container.querySelector(`.tab[data-id="${tabId}"] .tab-title, .tab[data-id="${tabId}"] .tab-initials`);
     if (!titleSpan) return;
 
     const inp = document.createElement('input');
@@ -558,13 +560,41 @@
   }
 
   /* ---------- Rendering Tabs ---------- */
+  function getPinnedInitials(name) {
+    const base = String(name || 'T').trim().replace(/\.[^.\s]{1,8}$/, '').trim() || String(name || 'T').trim();
+    // Split on spaces, underscores, hyphens, dots, or camelCase transitions
+    const tokens = base
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .replace(/([A-Za-z])(\d)/g, '$1 $2')
+      .split(/[\s_\-.]+/)
+      .filter(Boolean);
+    if (tokens.length >= 2) {
+      const a = tokens[0][0] || '';
+      const b = tokens[1][0] || '';
+      return (a + b).toUpperCase();
+    }
+    const clean = base.replace(/[^A-Za-z0-9]/g, '');
+    return (clean.slice(0, 2) || base.slice(0, 2) || 'T').toUpperCase();
+  }
+
   function buildTabChipHtml(t) {
     const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
     const active = t.id === S.activeId;
     const dirty = !t.saved;
+    if (t.pinned) {
+      const initials = getPinnedInitials(t.name);
+      const tip = `${t.name} (${lang.label})${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin`;
+      return `
+        <div class="tab pinned${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(tip)}">
+          <span class="tab-pin-icon">${Glyph.Icons.pin}</span>
+          <span class="tab-lang-dot" style="--badge-color:${lang.badgeColor}"></span>
+          <span class="tab-initials">${esc(initials)}</span>
+          ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
+        </div>
+      `;
+    }
     return `
-      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}${t.pinned ? ' pinned' : ''}" data-id="${t.id}" draggable="true" title="${esc(t.path || t.name)}">
-        ${t.pinned ? `<span class="tab-pin-icon" title="Pinned tab">${Glyph.Icons.pin}</span>` : ''}
+      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(t.path || t.name)}">
         <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
         <span class="tab-title">${esc(t.name)}</span>
         <span class="tab-end">
@@ -601,6 +631,7 @@
     if (!els.tabsScroll || !els.btnTabsLeft || !els.btnTabsRight) return;
     const sc = els.tabsScroll;
     const overflows = sc.scrollWidth > sc.clientWidth + 2;
+    if (els.tabsScrollWrap) els.tabsScrollWrap.classList.toggle('has-overflow', overflows);
     els.btnTabsLeft.classList.toggle('hide', !overflows);
     els.btnTabsRight.classList.toggle('hide', !overflows);
     if (overflows) {
@@ -631,7 +662,7 @@
     for (const grpKey of TB_COLLAPSE_ORDER) {
       if (tb.scrollWidth <= tb.clientWidth + 2) break;
       const grpEl = tb.querySelector(`.tb-group[data-tb-group="${grpKey}"]`);
-      if (!grpEl) continue;
+      if (!grpEl || grpEl.classList.contains('tb-group-empty')) continue;
       // Skip groups whose buttons are ALL hidden in the current mode
       const hasVisibleChild = [...grpEl.children].some((c) => !c.classList.contains('hide'));
       if (!hasVisibleChild) continue;
@@ -928,12 +959,20 @@
     els.sbLang.textContent = langInfo.label;
 
     const canRichOrMd = rich || md;
+    const canList = rich || md || t.type === 'plain';
+    // Hide inapplicable tools cleanly (NEVER show grayed-out disabled buttons that clutter the toolbar!)
     [els.btnHeading, els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnCode, els.btnCheck, els.btnPoll, els.btnTable, els.btnQuote, els.btnHighlight].forEach((b) => {
-      b.classList.toggle('disabled', !canRichOrMd);
+      b.classList.remove('disabled');
+      b.classList.toggle('hide', !canRichOrMd);
     });
-    [els.btnUl, els.btnOl, els.btnColor].forEach((b) => {
-      b.classList.toggle('disabled', tracker);
+    [els.btnUl, els.btnOl].forEach((b) => {
+      b.classList.remove('disabled');
+      b.classList.toggle('hide', !canList);
     });
+    els.btnColor.classList.remove('disabled');
+    els.btnColor.classList.toggle('hide', tracker);
+    els.selFont.classList.toggle('hide', tracker);
+    els.selSize.classList.toggle('hide', tracker);
     els.btnClearFmt.classList.toggle('hide', !rich);
     els.btnComment.classList.toggle('hide', !isCode || !langInfo.comment);
     els.btnFormat.classList.toggle('hide', !(t.type === 'sql' || t.type === 'json' || t.type === 'html'));
@@ -941,6 +980,17 @@
       t.type === 'sql' ? 'Format SQL Query' : t.type === 'html' ? 'Format HTML / XML' : 'Pretty-print JSON';
     els.btnSqlSingle.classList.toggle('hide', t.type !== 'sql');
     els.btnSyntaxPal.classList.toggle('hide', !isCode || t.type === 'plain');
+
+    // Automatically hide empty toolbar groups & their paired dividers so zero orphan separators appear!
+    if (els.toolbar) {
+      els.toolbar.querySelectorAll('.tb-group[data-tb-group]').forEach((grp) => {
+        const key = grp.dataset.tbGroup;
+        const hasVisible = [...grp.children].some((c) => !c.classList.contains('hide'));
+        grp.classList.toggle('tb-group-empty', !hasVisible);
+        const sep = els.toolbar.querySelector(`.tb-sep[data-tb-sep-for="${key}"]`);
+        if (sep) sep.classList.toggle('tb-group-empty', !hasVisible);
+      });
+    }
 
     els.segMd.classList.toggle('hide', !md);
     els.segMd.querySelectorAll('button').forEach((b) => {
@@ -987,7 +1037,7 @@
     syncRichToolbarButtons(rich ? Glyph.RichEditor.getFormatState() : {});
     const findState = Glyph.Find.getState();
     if (isCode) {
-      Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, true);
+      Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, true, findState.scope);
     }
     if (md && showPreview) {
       Glyph.Markdown.renderToElement(t.content, els.pv);
@@ -1178,6 +1228,7 @@
   function handleContentEdited() {
     const t = curTab();
     if (!t) return;
+    clearSelectedWordHighlights();
     t.content = t.type === 'text' ? els.rt.innerHTML : els.ed.value;
     if (t.saved) {
       t.saved = false;
@@ -1543,6 +1594,7 @@
 
     t.type = newType;
     t.saved = false;
+    clearSelectedWordHighlights();
     if (Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
     renderAll();
     Glyph.Storage.scheduleDraft(t, S);
@@ -2701,10 +2753,7 @@
         label: `Editor Theme: ${th.name}`,
         keywords: `appearance colors theme ${th.base} ${th.id}`,
         run: () => {
-          S.appTheme = th.id;
-          S.theme = th.base;
-          applyThemeAndPalette();
-          Glyph.Storage.scheduleMeta(S);
+          setAppTheme(th.id);
           Glyph.UI.toast(`Theme: ${th.name}`, 'info');
         }
       });
@@ -2750,6 +2799,7 @@
     const nextBase = S.theme === 'dark' ? 'light' : 'dark';
     S.theme = nextBase;
     S.appTheme = nextBase;
+    S.customTheme = {};
     applyThemeAndPalette();
     Glyph.Storage.scheduleMeta(S);
   }
@@ -2759,6 +2809,12 @@
     if (!found) return;
     S.appTheme = found.id;
     S.theme = found.base;
+    // Clear previous custom overrides so every pre-defined theme renders its true color combination!
+    S.customTheme = {};
+    if (found.syntax) {
+      S.syntaxTheme = found.syntax;
+      S.customSyntax = {};
+    }
     applyThemeAndPalette();
     Glyph.Storage.scheduleMeta(S);
   }
@@ -2768,10 +2824,12 @@
     if (key === 'enabled' || typeof key === 'boolean') {
       const flag = typeof key === 'boolean' ? key : val;
       S.autoSuggest = flag;
-      if (!flag && Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
-      Glyph.UI.toast(`Auto-Suggest ${flag ? 'enabled' : 'disabled'}`, 'info');
+      if (!flag && Glyph.AutoComplete && Glyph.AutoComplete.hidePopup) Glyph.AutoComplete.hidePopup();
+      Glyph.UI.toast(`Syntax Auto-Suggest ${flag ? 'enabled' : 'disabled'}`, 'info');
     } else if (key === 'words') {
       S.autoSuggestWords = val;
+      if (!val && Glyph.AutoComplete && Glyph.AutoComplete.hideGhost) Glyph.AutoComplete.hideGhost();
+      Glyph.UI.toast(`Document word ghost-text ${val ? 'enabled' : 'disabled'}`, 'info');
     } else if (key === 'sql') {
       S.autoSuggestSql = val;
     } else if (key === 'terminal') {
@@ -2784,8 +2842,9 @@
 
   function setAutoFindOnSelect(on) {
     S.autoFindOnSelect = Boolean(on);
+    if (!S.autoFindOnSelect) clearSelectedWordHighlights();
     Glyph.Storage.scheduleMeta(S);
-    Glyph.UI.toast(`Auto-Find on word select ${S.autoFindOnSelect ? 'enabled' : 'disabled'}`, 'info');
+    Glyph.UI.toast(`Selected-word highlight ${S.autoFindOnSelect ? 'enabled' : 'disabled'}`, 'info');
   }
 
   function setMultiWordSelect(on) {
@@ -2799,29 +2858,128 @@
   }
 
   let autoFindSelTimer = 0;
+
+  function clearSelectedWordHighlights() {
+    clearTimeout(autoFindSelTimer);
+    if (Glyph.CodeEditor && Glyph.CodeEditor.clearWordHighlights) {
+      Glyph.CodeEditor.clearWordHighlights();
+    }
+    try {
+      if (global.CSS && global.CSS.highlights) {
+        global.CSS.highlights.delete('glyph-word-hl');
+      }
+    } catch {}
+  }
+
+  function highlightRichSelectedWord(word) {
+    try {
+      if (!global.CSS || !global.CSS.highlights || typeof global.Highlight !== 'function' || !els.rt) return;
+      global.CSS.highlights.delete('glyph-word-hl');
+      const nodes = [];
+      const walker = document.createTreeWalker(els.rt, NodeFilter.SHOW_TEXT);
+      let text = '';
+      let n;
+      while ((n = walker.nextNode())) {
+        if (!n.data.length) continue;
+        nodes.push({ node: n, offset: text.length, len: n.data.length });
+        text += n.data;
+      }
+      if (!nodes.length) return;
+      const locate = (pos) => {
+        let lo = 0, hi = nodes.length - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const it = nodes[mid];
+          if (pos < it.offset) hi = mid - 1;
+          else if (pos >= it.offset + it.len) lo = mid + 1;
+          else return [it.node, pos - it.offset];
+        }
+        const last = nodes[nodes.length - 1];
+        return [last.node, last.len];
+      };
+      const hay = text.toLowerCase();
+      const target = word.toLowerCase();
+      const nLen = target.length;
+      const ranges = [];
+      let pos = 0;
+      while ((pos = hay.indexOf(target, pos)) !== -1 && ranges.length < 2000) {
+        const sLoc = locate(pos);
+        const eLoc = locate(pos + nLen - 1);
+        const r = document.createRange();
+        r.setStart(sLoc[0], sLoc[1]);
+        r.setEnd(eLoc[0], eLoc[1] + 1);
+        ranges.push(r);
+        pos += nLen;
+      }
+      if (ranges.length >= 1) {
+        global.CSS.highlights.set('glyph-word-hl', new global.Highlight(...ranges));
+      }
+    } catch {}
+  }
+
+  /**
+   * Highlight all matching occurrences of the currently selected word WITHOUT opening Find!
+   * Immediately removes highlights when unselected!
+   */
   function maybeAutoFindSelectedWord(e) {
-    if (!S.autoFindOnSelect) return;
+    clearTimeout(autoFindSelTimer);
+    if (!S.autoFindOnSelect) {
+      clearSelectedWordHighlights();
+      return;
+    }
     if (e && (e.ctrlKey || e.metaKey) && S.multiWordSelect) return;
     const t = curTab();
-    if (!t || t.type === 'tracker') return;
-    clearTimeout(autoFindSelTimer);
+    if (!t || t.type === 'tracker') {
+      clearSelectedWordHighlights();
+      return;
+    }
     autoFindSelTimer = setTimeout(() => {
-      let word = '';
-      let anchor = -1;
+      if (!S.autoFindOnSelect) {
+        clearSelectedWordHighlights();
+        return;
+      }
       if (t.type === 'text') {
         const sel = global.getSelection();
-        if (!sel || sel.isCollapsed || !els.rt.contains(sel.anchorNode)) return;
-        word = sel.toString().trim();
-      } else {
-        const s = els.ed.selectionStart || 0;
-        const end = els.ed.selectionEnd || 0;
-        if (end <= s) return;
-        word = els.ed.value.slice(s, end).trim();
-        anchor = s;
+        if (!sel || sel.isCollapsed || !els.rt.contains(sel.anchorNode)) {
+          clearSelectedWordHighlights();
+          return;
+        }
+        const word = sel.toString().trim();
+        if (!word || word.length < 2 || word.length > 80 || /\s/.test(word)) {
+          clearSelectedWordHighlights();
+          return;
+        }
+        highlightRichSelectedWord(word);
+        return;
       }
-      if (!word || word.length < 2 || word.length > 80 || /\s/.test(word)) return;
-      Glyph.Find.autoHighlightWord(word, anchor);
-    }, 65);
+
+      const s = els.ed.selectionStart || 0;
+      const end = els.ed.selectionEnd || 0;
+      if (end <= s) {
+        clearSelectedWordHighlights();
+        return;
+      }
+      const rawSel = els.ed.value.slice(s, end);
+      const word = rawSel.trim();
+      if (!word || word.length < 2 || word.length > 80 || /\s/.test(word)) {
+        clearSelectedWordHighlights();
+        return;
+      }
+      // Fast occurrence scan (bounded for multi-MB files so selecting a word is always instant!)
+      const val = els.ed.value;
+      const hay = val.toLowerCase();
+      const target = word.toLowerCase();
+      const nLen = target.length;
+      const hits = [];
+      let curIdx = -1;
+      let pos = 0;
+      while ((pos = hay.indexOf(target, pos)) !== -1 && hits.length < 5000) {
+        if (s >= pos && s <= pos + nLen) curIdx = hits.length;
+        hits.push({ start: pos, end: pos + nLen });
+        pos += nLen;
+      }
+      Glyph.CodeEditor.setWordHighlights(hits, curIdx);
+    }, 35);
   }
 
   function toggleSidebar() {
@@ -2880,10 +3038,7 @@
   function openSettings() {
     Glyph.UI.openSettingsModal(S, {
       setTheme(th) {
-        S.theme = th;
-        S.appTheme = th === 'light' ? 'light' : 'dark';
-        applyThemeAndPalette();
-        Glyph.Storage.scheduleMeta(S);
+        setAppTheme(th === 'light' ? 'light' : 'dark');
       },
       setAppTheme,
       setCustomThemeColor(varName, hex) {
@@ -3485,14 +3640,15 @@
     // Editor input & cursor listeners (lightweight cursor-only updates on navigation!)
     els.ed.addEventListener('input', handleContentEdited);
     els.rt.addEventListener('input', handleContentEdited);
-    els.ed.addEventListener('mousedown', () => clearTimeout(autoFindSelTimer));
-    els.rt.addEventListener('mousedown', () => clearTimeout(autoFindSelTimer));
-    els.ed.addEventListener('keyup', (e) => { updateCursorPosOnly(); if (e.shiftKey) maybeAutoFindSelectedWord(e); });
-    els.ed.addEventListener('click', updateCursorPosOnly);
+    els.ed.addEventListener('mousedown', () => clearSelectedWordHighlights());
+    els.rt.addEventListener('mousedown', () => clearSelectedWordHighlights());
+    els.ed.addEventListener('keyup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
+    els.ed.addEventListener('click', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
     els.ed.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
     els.ed.addEventListener('dblclick', (e) => maybeAutoFindSelectedWord(e));
     els.ed.addEventListener('select', updateCursorPosOnly);
-    els.rt.addEventListener('keyup', (e) => { updateCursorPosOnly(); if (e.shiftKey) maybeAutoFindSelectedWord(e); });
+    els.rt.addEventListener('keyup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
+    els.rt.addEventListener('click', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
     els.rt.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
     els.rt.addEventListener('dblclick', (e) => maybeAutoFindSelectedWord(e));
 
@@ -3886,7 +4042,7 @@
           isTracker,
           getConfig: () => ({
             enabled: S.autoSuggest !== false,
-            words: S.autoSuggestWords !== false,
+            words: S.autoSuggestWords === true,
             sql: S.autoSuggestSql !== false,
             terminal: S.autoSuggestTerminal !== false,
             java: S.autoSuggestJava !== false

@@ -144,9 +144,9 @@ button {
 .tabs-pinned {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
+  gap: 3px;
   padding-top: 5px;
-  padding-right: 4px;
+  padding-right: 6px;
   margin-right: 2px;
   border-right: 1px solid var(--border);
   flex-shrink: 0;
@@ -157,36 +157,92 @@ button {
   margin-right: 0;
 }
 
+/* Compact Initials Pinned Tab on Top Bar (saves 70%+ horizontal space while full title stays in Sidebar & tooltip!) */
+.tabs-pinned .tab.pinned {
+  min-width: 48px;
+  max-width: 78px;
+  padding: 0 8px 0 7px;
+  gap: 5px;
+  justify-content: center;
+}
+.tab-lang-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--badge-color, var(--accent));
+  flex-shrink: 0;
+}
+.tab-initials {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: inherit;
+  line-height: 1;
+}
+.tabs-pinned .tab.pinned .tab-pin-icon {
+  opacity: 0.85;
+}
+.tabs-pinned .tab.pinned .tab-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+}
+
+.tabs-scroll-wrap {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .tab-scroll-arrow {
-  align-self: center;
-  width: 22px;
-  height: 26px;
-  margin-top: 3px;
+  position: absolute;
+  top: 4px;
+  bottom: 0;
+  z-index: 6;
+  width: 30px;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-toolbar);
-  color: var(--fg-secondary);
+  border: none;
+  border-radius: 0;
+  color: var(--fg-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity 0.14s ease, color 0.12s ease, background-color 0.12s ease;
 }
-.tab-scroll-arrow:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--accent);
-  color: var(--fg-primary);
+#btn-tabs-left {
+  left: 0;
+  padding-right: 6px;
+  background: linear-gradient(to right, var(--bg-chrome) 52%, rgba(128, 128, 128, 0.08) 82%, transparent 100%);
+  box-shadow: 4px 0 12px -4px rgba(0, 0, 0, 0.25);
 }
-.tab-scroll-arrow:disabled {
-  opacity: 0.32;
-  cursor: default;
+#btn-tabs-right {
+  right: 0;
+  padding-left: 6px;
+  background: linear-gradient(to left, var(--bg-chrome) 52%, rgba(128, 128, 128, 0.08) 82%, transparent 100%);
+  box-shadow: -4px 0 12px -4px rgba(0, 0, 0, 0.25);
 }
 .tab-scroll-arrow svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   display: block;
+  padding: 2px;
+  border-radius: 5px;
+  box-sizing: content-box;
+  transition: background-color 0.12s ease, transform 0.12s ease;
+}
+.tab-scroll-arrow:hover:not(:disabled) svg {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+.tab-scroll-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .tabs-scroll {
@@ -200,6 +256,10 @@ button {
   padding-top: 5px;
   scrollbar-width: none;
   scroll-behavior: smooth;
+}
+.tabs-scroll-wrap.has-overflow .tabs-scroll {
+  padding-left: 24px;
+  padding-right: 24px;
 }
 .tabs-scroll::-webkit-scrollbar {
   display: none;
@@ -428,7 +488,8 @@ button {
   gap: 4px;
 }
 
-.tb-overflow-hidden {
+.tb-overflow-hidden,
+.tb-group-empty {
   display: none !important;
 }
 
@@ -1135,9 +1196,22 @@ button {
   font-style: normal;
 }
 
-/* Find Match & In-Selection Scope Highlights in Code Overlay */
+/* Find Match, Selected-Word & Eclipse In-Selection Scope Highlights in Code Overlay */
 .fsel-scope {
-  background: rgba(99, 102, 241, 0.14);
+  background: var(--find-scope-bg);
+  box-shadow: inset 0 1px 0 var(--find-scope-border), inset 0 -1px 0 var(--find-scope-border);
+  border-radius: 2px;
+  color: inherit;
+}
+.word-hl {
+  background: var(--word-hl-bg);
+  box-shadow: 0 0 0 1px var(--word-hl-border);
+  border-radius: 2px;
+  color: inherit;
+}
+.word-hl-cur {
+  background: var(--word-hl-bg);
+  box-shadow: 0 0 0 1.5px var(--word-hl-border);
   border-radius: 2px;
   color: inherit;
 }
@@ -1167,9 +1241,13 @@ button {
   color: inherit;
 }
 
-/* Native CSS Custom Highlights for Rich Text Find */
+/* Native CSS Custom Highlights for Rich Text Find & Word Selection */
 ::highlight(glyph-find-scope) {
-  background-color: rgba(99, 102, 241, 0.16);
+  background-color: var(--find-scope-bg);
+  color: inherit;
+}
+::highlight(glyph-word-hl) {
+  background-color: var(--word-hl-bg);
   color: inherit;
 }
 ::highlight(glyph-find) {
@@ -4362,41 +4440,64 @@ body.zen-mode .statusbar {
 /* Extended App Theme Swatch Grid in Settings */
 .app-theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 8px;
 }
 .app-theme-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  align-items: stretch;
+  width: 100%;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
   background: var(--bg-subtle);
   color: var(--fg-primary);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.1s ease;
 }
 .app-theme-card:hover {
   border-color: var(--border-strong);
   background: var(--bg-hover);
+  transform: translateY(-1px);
 }
 .app-theme-card.active {
   border-color: var(--accent);
   background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .app-theme-preview {
-  height: 20px;
-  border-radius: 5px;
-  border: 1px solid rgba(128, 138, 160, 0.25);
   display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid rgba(128, 138, 160, 0.32);
   overflow: hidden;
+  flex-shrink: 0;
 }
-.app-theme-preview span:nth-child(1) { flex: 0 0 26%; }
-.app-theme-preview span:nth-child(2) { flex: 1; }
-.app-theme-preview span:nth-child(3) { flex: 0 0 18%; }
+.app-theme-sw-bar {
+  flex: 0 0 22%;
+  display: block;
+}
+.app-theme-sw-ed {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.app-theme-sw-acc {
+  flex: 0 0 20%;
+  display: block;
+}
 .app-theme-name {
+  width: 100%;
   font-size: 11.5px;
   font-weight: 600;
   display: flex;
@@ -4405,10 +4506,15 @@ body.zen-mode .statusbar {
   gap: 4px;
 }
 .app-theme-tag {
-  font-size: 9.5px;
-  font-weight: 650;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
   color: var(--fg-muted);
   text-transform: uppercase;
+  flex-shrink: 0;
 }
 .diff-table {
   display: flex;
@@ -4687,4 +4793,25 @@ body.zen-mode .statusbar {
   cursor: pointer;
   font-size: 12px;
   color: var(--fg-secondary);
+}
+
+/* Inline Gray Ghost Text for Document Words Auto-Suggest */
+.ac-ghost {
+  position: fixed;
+  z-index: 35;
+  pointer-events: none;
+  user-select: none;
+  color: var(--fg-muted);
+  opacity: 0.56;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: clip;
+  max-width: 42vw;
+}
+
+/* Prominent Active State for Eclipse In-Selection Find Toggle */
+#find-in-sel.active {
+  background: var(--find-scope-bg) !important;
+  border-color: var(--find-scope-border) !important;
+  color: var(--info) !important;
 }

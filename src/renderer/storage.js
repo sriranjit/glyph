@@ -30,7 +30,7 @@
       lineNumbers: state.lineNumbers,
       spellCheck: state.spellCheck !== false,
       autoSuggest: state.autoSuggest !== false,
-      autoSuggestWords: state.autoSuggestWords !== false,
+      autoSuggestWords: Boolean(state.autoSuggestWords),
       autoSuggestSql: state.autoSuggestSql !== false,
       autoSuggestTerminal: state.autoSuggestTerminal !== false,
       autoSuggestJava: state.autoSuggestJava !== false,

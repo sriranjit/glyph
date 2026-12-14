@@ -61,6 +61,8 @@
   let multiRanges = [];
   let pendingMultiSelectAdd = false;
   let activeFindScope = null;
+  let wordHighlights = [];
+  let wordHighlightCurIdx = -1;
 
   const VIEWPORT_THRESHOLD_LINES = 200;
   const LARGE_FILE_CHARS = 35000;
@@ -236,6 +238,8 @@
     activeTabId = tabId || '__default__';
     multiRanges = [];
     pendingMultiSelectAdd = false;
+    wordHighlights = [];
+    wordHighlightCurIdx = -1;
     const text = typeof content === 'string' ? content : '';
     cachedScrollTop = scrollTop || 0;
     cachedScrollLeft = 0;
@@ -1217,12 +1221,40 @@
     return true;
   }
 
-  /** Merge Find Scope (pri 0) + Find matches (pri 1) + Multi-Word selection marks (pri 2) into one clean non-overlapping sorted list */
+  function setWordHighlights(list, curIdx = -1) {
+    const next = Array.isArray(list) ? list : [];
+    const same =
+      next.length === wordHighlights.length &&
+      curIdx === wordHighlightCurIdx &&
+      (next.length === 0 || (next[0].start === wordHighlights[0].start && next[next.length - 1].end === wordHighlights[wordHighlights.length - 1].end));
+    if (same) return;
+    wordHighlights = next;
+    wordHighlightCurIdx = curIdx;
+    lastRenderedWindowSig = '';
+    if (pendingPaintArgs) {
+      paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, false, pendingPaintArgs.findScope);
+    } else if (ed) {
+      const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+      paintNow(type, [], -1, false, null);
+    }
+  }
+
+  function clearWordHighlights() {
+    if (!wordHighlights.length) return;
+    setWordHighlights([], -1);
+  }
+
+  function getWordHighlights() {
+    return wordHighlights.slice();
+  }
+
+  /** Merge Find Scope (pri 0) + Selected-Word Highlights (pri 1) + Find matches (pri 2) + Multi-Word selection marks (pri 3) into one clean non-overlapping sorted list */
   function buildOverlayMarks(findMatches, currentFindIdx, findScope) {
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
+    const hasWordHl = !hasFind && wordHighlights.length > 0;
     const hasMulti = multiRanges.length > 0;
     const hasScope = Boolean(findScope && typeof findScope.start === 'number' && findScope.end > findScope.start);
-    if (!hasMulti && !hasScope) {
+    if (!hasMulti && !hasScope && !hasWordHl) {
       return { marks: findMatches, activeIdx: currentFindIdx };
     }
     const combined = [];
@@ -1234,13 +1266,23 @@
         pri: 0
       });
     }
+    if (hasWordHl) {
+      for (let i = 0; i < wordHighlights.length; i++) {
+        combined.push({
+          start: wordHighlights[i].start,
+          end: wordHighlights[i].end,
+          cls: i === wordHighlightCurIdx ? 'word-hl-cur' : 'word-hl',
+          pri: 1
+        });
+      }
+    }
     if (hasFind) {
       for (let i = 0; i < findMatches.length; i++) {
         combined.push({
           start: findMatches[i].start,
           end: findMatches[i].end,
           cls: i === currentFindIdx ? 'fm-cur' : 'fm-hit',
-          pri: 1
+          pri: 2
         });
       }
     }
@@ -1249,7 +1291,7 @@
         start: multiRanges[i].start,
         end: multiRanges[i].end,
         cls: 'msel-hit',
-        pri: 2
+        pri: 3
       });
     }
     combined.sort((a, b) => a.start - b.start || b.pri - a.pri);
@@ -1289,6 +1331,7 @@
 
     const hasSyntax = Glyph.Syntax.hasHighlight(type);
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
+    const hasWordHl = !hasFind && wordHighlights.length > 0;
     const hasMulti = multiRanges.length > 0;
     const hasScope = Boolean(findScope && typeof findScope.start === 'number' && findScope.end > findScope.start);
     const isWrap = wrapEl.classList.contains('word-wrap');
@@ -1298,8 +1341,8 @@
     const canVirtualize = canUseViewportVirtualization();
     // Only disable overlay for giant un-virtualizable single/few-line files (>350KB with <200 lines)
     const tooLargeUnvirtualized =
-      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti && !hasScope;
-    const useOverlay = (hasSyntax || hasFind || hasMulti || hasScope) && !tooLargeUnvirtualized;
+      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti && !hasScope && !hasWordHl;
+    const useOverlay = (hasSyntax || hasFind || hasMulti || hasScope || hasWordHl) && !tooLargeUnvirtualized;
 
     const overlayToggled = useOverlay !== lastOverlayMode;
     if (overlayToggled) {
@@ -1307,6 +1350,7 @@
       lastOverlayMode = useOverlay;
     }
     if (!useOverlay) {
+      if (overlayToggled) hlInner.innerHTML = '';
       hlInner.style.paddingTop = '';
       hlInner.style.minHeight = '';
       lastOverlayLineCount = cachedLineCount;
@@ -1326,6 +1370,7 @@
     const { marks: mergedMarks, activeIdx: mergedActiveIdx } = buildOverlayMarks(findMatches, currentFindIdx, findScope);
     const multiSig = hasMulti ? multiRanges.map((r) => r.start + '-' + r.end).join(',') : '';
     const scopeSig = hasScope ? `${findScope.start}-${findScope.end}` : '';
+    const wordSig = hasWordHl ? `${wordHighlights.length}:${wordHighlights[0].start}:${wordHighlightCurIdx}` : '';
 
     // Fast Viewport Virtualization (works for BOTH unwrapped AND wrapped large files!)
     if (canUseViewportVirtualization()) {
@@ -1350,7 +1395,7 @@
         startY = startLine * lh;
       }
 
-      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}:${scopeSig}`;
+      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}:${scopeSig}:${wordSig}`;
       if (!contentChanged && sig === lastRenderedWindowSig) {
         return;
       }
@@ -2385,6 +2430,9 @@
     getMultiSelections,
     setMultiSelections,
     clearMultiSelections,
+    setWordHighlights,
+    clearWordHighlights,
+    getWordHighlights,
     transformMultiRanges,
     getMultiSelectionJoinedText
   };

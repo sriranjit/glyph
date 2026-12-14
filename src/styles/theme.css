@@ -90,6 +90,10 @@
   --find-hit-border: rgba(202, 138, 4, 0.55);
   --find-cur-bg: rgba(249, 115, 22, 0.42);
   --find-cur-border: rgba(234, 88, 12, 0.85);
+  --find-scope-bg: rgba(14, 165, 233, 0.24);
+  --find-scope-border: rgba(2, 132, 199, 0.58);
+  --word-hl-bg: rgba(20, 184, 166, 0.24);
+  --word-hl-border: rgba(13, 148, 136, 0.58);
 
   --scrollbar-thumb: rgba(15, 23, 42, 0.16);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.30);
@@ -190,6 +194,10 @@
   --find-hit-border: rgba(250, 204, 21, 0.52);
   --find-cur-bg: rgba(251, 146, 60, 0.45);
   --find-cur-border: rgba(251, 146, 60, 0.92);
+  --find-scope-bg: rgba(56, 189, 248, 0.28);
+  --find-scope-border: rgba(56, 189, 248, 0.62);
+  --word-hl-bg: rgba(45, 212, 191, 0.24);
+  --word-hl-border: rgba(45, 212, 191, 0.58);
 
   --scrollbar-thumb: rgba(255, 255, 255, 0.13);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
@@ -400,7 +408,7 @@
    Extended Full Editor Themes (data-app-theme)
    ========================================================================== */
 
-[data-app-theme="nord"] {
+:root[data-app-theme="nord"] {
   --bg-chrome: #242933;
   --bg-sidebar: #292e39;
   --bg-toolbar: #2b303c;
@@ -426,7 +434,7 @@
   --code-header: #434c5e;
 }
 
-[data-app-theme="dracula"] {
+:root[data-app-theme="dracula"] {
   --bg-chrome: #1e1f29;
   --bg-sidebar: #21222c;
   --bg-toolbar: #242632;
@@ -452,7 +460,7 @@
   --code-header: #3d4054;
 }
 
-[data-app-theme="monokai"] {
+:root[data-app-theme="monokai"] {
   --bg-chrome: #1b1c17;
   --bg-sidebar: #21221c;
   --bg-toolbar: #23241e;
@@ -478,7 +486,7 @@
   --code-header: #3c3d34;
 }
 
-[data-app-theme="tokyo-night"] {
+:root[data-app-theme="tokyo-night"] {
   --bg-chrome: #13141c;
   --bg-sidebar: #16161e;
   --bg-toolbar: #181924;
@@ -504,7 +512,7 @@
   --code-header: #2b3048;
 }
 
-[data-app-theme="catppuccin"] {
+:root[data-app-theme="catppuccin"] {
   --bg-chrome: #11111b;
   --bg-sidebar: #181825;
   --bg-toolbar: #1a1a2a;
@@ -530,7 +538,7 @@
   --code-header: #313244;
 }
 
-[data-app-theme="solarized-dark"] {
+:root[data-app-theme="solarized-dark"] {
   --bg-chrome: #001f27;
   --bg-sidebar: #03252e;
   --bg-toolbar: #073642;
@@ -556,7 +564,7 @@
   --code-header: #0d4452;
 }
 
-[data-app-theme="gruvbox"] {
+:root[data-app-theme="gruvbox"] {
   --bg-chrome: #1d2021;
   --bg-sidebar: #222222;
   --bg-toolbar: #252525;
@@ -582,7 +590,7 @@
   --code-header: #3c3836;
 }
 
-[data-app-theme="solarized-light"] {
+:root[data-app-theme="solarized-light"] {
   --bg-chrome: #e6dfc8;
   --bg-sidebar: #eee8d5;
   --bg-toolbar: #f5efdc;
@@ -608,7 +616,7 @@
   --code-header: #e4decb;
 }
 
-[data-app-theme="sepia"] {
+:root[data-app-theme="sepia"] {
   --bg-chrome: #e6dac3;
   --bg-sidebar: #efe5d1;
   --bg-toolbar: #f4ecdc;
@@ -634,7 +642,7 @@
   --code-header: #e2d6bd;
 }
 
-[data-app-theme="github-light"] {
+:root[data-app-theme="github-light"] {
   --bg-chrome: #f0f3f6;
   --bg-sidebar: #f6f8fa;
   --bg-toolbar: #f9fafb;
