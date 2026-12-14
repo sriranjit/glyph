@@ -497,6 +497,25 @@
         const rightTa = el.querySelector('#diff-right-input');
         const leftSel = el.querySelector('#diff-left-tab');
         const rightSel = el.querySelector('#diff-right-tab');
+
+        const diffTabBadge = (tabId) => {
+          if (!tabId) return null;
+          const tb = tabs.find((t) => t.id === tabId);
+          const lang = tb && (Glyph.Syntax.LANGUAGES[tb.type] || Glyph.Syntax.LANGUAGES.plain);
+          return lang ? { text: lang.badge, color: lang.badgeColor } : null;
+        };
+        Glyph.UI.upgradeSelect(leftSel, {
+          btnClass: 'glyph-select-diff',
+          minWidth: 230,
+          preventFocusSteal: false,
+          getBadge: diffTabBadge
+        });
+        Glyph.UI.upgradeSelect(rightSel, {
+          btnClass: 'glyph-select-diff',
+          minWidth: 230,
+          preventFocusSteal: false,
+          getBadge: diffTabBadge
+        });
         const editGrid = el.querySelector('#diff-edit-grid');
         const viewportShell = el.querySelector('#diff-viewport-shell');
         const viewport = el.querySelector('#diff-viewport');

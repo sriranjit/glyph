@@ -670,6 +670,9 @@ button {
 .tb-select + .tb-select {
   margin-left: 6px;
 }
+.tb-group[data-tb-group="typo"] {
+  gap: 6px;
+}
 .tb-select:hover,
 .tb-select:focus {
   border-color: var(--accent);
@@ -2781,15 +2784,100 @@ button.sb-pill:hover {
    6. Popovers, Color Pickers, Context Menu, Command Palette, Modals, Toasts
    ========================================================================== */
 
+@keyframes popoverReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes popoverRevealAbove {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes submenuReveal {
+  from {
+    opacity: 0;
+    transform: translateX(-5px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+@keyframes submenuRevealLeft {
+  from {
+    opacity: 0;
+    transform: translateX(5px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes slideDownFade {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes sidebarSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes panelFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .popover {
   position: fixed;
-  z-index: 100;
+  z-index: 260;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 11px;
   box-shadow: var(--shadow-md);
   padding: 10px;
   min-width: 210px;
+  transform-origin: top left;
+  animation: popoverReveal 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.popover.pop-above {
+  transform-origin: bottom left;
+  animation: popoverRevealAbove 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .popover-title {
@@ -2853,6 +2941,7 @@ button.sb-pill:hover {
   color: var(--fg-primary);
   font-size: 12.5px;
   text-align: left;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 .popover-menu-item:hover {
   background: var(--bg-hover);
@@ -2884,6 +2973,7 @@ button.sb-pill:hover {
   align-items: flex-start;
   justify-content: center;
   padding-top: 10vh;
+  animation: modalFadeIn 0.16s ease;
 }
 
 .modal-card {
@@ -2897,6 +2987,7 @@ button.sb-pill:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: modalPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .modal-header {
@@ -3161,6 +3252,11 @@ button.sb-pill:hover {
 .ctx-submenu-wrap:hover > .ctx-submenu,
 .ctx-submenu-wrap.open > .ctx-submenu {
   display: block;
+  animation: submenuReveal 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ctx-submenu-wrap:hover > .ctx-submenu.flip-left,
+.ctx-submenu-wrap.open > .ctx-submenu.flip-left {
+  animation: submenuRevealLeft 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Searchable Emoji Picker Popover */
@@ -5208,14 +5304,34 @@ body.zen-mode .statusbar {
   background: var(--warning-soft);
   color: var(--warning);
 }
-.gs-group.collapsed .gs-group-body,
-.gs-group.collapsed .gs-group-list {
-  display: none;
+.gs-group-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--fg-muted);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  flex-shrink: 0;
+}
+.gs-group.collapsed .gs-group-chev {
+  transform: rotate(-90deg);
+}
+.gs-group-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+.gs-group.collapsed .gs-group-collapse {
+  grid-template-rows: 0fr;
+  opacity: 0;
 }
 .gs-group-body,
 .gs-group-list {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
 }
 .gs-hit {
   display: flex;
@@ -5747,13 +5863,15 @@ body.zen-mode .statusbar {
   border-radius: 11px;
   background: var(--bg-subtle);
   overflow: hidden;
-  transition: border-color 0.14s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
-.settings-accordion[open] {
+.settings-accordion[data-open="true"] {
   border-color: var(--border-strong);
 }
 .settings-acc-head {
-  list-style: none;
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5761,13 +5879,9 @@ body.zen-mode .statusbar {
   padding: 12px 16px;
   cursor: pointer;
   user-select: none;
+  text-align: left;
   background: var(--bg-toolbar);
-  transition: background-color 0.12s ease;
-}
-.settings-acc-head::-webkit-details-marker,
-.settings-acc-head::marker {
-  display: none;
-  content: '';
+  transition: background-color 0.14s ease, border-color 0.2s ease;
 }
 .settings-acc-head:hover {
   background: var(--bg-hover);
@@ -5800,24 +5914,35 @@ body.zen-mode .statusbar {
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   color: var(--fg-muted);
-  transition: transform 0.16s ease, color 0.14s ease, background-color 0.14s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
   flex-shrink: 0;
 }
 .settings-acc-head:hover .settings-acc-chev {
   color: var(--fg-primary);
   border-color: var(--border-strong);
 }
-.settings-accordion[open] > .settings-acc-head {
-  border-bottom: 1px solid var(--border);
+.settings-accordion[data-open="true"] > .settings-acc-head {
+  border-bottom-color: var(--border);
 }
-.settings-accordion[open] > .settings-acc-head .settings-acc-chev {
+.settings-accordion[data-open="true"] > .settings-acc-head .settings-acc-chev {
   transform: rotate(180deg);
   color: var(--accent);
   background: var(--accent-soft);
   border-color: transparent;
 }
-.settings-accordion:not([open]) > .settings-acc-body {
-  display: none;
+.settings-acc-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+.settings-accordion[data-open="true"] > .settings-acc-collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.settings-acc-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 .settings-acc-body {
   padding: 14px 16px;
@@ -5825,6 +5950,11 @@ body.zen-mode .statusbar {
   flex-direction: column;
   gap: 12px;
   background: var(--bg-elevated);
+  transform: translateY(-6px);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.settings-accordion[data-open="true"] .settings-acc-body {
+  transform: translateY(0);
 }
 .settings-static-section {
   display: flex;
@@ -5853,6 +5983,189 @@ body.zen-mode .statusbar {
   .settings-modal-card .syntax-token-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Smooth Surface & Panel Reveals */
+.find-widget:not(.hide) {
+  animation: slideDownFade 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.info-banner:not(.hide) {
+  animation: slideDownFade 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sidebar:not(.hide) {
+  animation: sidebarSlideIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.csv-surface:not(.hide),
+.split-pane:not(.hide),
+.close-tabs-list:not(.hide) {
+  animation: panelFadeIn 0.18s ease;
+}
+
+/* Modern More-Menu-Style Custom Select Dropdowns */
+.glyph-native-select {
+  display: none !important;
+}
+.glyph-select-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  transition: background-color 0.13s ease, border-color 0.13s ease, box-shadow 0.15s ease;
+}
+.glyph-select-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.glyph-select-btn.open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  background: var(--bg-elevated);
+}
+.glyph-select-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.glyph-sel-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.glyph-sel-badge {
+  font-size: 8.5px !important;
+  padding: 1px 4px !important;
+  flex-shrink: 0;
+}
+.glyph-sel-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.glyph-sel-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.14s ease;
+}
+.glyph-sel-chev svg {
+  width: 13px;
+  height: 13px;
+}
+.glyph-select-btn.open .glyph-sel-chev {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+.glyph-select-type {
+  min-width: 128px;
+  max-width: 158px;
+}
+.glyph-select-font {
+  min-width: 112px;
+  max-width: 126px;
+}
+.glyph-select-size {
+  width: 68px;
+  min-width: 64px;
+}
+.glyph-select-split {
+  min-width: 180px;
+  max-width: 280px;
+}
+.glyph-select-diff {
+  flex: 1;
+  min-width: 140px;
+  height: 29px;
+}
+.glyph-select-modal-full {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.glyph-select-popover {
+  padding: 6px !important;
+  min-width: 170px;
+  max-width: 310px;
+}
+.glyph-select-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: min(360px, 62vh);
+  overflow-y: auto;
+}
+.glyph-select-opt {
+  padding: 6px 9px !important;
+  gap: 10px !important;
+}
+.glyph-select-opt.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.glyph-select-opt.kb-focus:not(.active) {
+  background: var(--bg-hover);
+}
+.glyph-sel-opt-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.glyph-sel-opt-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.glyph-sel-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* CSV Table Reset Button & Sorted Header Indicator */
+.csv-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+.csv-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.csv-reset-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.csv-th.sorted {
+  color: var(--accent);
+}
+.csv-sort-ind {
+  color: var(--accent);
+  font-size: 10px;
 }
 
 /* Balanced More Menu with Left/Right Flyout Submenus */
@@ -5888,4 +6201,25 @@ body.zen-mode .statusbar {
   font-size: 11px;
   color: var(--fg-muted);
   margin-left: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover,
+  .modal-backdrop,
+  .modal-card,
+  .find-widget,
+  .info-banner,
+  .sidebar,
+  .csv-surface,
+  .split-pane,
+  .ctx-submenu,
+  .settings-acc-collapse,
+  .settings-acc-body,
+  .settings-acc-chev,
+  .gs-group-collapse,
+  .gs-group-chev,
+  .glyph-sel-chev {
+    animation: none !important;
+    transition: none !important;
+  }
 }

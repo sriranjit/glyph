@@ -71,7 +71,8 @@
 
     const delimName = detectedDelim === '\t' ? 'TSV (Tab)' : detectedDelim === ';' ? 'CSV (Semicolon)' : 'CSV (Comma)';
     if (metaEl) {
-      metaEl.textContent = `${delimName} · ${Math.max(0, allRows.length - 1).toLocaleString()} rows · ${colCount} cols${filterText ? ` (${total.toLocaleString()} shown)` : ''}`;
+      const sortSuffix = sortCol >= 0 && headers[sortCol] ? ` · sorted by ${headers[sortCol]} ${sortDir > 0 ? '▲' : '▼'}` : '';
+      metaEl.textContent = `${delimName} · ${Math.max(0, allRows.length - 1).toLocaleString()} rows · ${colCount} cols${filterText ? ` (${total.toLocaleString()} shown)` : ''}${sortSuffix}`;
     }
 
     if (!total) {
@@ -136,6 +137,7 @@
       <div class="csv-toolbar">
         <span class="csv-meta" id="csv-meta"></span>
         <input type="text" id="csv-filter" class="find-input" style="width:220px;height:28px" placeholder="Filter rows…">
+        <button type="button" class="btn-secondary util-mini-btn csv-reset-btn" id="csv-reset-btn" title="Reset sort &amp; filter back to original row order" disabled>↺ Reset</button>
         <button type="button" class="btn-secondary util-mini-btn" id="csv-copy-md">Copy Markdown Table</button>
         <div class="csv-pager" id="csv-pager"></div>
       </div>
@@ -148,11 +150,41 @@
     `;
 
     const filterInp = container.querySelector('#csv-filter');
+    const resetBtn = container.querySelector('#csv-reset-btn');
+
+    const syncSortAndResetUi = () => {
+      const hasChanges = sortCol >= 0 || Boolean(filterText.trim());
+      if (resetBtn) {
+        resetBtn.disabled = !hasChanges;
+        resetBtn.classList.toggle('active', hasChanges);
+      }
+      container.querySelectorAll('th[data-csv-sort]').forEach((thEl) => {
+        const c = Number(thEl.dataset.csvSort);
+        const isCur = c === sortCol;
+        thEl.classList.toggle('sorted', isCur);
+        const ind = thEl.querySelector('.csv-sort-ind');
+        if (ind) ind.textContent = isCur ? (sortDir > 0 ? ' ▲' : ' ▼') : '';
+      });
+    };
+
     filterInp.addEventListener('input', () => {
       filterText = filterInp.value;
       page = 0;
       applyFilterAndSort();
+      syncSortAndResetUi();
       renderTableBody();
+    });
+
+    resetBtn.addEventListener('click', () => {
+      sortCol = -1;
+      sortDir = 1;
+      filterText = '';
+      page = 0;
+      filterInp.value = '';
+      applyFilterAndSort();
+      syncSortAndResetUi();
+      renderTableBody();
+      if (onToastCb) onToastCb('CSV table reset to original order', 'info');
     });
 
     container.querySelector('#csv-copy-md').addEventListener('click', () => {
@@ -169,11 +201,21 @@
       const th = e.target.closest('[data-csv-sort]');
       if (!th) return;
       const col = Number(th.dataset.csvSort);
-      if (sortCol === col) sortDir = -sortDir;
-      else { sortCol = col; sortDir = 1; }
-      container.querySelectorAll('.csv-sort-ind').forEach((s) => (s.textContent = ''));
-      th.querySelector('.csv-sort-ind').textContent = sortDir > 0 ? ' ▲' : ' ▼';
+      if (sortCol === col) {
+        if (sortDir === 1) {
+          sortDir = -1;
+        } else {
+          // 3rd click returns to original unsorted order
+          sortCol = -1;
+          sortDir = 1;
+        }
+      } else {
+        sortCol = col;
+        sortDir = 1;
+      }
+      page = 0;
       applyFilterAndSort();
+      syncSortAndResetUi();
       renderTableBody();
     });
 
@@ -192,6 +234,7 @@
       }
     });
 
+    syncSortAndResetUi();
     renderTableBody();
   }
 

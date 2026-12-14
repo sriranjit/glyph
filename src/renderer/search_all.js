@@ -183,11 +183,12 @@
               return `
                 <div class="gs-group">
                   <div class="gs-group-hdr" data-toggle-group="${gi}">
+                    <span class="gs-group-chev" aria-hidden="true">▾</span>
                     <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
                     <span class="gs-tab-name">${esc(g.tab.name)}${g.tab.readOnly ? ' 🔒' : ''}</span>
                     <span class="gs-tab-count">${g.hits.length}</span>
                   </div>
-                  <div class="gs-group-body">${rows}</div>
+                  <div class="gs-group-collapse"><div class="gs-group-body">${rows}</div></div>
                 </div>
               `;
             })

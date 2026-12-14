@@ -728,13 +728,12 @@
         if (!grpEl) return '';
         const label = grpEl.dataset.tbLabel || grpKey;
         const itemsHtml = [...grpEl.children]
-          .filter((c) => !c.classList.contains('hide'))
+          .filter((c) => !c.classList.contains('hide') && !c.classList.contains('glyph-select-btn'))
           .map((child) => {
             if (child.tagName === 'SELECT') {
-              const opts = [...child.options]
-                .map((o) => `<option value="${esc(o.value)}"${o.selected ? ' selected' : ''}>${esc(o.textContent)}</option>`)
-                .join('');
-              return `<select class="tb-select" data-ov-select="${child.id}" title="${esc(child.title || '')}" style="${child.id === 'sel-size' ? 'width:70px' : 'flex:1;min-width:120px'}">${opts}</select>`;
+              const selOpt = child.selectedOptions && child.selectedOptions[0];
+              const lbl = selOpt ? selOpt.textContent : child.value;
+              return `<button type="button" class="glyph-select-btn" data-ov-select-btn="${child.id}" title="${esc(child.title || '')}" style="${child.id === 'sel-size' ? 'width:76px' : 'flex:1;min-width:126px'}"><span class="glyph-sel-content"><span class="glyph-sel-label">${esc(lbl)}</span></span><span class="glyph-sel-chev" aria-hidden="true">${Glyph.Icons.chevDown}</span></button>`;
             }
             const disabled = child.classList.contains('disabled') || child.disabled;
             const active = child.classList.contains('active');
@@ -754,21 +753,33 @@
       sectionsHtml,
       (pop, close) => {
         pop.addEventListener('click', (e) => {
+          const selBtn = e.target.closest('[data-ov-select-btn]');
+          if (selBtn) {
+            const real = document.getElementById(selBtn.dataset.ovSelectBtn);
+            const r = selBtn.getBoundingClientRect();
+            close();
+            if (real) {
+              const opts =
+                real.id === 'sel-font'
+                  ? { minWidth: 196, getOptionStyle: (v) => `font-family:'${v}',sans-serif` }
+                  : real.id === 'sel-size'
+                    ? { minWidth: 108 }
+                    : {
+                        minWidth: 204,
+                        getBadge: (v) => {
+                          const l = Glyph.Syntax.LANGUAGES[v];
+                          return l ? { text: l.badge, color: l.badgeColor } : null;
+                        }
+                      };
+              Glyph.UI.openSelectPopover(real, { x: r.left, y: r.bottom + 4 }, opts);
+            }
+            return;
+          }
           const btn = e.target.closest('[data-ov-click]');
           if (!btn || btn.classList.contains('disabled')) return;
           const real = document.getElementById(btn.dataset.ovClick);
           close();
           if (real) real.click();
-        });
-        pop.querySelectorAll('[data-ov-select]').forEach((sel) => {
-          sel.addEventListener('change', () => {
-            const real = document.getElementById(sel.dataset.ovSelect);
-            if (real) {
-              real.value = sel.value;
-              real.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            close();
-          });
         });
       },
       'tb-overflow-popover'
@@ -3755,6 +3766,38 @@
       .join('');
     els.selFont.innerHTML = FONTS.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
     els.selSize.innerHTML = FONT_SIZES.map((n) => `<option value="${n}">${n}px</option>`).join('');
+
+    // Upgrade toolbar & split dropdowns into sleek More-menu-style custom popovers!
+    Glyph.UI.upgradeSelect(els.selType, {
+      btnClass: 'glyph-select-type',
+      minWidth: 214,
+      getBadge(val) {
+        const lang = Glyph.Syntax.LANGUAGES[val];
+        return lang ? { text: lang.badge, color: lang.badgeColor } : null;
+      }
+    });
+    Glyph.UI.upgradeSelect(els.selFont, {
+      btnClass: 'glyph-select-font',
+      minWidth: 204,
+      getOptionStyle(val) {
+        return `font-family:'${val}',sans-serif`;
+      }
+    });
+    Glyph.UI.upgradeSelect(els.selSize, {
+      btnClass: 'glyph-select-size',
+      minWidth: 108
+    });
+    if (els.splitTabSelect) {
+      Glyph.UI.upgradeSelect(els.splitTabSelect, {
+        btnClass: 'glyph-select-split',
+        minWidth: 230,
+        getBadge(tabId) {
+          const tb = S.tabs.find((x) => x.id === tabId);
+          const lang = tb && (Glyph.Syntax.LANGUAGES[tb.type] || Glyph.Syntax.LANGUAGES.plain);
+          return lang ? { text: lang.badge, color: lang.badgeColor } : null;
+        }
+      });
+    }
 
     document.querySelectorAll('.toolbar button').forEach((btn) => {
       btn.addEventListener('mousedown', (e) => e.preventDefault());

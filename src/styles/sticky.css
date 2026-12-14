@@ -36,6 +36,11 @@ body[data-mode="card"] .sticky-orb-wrap {
   50% { opacity: 1; transform: scale(1.06); }
 }
 
+@keyframes orbReveal {
+  0% { opacity: 0; transform: scale(0.84); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
 .sticky-orb-wrap {
   width: 100%;
   height: 100%;
@@ -43,6 +48,7 @@ body[data-mode="card"] .sticky-orb-wrap {
   align-items: center;
   justify-content: center;
   position: relative;
+  animation: orbReveal 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sticky-orb-halo {
@@ -334,9 +340,75 @@ body[data-mode="card"] .sticky-orb-wrap {
   user-select: text;
 }
 
+:root[data-app-theme="ubuntu-cobalt"] .sticky-card-glow {
+  background: #0088ff;
+  opacity: 0.28;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .sticky-card {
+  background: #001b33;
+  border-color: #0b3a66;
+  color: #ffffff;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .sticky-head,
+:root[data-app-theme="ubuntu-cobalt"] .sticky-foot {
+  background: #001428;
+  border-color: #0b3a66;
+  color: #dbeafe;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .sticky-title-row {
+  border-bottom-color: #0b3a66;
+}
+
 :root[data-app-theme="ubuntu-cobalt"] .sticky-body,
 :root[data-app-theme="ubuntu-cobalt"] .sticky-title {
+  color: #ffffff;
   caret-color: #ffffff;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .sticky-body::placeholder,
+:root[data-app-theme="ubuntu-cobalt"] .sticky-title::placeholder,
+:root[data-app-theme="ubuntu-cobalt"] .sticky-meta {
+  color: #7ea8d4;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-btn {
+  color: #9cc4eb;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-btn:hover {
+  background: rgba(0, 136, 255, 0.22);
+  color: #ffffff;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-tab-pill {
+  background: rgba(255, 255, 255, 0.08);
+  color: #a9c7e6;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-tab-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-tab-pill.active {
+  background: rgba(0, 136, 255, 0.28);
+  border-color: #38a3ff;
+  color: #ffffff;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-foot-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: #0d4070;
+  color: #dbeafe;
+}
+
+:root[data-app-theme="ubuntu-cobalt"] .st-foot-btn:hover {
+  background: rgba(0, 136, 255, 0.24);
+  border-color: #38a3ff;
+  color: #ffffff;
 }
 
 .sticky-body::placeholder {

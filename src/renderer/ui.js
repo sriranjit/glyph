@@ -73,6 +73,14 @@
     const pr = pop.getBoundingClientRect();
     const maxL = window.innerWidth - pr.width - 10;
     const maxT = window.innerHeight - pr.height - 10;
+    if (anchorOrPoint instanceof Element && top > maxT) {
+      const r = anchorOrPoint.getBoundingClientRect();
+      const aboveTop = r.top - pr.height - 6;
+      if (aboveTop >= 8) {
+        top = aboveTop;
+        pop.classList.add('pop-above');
+      }
+    }
     pop.style.left = Math.max(8, Math.min(left, maxL)) + 'px';
     pop.style.top = Math.max(8, Math.min(top, maxT)) + 'px';
 
@@ -84,6 +92,7 @@
 
   document.addEventListener('mousedown', (e) => {
     if (activePopover && !activePopover.contains(e.target)) {
+      if (activePopoverAnchor && activePopoverAnchor.contains(e.target)) return;
       closePopover();
     }
   });
@@ -92,6 +101,218 @@
       closePopover();
     }
   });
+
+  /* ---------- Modern More-Menu-Style Custom Select Dropdowns ---------- */
+  function openSelectPopover(selectEl, anchorEl, opts = {}) {
+    if (!selectEl || selectEl.disabled) return null;
+    const anchor = anchorEl || selectEl;
+    const options = [...selectEl.options].filter((o) => !o.hidden);
+    if (!options.length) return null;
+    const curVal = selectEl.value;
+    const checkSvg = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.6"/></svg>';
+
+    const itemsHtml = options
+      .map((opt, idx) => {
+        const val = opt.value;
+        const label = opt.textContent || '';
+        const isSel = val === curVal;
+        const badge = typeof opts.getBadge === 'function' ? opts.getBadge(val, label, opt) : null;
+        const itemStyle = typeof opts.getOptionStyle === 'function' ? opts.getOptionStyle(val, label, opt) : '';
+        const extraCls = typeof opts.getOptionClass === 'function' ? opts.getOptionClass(val, label, opt) : '';
+        return `
+          <button type="button" class="popover-menu-item glyph-select-opt${isSel ? ' active' : ''}${opt.disabled ? ' disabled' : ''}${extraCls ? ' ' + extraCls : ''}" data-sel-idx="${idx}" data-sel-val="${esc(val)}"${opt.disabled ? ' disabled' : ''}>
+            <span class="glyph-sel-opt-main">
+              ${badge ? `<span class="tab-badge" style="--badge-color:${badge.color}">${esc(badge.text)}</span>` : ''}
+              <span class="glyph-sel-opt-text"${itemStyle ? ` style="${itemStyle}"` : ''}>${esc(label)}</span>
+            </span>
+            <span class="glyph-sel-check">${isSel ? checkSvg : ''}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const extraClass = 'glyph-select-popover' + (opts.menuClass ? ' ' + opts.menuClass : '');
+    let keyHandler = null;
+    const isEl = anchor instanceof Element;
+    const onClose = () => {
+      if (keyHandler) {
+        document.removeEventListener('keydown', keyHandler, true);
+        keyHandler = null;
+      }
+      if (isEl) {
+        anchor.classList.remove('open');
+        anchor.setAttribute('aria-expanded', 'false');
+      }
+      if (typeof opts.onClose === 'function') opts.onClose();
+    };
+
+    const pop = openPopover(
+      anchor,
+      `<div class="glyph-select-list" role="listbox">${itemsHtml}</div>`,
+      (popEl, close) => {
+        if (isEl) {
+          anchor.classList.add('open');
+          anchor.setAttribute('aria-expanded', 'true');
+        }
+        const arW = isEl ? Math.round(anchor.getBoundingClientRect().width) : 0;
+        const minW = Math.max(opts.minWidth || 160, arW);
+        popEl.style.minWidth = minW + 'px';
+        // Re-clamp horizontal bounds after applying minWidth
+        const pr2 = popEl.getBoundingClientRect();
+        if (pr2.right > window.innerWidth - 10) {
+          popEl.style.left = Math.max(8, window.innerWidth - pr2.width - 10) + 'px';
+        }
+
+        const list = popEl.querySelector('.glyph-select-list');
+        const activeBtn = list && list.querySelector('.glyph-select-opt.active');
+        if (activeBtn) {
+          requestAnimationFrame(() => activeBtn.scrollIntoView({ block: 'nearest' }));
+        }
+
+        let focusIdx = options.findIndex((o) => o.value === curVal);
+        if (focusIdx < 0) focusIdx = 0;
+
+        const highlightFocus = () => {
+          popEl.querySelectorAll('.glyph-select-opt').forEach((b, i) => {
+            b.classList.toggle('kb-focus', i === focusIdx);
+          });
+          const curBtn = popEl.querySelector(`.glyph-select-opt[data-sel-idx="${focusIdx}"]`);
+          if (curBtn) curBtn.scrollIntoView({ block: 'nearest' });
+        };
+
+        const pickValue = (val) => {
+          const changed = selectEl.value !== val;
+          close();
+          if (changed || opts.alwaysEmit) {
+            selectEl.value = val;
+            selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          if (typeof opts.onSelect === 'function') opts.onSelect(val);
+        };
+
+        popEl.addEventListener('click', (e) => {
+          const btn = e.target.closest('.glyph-select-opt');
+          if (!btn || btn.disabled) return;
+          pickValue(btn.dataset.selVal);
+        });
+
+        keyHandler = (e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusIdx = (focusIdx + 1) % options.length;
+            highlightFocus();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusIdx = (focusIdx - 1 + options.length) % options.length;
+            highlightFocus();
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusIdx = 0;
+            highlightFocus();
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusIdx = options.length - 1;
+            highlightFocus();
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            const opt = options[focusIdx];
+            if (opt && !opt.disabled) pickValue(opt.value);
+          }
+        };
+        document.addEventListener('keydown', keyHandler, true);
+      },
+      extraClass,
+      onClose
+    );
+    return pop;
+  }
+
+  function upgradeSelect(selectEl, opts = {}) {
+    if (!selectEl) return null;
+    if (selectEl._glyphSelectApi) {
+      selectEl._glyphSelectApi.sync();
+      return selectEl._glyphSelectApi;
+    }
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'glyph-select-btn' + (opts.btnClass ? ' ' + opts.btnClass : '');
+    if (selectEl.id) btn.id = selectEl.id + '-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    if (selectEl.title) btn.title = selectEl.title;
+    if (opts.style) btn.setAttribute('style', opts.style);
+
+    const chevHtml = '<span class="glyph-sel-chev" aria-hidden="true">' + Glyph.Icons.chevDown + '</span>';
+
+    const sync = () => {
+      const selOpt = selectEl.selectedOptions && selectEl.selectedOptions[0]
+        ? selectEl.selectedOptions[0]
+        : [...selectEl.options].find((o) => o.value === selectEl.value) || selectEl.options[0];
+      const val = selOpt ? selOpt.value : '';
+      const label = selOpt ? selOpt.textContent : (opts.placeholder || 'Select…');
+      const badge = typeof opts.getBadge === 'function' ? opts.getBadge(val, label, selOpt) : null;
+      const lblStyle = typeof opts.getTriggerLabelStyle === 'function' ? opts.getTriggerLabelStyle(val, label, selOpt) : '';
+      btn.innerHTML = `
+        <span class="glyph-sel-content">
+          ${badge ? `<span class="tab-badge glyph-sel-badge" style="--badge-color:${badge.color}">${esc(badge.text)}</span>` : ''}
+          <span class="glyph-sel-label"${lblStyle ? ` style="${lblStyle}"` : ''}>${esc(label)}</span>
+        </span>
+        ${chevHtml}
+      `;
+      btn.classList.toggle('hide', selectEl.classList.contains('hide'));
+      btn.disabled = Boolean(selectEl.disabled);
+      if (selectEl.title) btn.title = selectEl.title;
+    };
+
+    selectEl.classList.add('glyph-native-select');
+    selectEl.tabIndex = -1;
+    selectEl.setAttribute('aria-hidden', 'true');
+    selectEl.insertAdjacentElement('afterend', btn);
+
+    // Keep editor focus intact on toolbar mousedown while still allowing click toggle
+    btn.addEventListener('mousedown', (e) => {
+      if (opts.preventFocusSteal !== false) e.preventDefault();
+    });
+    btn.addEventListener('click', () => {
+      openSelectPopover(selectEl, btn, opts);
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        openSelectPopover(selectEl, btn, opts);
+      }
+    });
+
+    // Intercept programmatic selectEl.value = '...' so trigger always stays 100% synced!
+    const protoDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    if (protoDesc && protoDesc.get && protoDesc.set) {
+      Object.defineProperty(selectEl, 'value', {
+        configurable: true,
+        get() {
+          return protoDesc.get.call(this);
+        },
+        set(v) {
+          protoDesc.set.call(this, v);
+          sync();
+        }
+      });
+    }
+
+    selectEl.addEventListener('change', sync);
+    const mo = new MutationObserver(sync);
+    mo.observe(selectEl, { attributes: true, attributeFilter: ['class', 'disabled', 'title'], childList: true, subtree: true });
+
+    const api = { btn, sync, open: () => openSelectPopover(selectEl, btn, opts), destroy: () => mo.disconnect() };
+    selectEl._glyphSelectApi = api;
+    sync();
+    return api;
+  }
 
   /* ---------- Color Swatch Popover ---------- */
   const TEXT_SWATCHES = [
@@ -433,19 +654,33 @@
 
     const chevSvg = '<span class="settings-acc-chev" aria-hidden="true">' + Glyph.Icons.chevDown + '</span>';
 
+    const makeAccordion = (id, title, sub, isOpen, innerHtml) => `
+        <div class="settings-accordion" id="${id}" data-open="${isOpen ? 'true' : 'false'}">
+          <button type="button" class="settings-acc-head" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="settings-acc-title-wrap">
+              <span class="settings-acc-title">${title}</span>
+              <span class="settings-acc-sub">${sub}</span>
+            </div>
+            ${chevSvg}
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-collapse-inner">
+              <div class="settings-acc-body">${innerHtml}</div>
+            </div>
+          </div>
+        </div>
+    `;
+
     openModal({
       title: 'Appearance, Themes & Editor Settings',
       cardClass: 'settings-modal-card',
       bodyHtml: `
-        <details class="settings-accordion" id="set-sec-themes" open>
-          <summary class="settings-acc-head">
-            <div class="settings-acc-title-wrap">
-              <span class="settings-acc-title">Editor Themes</span>
-              <span class="settings-acc-sub">12 built-in dark &amp; light presets including Ubuntu Cobalt</span>
-            </div>
-            ${chevSvg}
-          </summary>
-          <div class="settings-acc-body">
+        ${makeAccordion(
+          'set-sec-themes',
+          'Editor Themes',
+          '12 built-in dark &amp; light presets including Ubuntu Cobalt',
+          true,
+          `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
               <div class="setting-desc">Quick Base Mode</div>
               <div class="segmented" id="set-theme-seg">
@@ -454,53 +689,44 @@
               </div>
             </div>
             <div class="app-theme-grid" id="set-app-themes">${appThemesHtml}</div>
-          </div>
-        </details>
+          `
+        )}
 
-        <details class="settings-accordion" id="set-sec-custom-theme">
-          <summary class="settings-acc-head">
-            <div class="settings-acc-title-wrap">
-              <span class="settings-acc-title">Customize Theme Colors</span>
-              <span class="settings-acc-sub">Fine-tune editor background, text, toolbar, sidebar, selection &amp; accent</span>
-            </div>
-            ${chevSvg}
-          </summary>
-          <div class="settings-acc-body">
+        ${makeAccordion(
+          'set-sec-custom-theme',
+          'Customize Theme Colors',
+          'Fine-tune editor background, text, toolbar, sidebar, selection &amp; accent',
+          false,
+          `
             <div style="display:flex;align-items:center;justify-content:space-between">
               <span class="setting-desc">Overrides apply live across the workspace</span>
               <button type="button" class="btn-secondary" id="set-reset-theme" style="height:26px;padding:0 10px;font-size:11.5px">Reset Theme Colors</button>
             </div>
             <div class="syntax-token-grid" id="set-theme-colors">${themeColorRowsHtml}</div>
-          </div>
-        </details>
+          `
+        )}
 
-        <details class="settings-accordion" id="set-sec-syntax">
-          <summary class="settings-acc-head">
-            <div class="settings-acc-title-wrap">
-              <span class="settings-acc-title">Syntax Highlighting Colors</span>
-              <span class="settings-acc-sub">Palettes &amp; per-token colors for SQL, Java, Terminal, Markdown &amp; Code</span>
-            </div>
-            ${chevSvg}
-          </summary>
-          <div class="settings-acc-body">
+        ${makeAccordion(
+          'set-sec-syntax',
+          'Syntax Highlighting Colors',
+          'Palettes &amp; per-token colors for SQL, Java, Terminal, Markdown &amp; Code',
+          false,
+          `
             <div class="palette-cards" id="set-palettes">${palettesHtml}</div>
             <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
               <div class="setting-label">Individual Token Colors</div>
               <button type="button" class="btn-secondary" id="set-reset-syn" style="height:26px;padding:0 10px;font-size:11.5px">Reset to Palette</button>
             </div>
             <div class="syntax-token-grid" id="set-tokens">${tokenRowsHtml}</div>
-          </div>
-        </details>
+          `
+        )}
 
-        <details class="settings-accordion" id="set-sec-editor" open>
-          <summary class="settings-acc-head">
-            <div class="settings-acc-title-wrap">
-              <span class="settings-acc-title">Editor, Folding &amp; Display</span>
-              <span class="settings-acc-sub">Word wrap, line numbers, folding, whitespace, spell check &amp; selection</span>
-            </div>
-            ${chevSvg}
-          </summary>
-          <div class="settings-acc-body">
+        ${makeAccordion(
+          'set-sec-editor',
+          'Editor, Folding &amp; Display',
+          'Word wrap, line numbers, folding, whitespace, spell check &amp; selection',
+          true,
+          `
             <label class="setting-row" style="cursor:pointer">
               <div><div class="setting-label">Word Wrap</div><div class="setting-desc">Wrap long lines in code &amp; Markdown editors</div></div>
               <span class="toggle-switch">
@@ -564,18 +790,15 @@
                 <span class="toggle-slider"></span>
               </span>
             </label>
-          </div>
-        </details>
+          `
+        )}
 
-        <details class="settings-accordion" id="set-sec-suggest">
-          <summary class="settings-acc-head">
-            <div class="settings-acc-title-wrap">
-              <span class="settings-acc-title">Auto-Suggest &amp; Completion</span>
-              <span class="settings-acc-sub">Syntax popups (SQL, Terminal, Java) &amp; Plain Text gray ghost text</span>
-            </div>
-            ${chevSvg}
-          </summary>
-          <div class="settings-acc-body">
+        ${makeAccordion(
+          'set-sec-suggest',
+          'Auto-Suggest &amp; Completion',
+          'Syntax popups (SQL, Terminal, Java) &amp; Plain Text gray ghost text',
+          false,
+          `
             <label class="setting-row" style="cursor:pointer">
               <div><div class="setting-label">Syntax Auto-Suggest Popup (SQL, Terminal &amp; Java)</div><div class="setting-desc">Show completion menu while typing (or press Ctrl+Space)</div></div>
               <span class="toggle-switch">
@@ -613,8 +836,8 @@
                 <span class="toggle-slider"></span>
               </span>
             </label>
-          </div>
-        </details>
+          `
+        )}
 
         <div class="settings-static-section" id="set-sec-tools">
           <div class="settings-static-heading">AI, Shortcuts &amp; Software Updates</div>
@@ -651,6 +874,16 @@
       footerHtml: `<span style="margin-right:auto;font-size:12px;color:var(--fg-muted)">Created by Sri Ranjit M &copy; 2026</span><button type="button" class="btn-primary" data-modal-done>Done</button>`,
       onBind(el, close) {
         el.querySelector('[data-modal-done]').addEventListener('click', close);
+        // Smooth CSS-grid accordion toggle for Settings collapsible panels
+        el.querySelectorAll('.settings-accordion > .settings-acc-head').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const acc = btn.closest('.settings-accordion');
+            if (!acc) return;
+            const willOpen = acc.dataset.open !== 'true';
+            acc.dataset.open = willOpen ? 'true' : 'false';
+            btn.setAttribute('aria-expanded', String(willOpen));
+          });
+        });
         el.querySelector('#set-open-shortcuts')?.addEventListener('click', () => {
           close();
           openShortcutsModal(callbacks.onShortcutsChanged);
@@ -1495,6 +1728,8 @@
     toast,
     openPopover,
     closePopover,
+    openSelectPopover,
+    upgradeSelect,
     openColorPopover,
     openEmojiPicker,
     openContextMenu,

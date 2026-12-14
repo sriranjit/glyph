@@ -388,6 +388,12 @@
         const optsWrap = el.querySelector('#trk-col-opts-wrap');
         const inpOpts = el.querySelector('#trk-col-opts');
 
+        Glyph.UI.upgradeSelect(selType, {
+          btnClass: 'glyph-select-modal-full',
+          minWidth: 240,
+          preventFocusSteal: false
+        });
+
         selType.addEventListener('change', () => {
           optsWrap.classList.toggle('hide', selType.value !== 'select');
         });
@@ -766,6 +772,19 @@
           }
         }
       }
+    });
+
+    // Modern More-menu-style popover when clicking Tracker status/priority select pills
+    rootEl.addEventListener('mousedown', (e) => {
+      const sel = e.target.closest('select.trk-select-pill');
+      if (!sel || e.button !== 0) return;
+      e.preventDefault();
+      Glyph.UI.openSelectPopover(sel, sel, {
+        minWidth: 156,
+        onSelect() {
+          sel.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
     });
 
     // Record undo snapshot on blur of text inputs
