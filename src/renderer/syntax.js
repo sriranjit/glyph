@@ -455,7 +455,7 @@
         }
         const hitEnd = Math.min(seg.end, fm.end);
         const hitTxt = escHtml(src.slice(cur, hitEnd));
-        const markCls = k === currentIdx ? 'fm-cur' : 'fm-hit';
+        const markCls = fm.cls ? fm.cls : (k === currentIdx ? 'fm-cur' : 'fm-hit');
         const inner = seg.cls ? `<span class="${seg.cls}">${hitTxt}</span>` : hitTxt;
         html += `<mark class="${markCls}">${inner}</mark>`;
         cur = hitEnd;

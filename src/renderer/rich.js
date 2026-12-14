@@ -7,11 +7,16 @@
   let lastRange = null;
   let onEditCb = null;
   let onStateChangeCb = null;
+  let getMultiWordSelectCb = null;
+  let onMultiSelectionChangeCb = null;
   let pendingCustomTypingColor = '';
   let draggingPollOpt = null;
   let isTripleClickRt = false;
   let rtLineSelAnchorIdx = -1;
   let rtLineSelFocusIdx = -1;
+  let richMultiRanges = [];
+  let pendingRtMultiAdd = false;
+  let isApplyingRichMulti = false;
   const activeTableCells = new WeakMap();
 
   /* Theme default ink colors that Chromium contenteditable often injects inline by accident */
@@ -676,11 +681,146 @@
     return false;
   }
 
+  /* ---------- Non-Contiguous Multi-Word Selection in Rich Text ---------- */
+  function paintRichMultiHighlights() {
+    try {
+      if (global.CSS && global.CSS.highlights && typeof global.Highlight === 'function') {
+        if (richMultiRanges.length) {
+          global.CSS.highlights.set('glyph-multi-sel', new global.Highlight(...richMultiRanges));
+        } else {
+          global.CSS.highlights.delete('glyph-multi-sel');
+        }
+      }
+    } catch {}
+    if (typeof onMultiSelectionChangeCb === 'function') {
+      onMultiSelectionChangeCb(richMultiRanges.length, getRichMultiSelectionText().length);
+    }
+  }
+
+  function clearMultiSelections() {
+    if (!richMultiRanges.length) return;
+    richMultiRanges = [];
+    paintRichMultiHighlights();
+  }
+
+  function expandTextNodePointToWord(node, offset) {
+    if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+    const txt = node.nodeValue || '';
+    if (!txt.length) return null;
+    const isWordCh = (c) => /[\w$-]/.test(c || '');
+    let idx = Math.max(0, Math.min(offset, txt.length));
+    if (idx === txt.length || !isWordCh(txt[idx])) {
+      if (idx > 0 && isWordCh(txt[idx - 1])) idx--;
+      else return null;
+    }
+    let s = idx;
+    let e = idx + 1;
+    while (s > 0 && isWordCh(txt[s - 1])) s--;
+    while (e < txt.length && isWordCh(txt[e])) e++;
+    if (e <= s) return null;
+    const r = document.createRange();
+    r.setStart(node, s);
+    r.setEnd(node, e);
+    return r;
+  }
+
+  function rangesEqual(a, b) {
+    try {
+      return (
+        a.compareBoundaryPoints(Range.START_TO_START, b) === 0 &&
+        a.compareBoundaryPoints(Range.END_TO_END, b) === 0
+      );
+    } catch { return false; }
+  }
+
+  function rangesOverlap(a, b) {
+    try {
+      return (
+        a.compareBoundaryPoints(Range.END_TO_START, b) < 0 &&
+        a.compareBoundaryPoints(Range.START_TO_END, b) > 0
+      );
+    } catch { return false; }
+  }
+
+  function addOrToggleRichMultiRange(range, allowToggleOff = true) {
+    if (!range || range.collapsed || !rt || !rt.contains(range.commonAncestorContainer)) return;
+    const cloned = range.cloneRange();
+    if (allowToggleOff) {
+      const idx = richMultiRanges.findIndex((r) => rangesEqual(r, cloned));
+      if (idx >= 0) {
+        richMultiRanges.splice(idx, 1);
+        paintRichMultiHighlights();
+        return;
+      }
+    }
+    // Remove any overlapping old ranges and keep sorted in document order
+    richMultiRanges = richMultiRanges.filter((r) => !rangesOverlap(r, cloned));
+    richMultiRanges.push(cloned);
+    richMultiRanges.sort((a, b) => {
+      try { return a.compareBoundaryPoints(Range.START_TO_START, b); }
+      catch { return 0; }
+    });
+    paintRichMultiHighlights();
+  }
+
+  function setMultiSelections(ranges) {
+    richMultiRanges = [];
+    if (Array.isArray(ranges)) {
+      for (const r of ranges) {
+        if (r && !r.collapsed && rt && rt.contains(r.commonAncestorContainer)) {
+          addOrToggleRichMultiRange(r, false);
+        }
+      }
+    }
+    paintRichMultiHighlights();
+  }
+
+  function getMultiSelections() {
+    return richMultiRanges.filter((r) => rt && rt.contains(r.commonAncestorContainer) && !r.collapsed);
+  }
+
+  function getRichMultiSelectionText() {
+    const valid = getMultiSelections();
+    return valid.map((r) => cleanZeroWidth(r.toString())).filter(Boolean).join(' ');
+  }
+
+  function applyToRichMultiRanges(singleRangeOp) {
+    const valid = getMultiSelections();
+    if (!valid.length) return false;
+    isApplyingRichMulti = true;
+    const sel = global.getSelection();
+    const updated = [];
+    try {
+      // Iterate in reverse document order so earlier DOM ranges remain valid!
+      for (let i = valid.length - 1; i >= 0; i--) {
+        const r = valid[i];
+        if (!rt.contains(r.commonAncestorContainer)) continue;
+        sel.removeAllRanges();
+        sel.addRange(r);
+        lastRange = r.cloneRange();
+        singleRangeOp(r);
+        if (sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+          updated.unshift(sel.getRangeAt(0).cloneRange());
+        }
+      }
+      richMultiRanges = updated;
+      paintRichMultiHighlights();
+    } finally {
+      isApplyingRichMulti = false;
+    }
+    normalizeDefaultColors(rt);
+    if (onEditCb) onEditCb();
+    notifyFormatState();
+    return true;
+  }
+
   /* ---------- Init & Event Listeners ---------- */
   function init(el, callbacks) {
     rt = el;
     onEditCb = callbacks && callbacks.onEdit;
     onStateChangeCb = callbacks && callbacks.onStateChange;
+    getMultiWordSelectCb = callbacks && callbacks.getMultiWordSelect;
+    onMultiSelectionChangeCb = callbacks && callbacks.onMultiSelectionChange;
 
     try {
       document.execCommand('styleWithCSS', false, true);
@@ -726,6 +866,18 @@
       }
       rtLineSelAnchorIdx = -1;
       rtLineSelFocusIdx = -1;
+      const multiEnabled = typeof getMultiWordSelectCb === 'function' && getMultiWordSelectCb();
+      if (multiEnabled && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        const sel = global.getSelection();
+        if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+          addOrToggleRichMultiRange(sel.getRangeAt(0), false);
+        }
+        pendingRtMultiAdd = true;
+        isTripleClickRt = false;
+        return;
+      }
+      pendingRtMultiAdd = false;
+      if (richMultiRanges.length) clearMultiSelections();
       isTripleClickRt = e.detail === 3;
       // Enable option drag ONLY when grabbing the drag handle (so inline text selection inside options never conflicts!)
       const grip = e.target.closest('.rt-poll-drag');
@@ -736,6 +888,25 @@
     });
 
     rt.addEventListener('mouseup', (e) => {
+      if (pendingRtMultiAdd) {
+        pendingRtMultiAdd = false;
+        const sel = global.getSelection();
+        if (sel && sel.rangeCount && rt.contains(sel.anchorNode)) {
+          const r = sel.getRangeAt(0);
+          if (!r.collapsed) {
+            addOrToggleRichMultiRange(r, true);
+          } else {
+            const wr = expandTextNodePointToWord(r.startContainer, r.startOffset);
+            if (wr) {
+              addOrToggleRichMultiRange(wr, true);
+              sel.removeAllRanges();
+              sel.addRange(wr);
+              lastRange = wr.cloneRange();
+            }
+          }
+        }
+        return;
+      }
       if (e.detail === 3 || isTripleClickRt) {
         isTripleClickRt = false;
         const sel = global.getSelection();
@@ -921,6 +1092,7 @@
 
   function clearSavedSelection() {
     lastRange = null;
+    clearMultiSelections();
   }
 
   function restoreSelection() {
@@ -940,6 +1112,7 @@
   }
 
   function hasNonEmptySelection() {
+    if (getMultiSelections().length > 0) return true;
     const sel = global.getSelection();
     if (sel && sel.rangeCount && rt && rt.contains(sel.anchorNode) && !sel.isCollapsed) {
       return true;
@@ -948,6 +1121,16 @@
   }
 
   function exec(cmd, value = null) {
+    const multiEligible = !isApplyingRichMulti && getMultiSelections().length > 0 && /^(bold|italic|underline|strikeThrough|hiliteColor|foreColor|fontName|removeFormat)$/i.test(cmd);
+    if (multiEligible) {
+      applyToRichMultiRanges(() => {
+        try {
+          document.execCommand('styleWithCSS', false, true);
+          document.execCommand(cmd, false, value);
+        } catch {}
+      });
+      return;
+    }
     restoreSelection();
     try {
       document.execCommand('styleWithCSS', false, true);
@@ -979,7 +1162,56 @@
     return false;
   }
 
+  function getSelectedListItems() {
+    const sel = global.getSelection();
+    if (!sel || !sel.rangeCount || !rt) return [];
+    const range = sel.getRangeAt(0);
+    if (!rt.contains(range.commonAncestorContainer)) return [];
+    const result = [];
+    const seen = new Set();
+    const addLi = (li) => {
+      if (li && rt.contains(li) && !seen.has(li)) {
+        seen.add(li);
+        result.push(li);
+      }
+    };
+    const startLi = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest('li');
+    const endLi = (range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement)?.closest('li');
+    if (startLi) addLi(startLi);
+    if (endLi) addLi(endLi);
+    if (!range.collapsed) {
+      rt.querySelectorAll('li').forEach((li) => {
+        try {
+          if (range.intersectsNode(li)) addLi(li);
+        } catch {}
+      });
+    }
+    return result;
+  }
+
+  function syncSelectedListItemsStyle(prop, value) {
+    const items = getSelectedListItems();
+    for (const li of items) {
+      if (value) {
+        li.style[prop] = value;
+        if (prop === 'color') {
+          li.dataset.inkColor = 'custom';
+          li.classList.remove('rt-default-color');
+        }
+      } else {
+        li.style[prop] = '';
+        if (prop === 'color' && li.dataset && li.dataset.inkColor) {
+          delete li.dataset.inkColor;
+        }
+      }
+    }
+  }
+
   function setTextColor(color) {
+    if (!isApplyingRichMulti && getMultiSelections().length > 0) {
+      applyToRichMultiRanges(() => setTextColor(color));
+      return;
+    }
     restoreSelection();
     if (!color) {
       pendingCustomTypingColor = '';
@@ -990,6 +1222,7 @@
       const sel = global.getSelection();
       if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
         pendingCustomTypingColor = '';
+        syncSelectedListItemsStyle('color', color);
         const range = sel.getRangeAt(0);
         const frag = range.extractContents();
         const span = document.createElement('span');
@@ -1009,6 +1242,7 @@
         lastRange = range.cloneRange();
       } else {
         pendingCustomTypingColor = color;
+        syncSelectedListItemsStyle('color', color);
         document.execCommand('styleWithCSS', false, true);
         document.execCommand('foreColor', false, color);
       }
@@ -1062,6 +1296,10 @@
   }
 
   function setHighlightColor(color) {
+    if (!isApplyingRichMulti && getMultiSelections().length > 0) {
+      applyToRichMultiRanges(() => setHighlightColor(color));
+      return;
+    }
     restoreSelection();
     if (!color) {
       removeInlineStyle('backgroundColor');
@@ -1103,13 +1341,27 @@
   }
 
   function setFontFamily(font) {
+    if (!isApplyingRichMulti && getMultiSelections().length > 0) {
+      applyToRichMultiRanges(() => setFontFamily(font));
+      return;
+    }
+    restoreSelection();
+    const affectedLis = getSelectedListItems();
     exec('fontName', font);
+    for (const li of affectedLis) {
+      if (rt.contains(li)) li.style.fontFamily = font;
+    }
+    if (affectedLis.length && onEditCb) onEditCb();
   }
 
   function setFontSize(px) {
+    if (!isApplyingRichMulti && getMultiSelections().length > 0) {
+      return applyToRichMultiRanges(() => setFontSize(px));
+    }
     restoreSelection();
     const sel = global.getSelection();
     if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+    const affectedLis = getSelectedListItems();
     try {
       document.execCommand('styleWithCSS', false, false);
       document.execCommand('fontSize', false, '7');
@@ -1120,6 +1372,9 @@
         s.append(...f.childNodes);
         f.replaceWith(s);
       });
+      for (const li of affectedLis) {
+        if (rt.contains(li)) li.style.fontSize = px + 'px';
+      }
     } catch {}
     if (onEditCb) onEditCb();
     return true;
@@ -1238,12 +1493,25 @@
   }
 
   function clearFormatting() {
+    if (!isApplyingRichMulti && getMultiSelections().length > 0) {
+      applyToRichMultiRanges(() => clearFormatting());
+      return;
+    }
     restoreSelection();
+    const affectedLis = getSelectedListItems();
     try {
       document.execCommand('removeFormat', false, null);
       document.execCommand('unlink', false, null);
       resetTextColorToDefault();
       removeInlineStyle('backgroundColor');
+      for (const li of affectedLis) {
+        if (rt.contains(li)) {
+          li.style.fontFamily = '';
+          li.style.fontSize = '';
+          li.style.color = '';
+          if (li.dataset && li.dataset.inkColor) delete li.dataset.inkColor;
+        }
+      }
     } catch {}
     normalizeDefaultColors(rt);
     if (onEditCb) onEditCb();
@@ -1326,6 +1594,14 @@
   /** Transform selected text (or entire rich doc plain text) for Format JSON/SQL/Sort/Case tools */
   function transformText(fn) {
     if (!rt) return false;
+    if (!isApplyingRichMulti && getMultiSelections().length > 0) {
+      return applyToRichMultiRanges((r) => {
+        const next = fn(r.toString());
+        if (typeof next === 'string') {
+          document.execCommand('insertText', false, next);
+        }
+      });
+    }
     restoreSelection();
     const sel = global.getSelection();
     if (sel && sel.rangeCount && rt.contains(sel.anchorNode) && !sel.isCollapsed) {
@@ -1451,6 +1727,25 @@
   }
 
   function onKeyDown(e) {
+    // Clear Rich Text multi-word selections on Escape; delete all on Backspace/Delete
+    if (richMultiRanges.length) {
+      if (e.key === 'Escape') {
+        clearMultiSelections();
+        return;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const valid = getMultiSelections();
+        for (let i = valid.length - 1; i >= 0; i--) {
+          try { valid[i].deleteContents(); } catch {}
+        }
+        clearMultiSelections();
+        if (onEditCb) onEditCb();
+        notifyFormatState();
+        return;
+      }
+    }
+
     // Ctrl+Shift+ArrowUp / ArrowDown: Whole-line / whole-block selection in Rich Text
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       const sel0 = global.getSelection();
@@ -1773,9 +2068,8 @@
     }
   }
 
-  function buildRichCopyPayload(sel) {
-    const range = sel.getRangeAt(0);
-    const cleanedText = cleanZeroWidth(sel.toString());
+  function buildRichCopyPayloadForRange(range) {
+    const cleanedText = cleanZeroWidth(range.toString());
     const tmp = document.createElement('div');
     const frag = range.cloneContents();
     tmp.appendChild(frag);
@@ -1786,7 +2080,6 @@
     const wrappers = [];
     while (ancestor && ancestor !== rt && rt.contains(ancestor)) {
       if (COPY_ANCESTOR_TAGS.has(ancestor.tagName)) {
-        // Only wrap if selection isn't already wrapped in an identical top-level tag
         const shallow = document.createElement(ancestor.tagName === 'MARK' ? 'span' : ancestor.tagName.toLowerCase());
         if (ancestor.tagName === 'A' && ancestor.getAttribute('href')) {
           shallow.setAttribute('href', ancestor.getAttribute('href'));
@@ -1796,7 +2089,6 @@
         if (ancestor.dataset && ancestor.dataset.inkColor) shallow.dataset.inkColor = ancestor.dataset.inkColor;
         if (ancestor.classList && ancestor.classList.contains('rt-default-color')) shallow.classList.add('rt-default-color');
         sanitizeNodeForRichCopy(shallow);
-        // Skip empty no-op <span> wrappers
         if (shallow.tagName !== 'SPAN' || shallow.getAttribute('style')) {
           wrappers.push(shallow);
         }
@@ -1806,7 +2098,6 @@
 
     // Sanitize all copied descendants (strip all bg colors, keep text colors, weight, styling)
     [...tmp.querySelectorAll('*')].forEach((node) => sanitizeNodeForRichCopy(node));
-    // Remove table/poll toolbar chrome buttons if a whole card was copied
     tmp.querySelectorAll('.rt-table-bar, .rt-poll-header-actions, .rt-poll-footer, .rt-poll-opt-actions, .rt-poll-drag, .rt-poll-bar-track').forEach((n) => n.remove());
 
     let inner = tmp.innerHTML;
@@ -1820,11 +2111,23 @@
     };
   }
 
+  function buildRichCopyPayload(sel) {
+    return buildRichCopyPayloadForRange(sel.getRangeAt(0));
+  }
+
   function onCopy(e) {
-    const sel = global.getSelection();
-    if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
     const cd = e.clipboardData || global.clipboardData;
     if (!cd) return;
+    const multi = getMultiSelections();
+    if (multi.length > 0) {
+      e.preventDefault();
+      const parts = multi.map((r) => buildRichCopyPayloadForRange(r));
+      cd.setData('text/plain', parts.map((p) => p.plain).join(' '));
+      cd.setData('text/html', parts.map((p) => p.html).join(' '));
+      return;
+    }
+    const sel = global.getSelection();
+    if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
     e.preventDefault();
     try {
       const payload = buildRichCopyPayload(sel);
@@ -1836,10 +2139,24 @@
   }
 
   function onCut(e) {
-    const sel = global.getSelection();
-    if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
     const cd = e.clipboardData || global.clipboardData;
     if (!cd) return;
+    const multi = getMultiSelections();
+    if (multi.length > 0) {
+      e.preventDefault();
+      const parts = multi.map((r) => buildRichCopyPayloadForRange(r));
+      cd.setData('text/plain', parts.map((p) => p.plain).join(' '));
+      cd.setData('text/html', parts.map((p) => p.html).join(' '));
+      for (let i = multi.length - 1; i >= 0; i--) {
+        try { multi[i].deleteContents(); } catch {}
+      }
+      clearMultiSelections();
+      if (onEditCb) onEditCb();
+      notifyFormatState();
+      return;
+    }
+    const sel = global.getSelection();
+    if (!sel || sel.isCollapsed || !rt.contains(sel.anchorNode)) return;
     e.preventDefault();
     try {
       const payload = buildRichCopyPayload(sel);
@@ -1976,14 +2293,82 @@
 
     if (html) {
       const doc = new DOMParser().parseFromString(html, 'text/html');
+
+      // Preserve visual column spacing for browser flex/grid/ARIA table-like structures BEFORE sanitizeDom strips layout CSS!
+      const hasRealTable = Boolean(doc.body.querySelector('table'));
+      const hasAriaOrCssTable = Boolean(
+        doc.body.querySelector('[role="table"], [role="grid"], [role="row"], [role="cell"], [role="gridcell"], [role="columnheader"]') ||
+        [...doc.body.querySelectorAll('[style]')].some((el) => {
+          const st = el.getAttribute('style') || '';
+          return /display\s*:\s*(?:inline-)?(?:flex|grid|table|table-row|table-cell)\b/i.test(st);
+        })
+      );
+
+      // Insert explicit tab separators between sibling cells in CSS flex/grid/ARIA table rows so columns never jam together
+      if (!hasRealTable && hasAriaOrCssTable) {
+        const rowContainers = new Set();
+        doc.body.querySelectorAll('[role="row"]').forEach((r) => rowContainers.add(r));
+        doc.body.querySelectorAll('[style]').forEach((el) => {
+          const st = el.getAttribute('style') || '';
+          if (/display\s*:\s*(?:inline-)?(?:flex|grid|table-row)\b/i.test(st) && el.children.length >= 2) {
+            rowContainers.add(el);
+          }
+        });
+        rowContainers.forEach((rowEl) => {
+          const kids = [...rowEl.children];
+          for (let i = 0; i < kids.length - 1; i++) {
+            const cur = kids[i];
+            const nxt = kids[i + 1];
+            const curTxt = cur.textContent || '';
+            const nxtTxt = nxt.textContent || '';
+            if (curTxt && nxtTxt && !/[\s\t]$/.test(curTxt) && !/^[\s\t]/.test(nxtTxt)) {
+              cur.insertAdjacentText('afterend', '\t');
+            }
+          }
+        });
+      }
+
       Glyph.Markdown.sanitizeDom(doc.body);
       const cleanBodyText = cleanZeroWidth(doc.body.textContent || '').trim();
       const hasMediaOrStructure = doc.body.querySelector('img, hr, input, table, .rt-poll, .rt-todo');
 
-      // Fallback to plain text if sanitized HTML became empty (e.g. clipboard only had <meta charset="utf-8">)
-      if (!cleanBodyText && !hasMediaOrStructure && plain) {
+      // Detect when browser copied a CSS table/grid (e.g. Tailwind/React/Flex/Grid without <table>)
+      // whose HTML lost column separators when layout styles/classes are absent!
+      const plainHasTabularTabs = Boolean(plain && /\t/.test(plain));
+      const extractBlockAwareText = (root) => {
+        const BLOCKS = new Set(['DIV', 'P', 'BR', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
+        let out = '';
+        const walk = (n) => {
+          if (n.nodeType === Node.TEXT_NODE) {
+            out += n.nodeValue || '';
+          } else if (n.nodeType === Node.ELEMENT_NODE) {
+            const isBlk = BLOCKS.has(n.tagName);
+            if (isBlk && out && !out.endsWith('\n')) out += '\n';
+            for (const c of n.childNodes) walk(c);
+            if (isBlk && out && !out.endsWith('\n')) out += '\n';
+          }
+        };
+        walk(root);
+        return cleanZeroWidth(out).trim();
+      };
+      const blockHtmlText = extractBlockAwareText(doc.body);
+      const plainWordCount = plain ? plain.trim().split(/\s+/).filter(Boolean).length : 0;
+      const htmlWordCount = blockHtmlText ? blockHtmlText.split(/\s+/).filter(Boolean).length : 0;
+      const htmlLostTableSpaces =
+        !hasRealTable &&
+        Boolean(plain) &&
+        (plainHasTabularTabs || (plainWordCount > htmlWordCount && plainWordCount >= 2));
+
+      // Fallback to plain text if sanitized HTML became empty OR lost browser table-like column spacing!
+      if ((!cleanBodyText && !hasMediaOrStructure && plain) || htmlLostTableSpaces) {
         document.execCommand('insertText', false, plain);
       } else {
+        // Ensure pasted HTML <table> cells always have clean spacing & styling
+        doc.body.querySelectorAll('table').forEach((tbl) => {
+          if (!tbl.classList.contains('rt-table')) {
+            tbl.classList.add('rt-pasted-table');
+          }
+        });
         doc.body.querySelectorAll('*').forEach((el) => {
           if (el.tagName === 'A') {
             if (el.style) {
@@ -2062,6 +2447,9 @@
     getFormatState,
     notifyFormatState,
     pastePlainNext,
-    plainTextToHtml
+    plainTextToHtml,
+    getMultiSelections,
+    setMultiSelections,
+    clearMultiSelections
   };
 })(window);

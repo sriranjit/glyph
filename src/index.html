@@ -16,7 +16,11 @@
       <span class="brand-chev" id="brand-chev"></span>
     </button>
 
-    <div class="tabs-scroll" id="tabs-scroll" role="tablist"></div>
+    <div class="tabs-bar-wrap" id="tabs-bar-wrap">
+      <button type="button" class="tab-scroll-arrow hide" id="btn-tabs-left" title="Scroll Tabs Left" aria-label="Scroll Tabs Left"></button>
+      <div class="tabs-scroll" id="tabs-scroll" role="tablist"></div>
+      <button type="button" class="tab-scroll-arrow hide" id="btn-tabs-right" title="Scroll Tabs Right" aria-label="Scroll Tabs Right"></button>
+    </div>
 
     <button type="button" class="tab-add" id="btn-add-tab" title="New Tab (Ctrl+N)"></button>
     <div class="topbar-spacer"></div>
@@ -36,30 +40,30 @@
   </header>
 
   <!-- 2. Contextual Formatting & Tools Ribbon -->
-  <div class="toolbar" role="toolbar">
-    <div class="tb-group">
+  <div class="toolbar" id="main-toolbar" role="toolbar">
+    <div class="tb-group" data-tb-group="file">
       <button type="button" class="icon-btn" id="btn-open" title="Open File(s) (Ctrl+O)"></button>
       <button type="button" class="icon-btn" id="btn-save" title="Save (Ctrl+S)"></button>
       <button type="button" class="icon-btn" id="btn-save-as" title="Save As (Ctrl+Shift+S)"></button>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="history"></div>
 
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="history" data-tb-label="Undo & Redo">
       <button type="button" class="icon-btn" id="btn-undo" title="Undo (Ctrl+Z)"></button>
       <button type="button" class="icon-btn" id="btn-redo" title="Redo (Ctrl+Y)"></button>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="mode"></div>
 
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="mode">
       <select class="tb-select" id="sel-type" title="Document Mode / Syntax Language"></select>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="format"></div>
 
     <!-- Rich Text & Markdown Formatting -->
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="format" data-tb-label="Text Formatting">
       <button type="button" class="icon-btn" id="btn-heading" title="Headings, Alignment & Insert"></button>
       <button type="button" class="icon-btn" id="btn-bold" title="Bold (Ctrl+B)"></button>
       <button type="button" class="icon-btn" id="btn-italic" title="Italic (Ctrl+I)"></button>
@@ -68,10 +72,10 @@
       <button type="button" class="icon-btn" id="btn-code" title="Inline Code / Code Block"></button>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="insert"></div>
 
     <!-- Lists & Color Controls -->
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="insert" data-tb-label="Lists & Insert">
       <button type="button" class="icon-btn" id="btn-ul" title="Bulleted List"></button>
       <button type="button" class="icon-btn" id="btn-ol" title="Numbered List"></button>
       <button type="button" class="icon-btn" id="btn-check" title="Checklist / To-Do"></button>
@@ -80,9 +84,9 @@
       <button type="button" class="icon-btn" id="btn-quote" title="Blockquote"></button>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="color"></div>
 
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="color" data-tb-label="Text & Highlight Colors">
       <button type="button" class="color-btn" id="btn-color" title="Text Color">
         <span class="color-glyph">
           <span style="font-weight:700;font-size:13px">A</span>
@@ -98,15 +102,15 @@
       <button type="button" class="icon-btn" id="btn-clear-fmt" title="Clear Formatting"></button>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="typo"></div>
 
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="typo" data-tb-label="Font & Size">
       <select class="tb-select" id="sel-font" title="Font Family" style="max-width:116px"></select>
       <select class="tb-select" id="sel-size" title="Font Size" style="width:66px"></select>
     </div>
 
     <!-- Code Helpers (visible in SQL/Java/Terminal/Code modes) -->
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="code" data-tb-label="Code Tools">
       <button type="button" class="icon-btn hide" id="btn-comment" title="Toggle Comment (Ctrl+/)"></button>
       <button type="button" class="icon-btn hide" id="btn-format" title="Format Code"></button>
       <button type="button" class="icon-btn hide" id="btn-sql-single" title="SQL: Make Each Query Single Line"></button>
@@ -122,17 +126,18 @@
 
     <div class="tb-spacer"></div>
 
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="ai-diff" data-tb-label="AI & Diff Checker">
       <button type="button" class="ai-toolbar-btn" id="btn-ai" title="Google Gemini AI — Refine & Summarize"></button>
       <button type="button" class="icon-btn" id="btn-diff" title="Diff Checker — Side-by-Side Compare (Ctrl+Alt+D)"></button>
     </div>
 
-    <div class="tb-sep"></div>
+    <div class="tb-sep" data-tb-sep-for="ai-diff"></div>
 
-    <div class="tb-group">
+    <div class="tb-group" data-tb-group="view">
       <button type="button" class="icon-btn" id="btn-wrap" title="Toggle Word Wrap (Alt+Z)"></button>
       <button type="button" class="icon-btn" id="btn-linenum" title="Toggle Line Numbers"></button>
       <button type="button" class="icon-btn" id="btn-find" title="Find & Replace (Ctrl+F / Ctrl+H)"></button>
+      <button type="button" class="icon-btn tb-overflow-btn hide" id="btn-tb-overflow" title="More Formatting Tools"></button>
       <button type="button" class="icon-btn" id="btn-more" title="Export & More Tools"></button>
     </div>
   </div>

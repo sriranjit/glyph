@@ -578,6 +578,44 @@
     recompute(true);
   }
 
+  /**
+   * Auto-enable Find & highlight all occurrences of a selected word WITHOUT stealing editor focus or jumping scroll!
+   */
+  function autoHighlightWord(word, anchorOffset = -1) {
+    const clean = String(word || '');
+    if (!clean || clean.includes('\n') || clean.length < 2 || clean.length > 100) return;
+    if (isTrackerMode()) return;
+    isOpen = true;
+    els.widget.classList.remove('hide');
+    els.query.value = clean;
+    activeIdx = -1;
+    recompute(false);
+    // Mark the occurrence at/overlapping the user's current selection as active without moving scroll or focus
+    if (!isRichMode() && matches.length && anchorOffset >= 0) {
+      const hitIdx = matches.findIndex((m) => anchorOffset >= m.start && anchorOffset <= m.end);
+      if (hitIdx >= 0) {
+        activeIdx = hitIdx;
+        if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx);
+        updateCountUi();
+      }
+    } else if (isRichMode() && matches.length) {
+      const sel = global.getSelection();
+      if (sel && sel.rangeCount) {
+        const curR = sel.getRangeAt(0);
+        const hitIdx = matches.findIndex((r) => {
+          try {
+            return r.compareBoundaryPoints(Range.START_TO_START, curR) === 0;
+          } catch { return false; }
+        });
+        if (hitIdx >= 0) {
+          activeIdx = hitIdx;
+          applyRichCssHighlights(matches, activeIdx);
+          updateCountUi();
+        }
+      }
+    }
+  }
+
   function close() {
     clearTimeout(queryDebounceTimer);
     isOpen = false;
@@ -594,6 +632,7 @@
   Glyph.Find = {
     init,
     open,
+    autoHighlightWord,
     close,
     recompute,
     navigate,

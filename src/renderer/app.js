@@ -16,6 +16,8 @@
     tabs: [],
     activeId: null,
     theme: 'dark',
+    appTheme: 'dark',
+    customTheme: {},
     syntaxTheme: 'one',
     customSyntax: {},
     customShortcuts: {},
@@ -28,6 +30,8 @@
     wordWrap: true,
     lineNumbers: true,
     spellCheck: true,
+    autoFindOnSelect: false,
+    multiWordSelect: false,
     autoCheckUpdates: true,
     updateRepoOverride: null,
     autoClose: true,
@@ -60,7 +64,10 @@
     els = {
       btnRecentBrand: $('#btn-recent-brand'),
       brandChev: $('#brand-chev'),
+      tabsBarWrap: $('#tabs-bar-wrap'),
+      btnTabsLeft: $('#btn-tabs-left'),
       tabsScroll: $('#tabs-scroll'),
+      btnTabsRight: $('#btn-tabs-right'),
       btnAddTab: $('#btn-add-tab'),
       btnUpdatePill: $('#btn-update-pill'),
       btnTabsList: $('#btn-tabs-list'),
@@ -72,6 +79,7 @@
       btnTheme: $('#btn-theme'),
 
       // Toolbar
+      toolbar: $('#main-toolbar'),
       btnOpen: $('#btn-open'),
       btnSave: $('#btn-save'),
       btnSaveAs: $('#btn-save-as'),
@@ -107,6 +115,7 @@
       btnWrap: $('#btn-wrap'),
       btnLineNum: $('#btn-linenum'),
       btnFind: $('#btn-find'),
+      btnTbOverflow: $('#btn-tb-overflow'),
       btnMore: $('#btn-more'),
 
       // Sidebar
@@ -246,10 +255,50 @@
   }
 
   /* ---------- Theme & Syntax Palette Application ---------- */
+  function hexToRgba(hex, alpha) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || '').trim());
+    if (!m) return '';
+    return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+  }
+
   function applyThemeAndPalette() {
     const root = document.documentElement;
-    root.dataset.theme = S.theme === 'light' ? 'light' : 'dark';
+    const themePreset = (Glyph.UI.APP_THEMES || []).find((x) => x.id === S.appTheme);
+    const baseMode = themePreset ? themePreset.base : (S.theme === 'light' ? 'light' : 'dark');
+    S.theme = baseMode;
+    const appThemeId = themePreset ? themePreset.id : baseMode;
+    S.appTheme = appThemeId;
+
+    root.dataset.theme = baseMode;
+    if (appThemeId === 'dark' || appThemeId === 'light') {
+      delete root.dataset.appTheme;
+    } else {
+      root.dataset.appTheme = appThemeId;
+    }
     root.dataset.syntax = S.syntaxTheme || 'one';
+
+    // Apply user-customized theme colors (and derived accent soft/ring tints)
+    const customTheme = S.customTheme || {};
+    for (const item of (Glyph.UI.CUSTOMIZABLE_THEME_COLORS || [])) {
+      const override = customTheme[item.varName];
+      if (override) root.style.setProperty(item.varName, override);
+      else root.style.removeProperty(item.varName);
+    }
+    if (customTheme['--accent']) {
+      root.style.setProperty('--accent-hover', customTheme['--accent']);
+      const soft = hexToRgba(customTheme['--accent'], 0.16);
+      const ring = hexToRgba(customTheme['--accent'], 0.40);
+      if (soft) root.style.setProperty('--accent-soft', soft);
+      if (ring) root.style.setProperty('--accent-ring', ring);
+    } else {
+      root.style.removeProperty('--accent-hover');
+      root.style.removeProperty('--accent-soft');
+      root.style.removeProperty('--accent-ring');
+    }
+    if (customTheme['--bg-selection'] && /^#[0-9a-f]{6}$/i.test(customTheme['--bg-selection'])) {
+      const selRgba = hexToRgba(customTheme['--bg-selection'], 0.34);
+      if (selRgba) root.style.setProperty('--bg-selection', selRgba);
+    }
 
     for (const tok of Glyph.Syntax.CUSTOMIZABLE_TOKENS) {
       const override = S.customSyntax && S.customSyntax[tok.varName];
@@ -284,7 +333,7 @@
     const isMono = ['JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Courier New'].includes(activeFont);
     root.style.setProperty(
       '--ef',
-      `'${activeFont}', ${isMono ? 'ui-monospace, monospace' : '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'}`
+      `'${activeFont}', ${isMono ? "'JetBrains Mono', Consolas, ui-monospace, monospace" : '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'}`
     );
     els.selFont.value = activeFont;
     els.selSize.value = String(S.fsize);
@@ -525,8 +574,116 @@
       requestAnimationFrame(() => {
         const activeEl = els.tabsScroll.querySelector('.tab.active');
         if (activeEl) activeEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        updateTabScrollArrows();
       });
+    } else {
+      requestAnimationFrame(updateTabScrollArrows);
     }
+  }
+
+  function updateTabScrollArrows() {
+    if (!els.tabsScroll || !els.btnTabsLeft || !els.btnTabsRight) return;
+    const sc = els.tabsScroll;
+    const overflows = sc.scrollWidth > sc.clientWidth + 2;
+    els.btnTabsLeft.classList.toggle('hide', !overflows);
+    els.btnTabsRight.classList.toggle('hide', !overflows);
+    if (overflows) {
+      els.btnTabsLeft.disabled = sc.scrollLeft <= 1;
+      els.btnTabsRight.disabled = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 2;
+    }
+  }
+
+  /* ---------- Responsive Single-Row Toolbar Grouping (No Wrapping on Narrow Windows!) ---------- */
+  const TB_COLLAPSE_ORDER = ['color', 'insert', 'format', 'history', 'typo', 'code', 'ai-diff'];
+  let collapsedToolbarGroups = [];
+  let tbResizeRaf = 0;
+
+  function syncResponsiveToolbar() {
+    const tb = els.toolbar;
+    if (!tb || !els.btnTbOverflow) return;
+
+    // 1. Restore all groups first so wide screens NEVER force grouping!
+    collapsedToolbarGroups = [];
+    tb.querySelectorAll('.tb-overflow-hidden').forEach((n) => n.classList.remove('tb-overflow-hidden'));
+    els.btnTbOverflow.classList.add('hide');
+
+    // 2. If everything fits on a single row, we're done!
+    if (tb.scrollWidth <= tb.clientWidth + 2) return;
+
+    // 3. Progressively collapse secondary groups until toolbar fits cleanly on 1 row
+    els.btnTbOverflow.classList.remove('hide');
+    for (const grpKey of TB_COLLAPSE_ORDER) {
+      if (tb.scrollWidth <= tb.clientWidth + 2) break;
+      const grpEl = tb.querySelector(`.tb-group[data-tb-group="${grpKey}"]`);
+      if (!grpEl) continue;
+      // Skip groups whose buttons are ALL hidden in the current mode
+      const hasVisibleChild = [...grpEl.children].some((c) => !c.classList.contains('hide'));
+      if (!hasVisibleChild) continue;
+      grpEl.classList.add('tb-overflow-hidden');
+      const sep = tb.querySelector(`.tb-sep[data-tb-sep-for="${grpKey}"]`);
+      if (sep) sep.classList.add('tb-overflow-hidden');
+      collapsedToolbarGroups.push(grpKey);
+    }
+
+    if (!collapsedToolbarGroups.length) {
+      els.btnTbOverflow.classList.add('hide');
+    }
+  }
+
+  function openToolbarOverflowPopover() {
+    if (!collapsedToolbarGroups.length) return;
+    const tb = els.toolbar;
+    const sectionsHtml = collapsedToolbarGroups
+      .map((grpKey) => {
+        const grpEl = tb.querySelector(`.tb-group[data-tb-group="${grpKey}"]`);
+        if (!grpEl) return '';
+        const label = grpEl.dataset.tbLabel || grpKey;
+        const itemsHtml = [...grpEl.children]
+          .filter((c) => !c.classList.contains('hide'))
+          .map((child) => {
+            if (child.tagName === 'SELECT') {
+              const opts = [...child.options]
+                .map((o) => `<option value="${esc(o.value)}"${o.selected ? ' selected' : ''}>${esc(o.textContent)}</option>`)
+                .join('');
+              return `<select class="tb-select" data-ov-select="${child.id}" title="${esc(child.title || '')}" style="${child.id === 'sel-size' ? 'width:70px' : 'flex:1;min-width:120px'}">${opts}</select>`;
+            }
+            const disabled = child.classList.contains('disabled') || child.disabled;
+            const active = child.classList.contains('active');
+            const isColor = child.classList.contains('color-btn');
+            const isAi = child.classList.contains('ai-toolbar-btn');
+            const cls = isColor ? 'color-btn' : isAi ? 'ai-toolbar-btn' : 'icon-btn';
+            return `<button type="button" class="${cls}${active ? ' active' : ''}${disabled ? ' disabled' : ''}" data-ov-click="${child.id}" title="${esc(child.title || '')}">${child.innerHTML}</button>`;
+          })
+          .join('');
+        return `<div class="tb-ov-section"><div class="tb-ov-label">${esc(label)}</div><div class="tb-ov-row">${itemsHtml}</div></div>`;
+      })
+      .filter(Boolean)
+      .join('');
+
+    Glyph.UI.openPopover(
+      els.btnTbOverflow,
+      sectionsHtml,
+      (pop, close) => {
+        pop.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-ov-click]');
+          if (!btn || btn.classList.contains('disabled')) return;
+          const real = document.getElementById(btn.dataset.ovClick);
+          close();
+          if (real) real.click();
+        });
+        pop.querySelectorAll('[data-ov-select]').forEach((sel) => {
+          sel.addEventListener('change', () => {
+            const real = document.getElementById(sel.dataset.ovSelect);
+            if (real) {
+              real.value = sel.value;
+              real.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            close();
+          });
+        });
+      },
+      'tb-overflow-popover'
+    );
   }
 
   async function closeMultipleTabsWithConfirm(targets, titlePrefix, keepTabId) {
@@ -665,6 +822,7 @@
                 ${esc(t.name)}${!t.saved ? ' •' : ''}
                 ${t.path ? `<span class="sb-item-sub">${esc(t.path)}</span>` : ''}
               </span>
+              <button type="button" class="sb-item-close" data-sb-close="${t.id}" title="Close ${esc(t.name)}" aria-label="Close ${esc(t.name)}">${Glyph.Icons.close}</button>
             </div>
           `;
         })
@@ -784,6 +942,7 @@
     els.editorWrap.classList.toggle('rich-mode', rich);
     els.editorWrap.classList.toggle('tracker-mode', tracker);
     els.editorWrap.classList.toggle('code-mode', isCode);
+    els.editorWrap.classList.toggle('plain-mode', t.type === 'plain');
     els.editorWrap.classList.toggle('word-wrap', S.wordWrap);
     els.gutter.classList.toggle('hide', !isCode || !S.lineNumbers);
 
@@ -808,6 +967,7 @@
     if (md && showPreview) {
       Glyph.Markdown.renderToElement(t.content, els.pv);
     }
+    requestAnimationFrame(syncResponsiveToolbar);
   }
 
   /* ---------- Zero-Lag Status Bar Updates ---------- */
@@ -819,16 +979,30 @@
       els.sbSel.classList.add('hide');
     } else if (t.type === 'text') {
       els.sbPos.classList.add('hide');
-      const selTxt = (global.getSelection() || '').toString();
-      els.sbSel.textContent = selTxt ? `${selTxt.length} selected` : '';
-      els.sbSel.classList.toggle('hide', !selTxt);
+      const rtMulti = Glyph.RichEditor.getMultiSelections ? Glyph.RichEditor.getMultiSelections() : [];
+      if (rtMulti.length > 0) {
+        const chars = rtMulti.reduce((a, r) => a + r.toString().length, 0);
+        els.sbSel.textContent = `${rtMulti.length} selection${rtMulti.length === 1 ? '' : 's'} (${chars} chars)`;
+        els.sbSel.classList.remove('hide');
+      } else {
+        const selTxt = (global.getSelection() || '').toString();
+        els.sbSel.textContent = selTxt ? `${selTxt.length} selected` : '';
+        els.sbSel.classList.toggle('hide', !selTxt);
+      }
     } else {
       els.sbPos.classList.remove('hide');
       const pos = Glyph.CodeEditor.getCursorLineCol();
       els.sbPos.textContent = `Ln ${pos.line}, Col ${pos.col}`;
-      const selLen = Math.abs(els.ed.selectionEnd - els.ed.selectionStart);
-      els.sbSel.textContent = selLen ? `${selLen} selected` : '';
-      els.sbSel.classList.toggle('hide', !selLen);
+      const codeMulti = Glyph.CodeEditor.getMultiSelections ? Glyph.CodeEditor.getMultiSelections() : [];
+      if (codeMulti.length > 0) {
+        const chars = codeMulti.reduce((a, r) => a + (r.end - r.start), 0);
+        els.sbSel.textContent = `${codeMulti.length} selection${codeMulti.length === 1 ? '' : 's'} (${chars} chars)`;
+        els.sbSel.classList.remove('hide');
+      } else {
+        const selLen = Math.abs(els.ed.selectionEnd - els.ed.selectionStart);
+        els.sbSel.textContent = selLen ? `${selLen} selected` : '';
+        els.sbSel.classList.toggle('hide', !selLen);
+      }
     }
   }
 
@@ -1359,14 +1533,19 @@
         if (ok && label) Glyph.UI.toast(label, 'success');
         return ok;
       }
-      const s = els.ed.selectionStart;
-      const e = els.ed.selectionEnd;
-      if (s !== e) {
-        const next = fn(els.ed.value.slice(s, e));
-        Glyph.CodeEditor.replaceRange(s, e, next, s, s + next.length);
+      const multiSel = Glyph.CodeEditor.getMultiSelections ? Glyph.CodeEditor.getMultiSelections() : [];
+      if (multiSel.length > 0) {
+        Glyph.CodeEditor.transformMultiRanges(fn);
       } else {
-        const next = fn(els.ed.value);
-        Glyph.CodeEditor.replaceRange(0, els.ed.value.length, next, 0, 0);
+        const s = els.ed.selectionStart;
+        const e = els.ed.selectionEnd;
+        if (s !== e) {
+          const next = fn(els.ed.value.slice(s, e));
+          Glyph.CodeEditor.replaceRange(s, e, next, s, s + next.length);
+        } else {
+          const next = fn(els.ed.value);
+          Glyph.CodeEditor.replaceRange(0, els.ed.value.length, next, 0, 0);
+        }
       }
       // Immediately recompute Find (if open) and force-sync gutter, wrap metrics & overlay
       const findState = Glyph.Find.getState();
@@ -2489,6 +2668,21 @@
       });
     }
 
+    for (const th of (Glyph.UI.APP_THEMES || [])) {
+      cmds.push({
+        category: 'Theme',
+        label: `Editor Theme: ${th.name}`,
+        keywords: `appearance colors theme ${th.base} ${th.id}`,
+        run: () => {
+          S.appTheme = th.id;
+          S.theme = th.base;
+          applyThemeAndPalette();
+          Glyph.Storage.scheduleMeta(S);
+          Glyph.UI.toast(`Theme: ${th.name}`, 'info');
+        }
+      });
+    }
+
     for (const pal of Glyph.Syntax.SYNTAX_PALETTES) {
       cmds.push({
         category: 'Syntax',
@@ -2526,9 +2720,62 @@
 
   /* ---------- Settings & Toggles ---------- */
   function toggleTheme() {
-    S.theme = S.theme === 'dark' ? 'light' : 'dark';
+    const nextBase = S.theme === 'dark' ? 'light' : 'dark';
+    S.theme = nextBase;
+    S.appTheme = nextBase;
     applyThemeAndPalette();
     Glyph.Storage.scheduleMeta(S);
+  }
+
+  function setAppTheme(themeId) {
+    const found = (Glyph.UI.APP_THEMES || []).find((x) => x.id === themeId);
+    if (!found) return;
+    S.appTheme = found.id;
+    S.theme = found.base;
+    applyThemeAndPalette();
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function setAutoFindOnSelect(on) {
+    S.autoFindOnSelect = Boolean(on);
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`Auto-Find on word select ${S.autoFindOnSelect ? 'enabled' : 'disabled'}`, 'info');
+  }
+
+  function setMultiWordSelect(on) {
+    S.multiWordSelect = Boolean(on);
+    if (!S.multiWordSelect) {
+      if (Glyph.CodeEditor.clearMultiSelections) Glyph.CodeEditor.clearMultiSelections();
+      if (Glyph.RichEditor.clearMultiSelections) Glyph.RichEditor.clearMultiSelections();
+    }
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`Multi-word Ctrl+Click selection ${S.multiWordSelect ? 'enabled' : 'disabled'}`, 'info');
+  }
+
+  let autoFindSelTimer = 0;
+  function maybeAutoFindSelectedWord(e) {
+    if (!S.autoFindOnSelect) return;
+    if (e && (e.ctrlKey || e.metaKey) && S.multiWordSelect) return;
+    const t = curTab();
+    if (!t || t.type === 'tracker') return;
+    clearTimeout(autoFindSelTimer);
+    autoFindSelTimer = setTimeout(() => {
+      let word = '';
+      let anchor = -1;
+      if (t.type === 'text') {
+        const sel = global.getSelection();
+        if (!sel || sel.isCollapsed || !els.rt.contains(sel.anchorNode)) return;
+        word = sel.toString().trim();
+      } else {
+        const s = els.ed.selectionStart || 0;
+        const end = els.ed.selectionEnd || 0;
+        if (end <= s) return;
+        word = els.ed.value.slice(s, end).trim();
+        anchor = s;
+      }
+      if (!word || word.length < 2 || word.length > 80 || /\s/.test(word)) return;
+      Glyph.Find.autoHighlightWord(word, anchor);
+    }, 65);
   }
 
   function toggleSidebar() {
@@ -2588,6 +2835,19 @@
     Glyph.UI.openSettingsModal(S, {
       setTheme(th) {
         S.theme = th;
+        S.appTheme = th === 'light' ? 'light' : 'dark';
+        applyThemeAndPalette();
+        Glyph.Storage.scheduleMeta(S);
+      },
+      setAppTheme,
+      setCustomThemeColor(varName, hex) {
+        S.customTheme = S.customTheme || {};
+        S.customTheme[varName] = hex;
+        applyThemeAndPalette();
+        Glyph.Storage.scheduleMeta(S);
+      },
+      resetCustomTheme() {
+        S.customTheme = {};
         applyThemeAndPalette();
         Glyph.Storage.scheduleMeta(S);
       },
@@ -2610,6 +2870,8 @@
       setWordWrap,
       setLineNumbers,
       setSpellCheck,
+      setAutoFindOnSelect,
+      setMultiWordSelect,
       setAutoClose(on) {
         S.autoClose = Boolean(on);
         Glyph.Storage.scheduleMeta(S);
@@ -2813,6 +3075,35 @@
       },
       { passive: true }
     );
+    els.tabsScroll.addEventListener('scroll', updateTabScrollArrows, { passive: true });
+    els.btnTabsLeft?.addEventListener('click', () => {
+      const step = Math.max(180, Math.round(els.tabsScroll.clientWidth * 0.65));
+      els.tabsScroll.scrollBy({ left: -step, behavior: 'smooth' });
+      setTimeout(updateTabScrollArrows, 220);
+    });
+    els.btnTabsRight?.addEventListener('click', () => {
+      const step = Math.max(180, Math.round(els.tabsScroll.clientWidth * 0.65));
+      els.tabsScroll.scrollBy({ left: step, behavior: 'smooth' });
+      setTimeout(updateTabScrollArrows, 220);
+    });
+    els.btnTbOverflow?.addEventListener('click', openToolbarOverflowPopover);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const chromeRo = new ResizeObserver(() => {
+        updateTabScrollArrows();
+        if (tbResizeRaf) cancelAnimationFrame(tbResizeRaf);
+        tbResizeRaf = requestAnimationFrame(() => {
+          tbResizeRaf = 0;
+          syncResponsiveToolbar();
+        });
+      });
+      if (els.tabsScroll) chromeRo.observe(els.tabsScroll);
+      if (els.toolbar) chromeRo.observe(els.toolbar);
+    }
+    window.addEventListener('resize', () => {
+      updateTabScrollArrows();
+      syncResponsiveToolbar();
+    });
 
     els.tabsScroll.addEventListener('dragstart', (e) => {
       const tabEl = e.target.closest('.tab');
@@ -3063,6 +3354,12 @@
     });
     els.sidebarSearch.addEventListener('input', renderSidebar);
     els.sidebarBody.addEventListener('click', (e) => {
+      const closeBtn = e.target.closest('[data-sb-close]');
+      if (closeBtn) {
+        e.stopPropagation();
+        closeTabById(closeBtn.dataset.sbClose);
+        return;
+      }
       const tabItem = e.target.closest('[data-sb-tab]');
       if (tabItem) { switchTab(tabItem.dataset.sbTab); return; }
       const recentItem = e.target.closest('[data-recent-path]');
@@ -3118,11 +3415,14 @@
     // Editor input & cursor listeners (lightweight cursor-only updates on navigation!)
     els.ed.addEventListener('input', handleContentEdited);
     els.rt.addEventListener('input', handleContentEdited);
-    els.ed.addEventListener('keyup', updateCursorPosOnly);
+    els.ed.addEventListener('keyup', (e) => { updateCursorPosOnly(); if (e.shiftKey) maybeAutoFindSelectedWord(e); });
     els.ed.addEventListener('click', updateCursorPosOnly);
+    els.ed.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
+    els.ed.addEventListener('dblclick', (e) => maybeAutoFindSelectedWord(e));
     els.ed.addEventListener('select', updateCursorPosOnly);
-    els.rt.addEventListener('keyup', updateCursorPosOnly);
-    els.rt.addEventListener('mouseup', updateCursorPosOnly);
+    els.rt.addEventListener('keyup', (e) => { updateCursorPosOnly(); if (e.shiftKey) maybeAutoFindSelectedWord(e); });
+    els.rt.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
+    els.rt.addEventListener('dblclick', (e) => maybeAutoFindSelectedWord(e));
 
     els.pv.addEventListener('click', async (e) => {
       const copyBtn = e.target.closest('.md-copy-btn');
@@ -3412,6 +3712,9 @@
     // Top-left app icon: matching Glyph document + caret icon + recent files chevron
     $('#brand-icon').innerHTML = Glyph.Icons.glyphDoc;
     els.brandChev.innerHTML = Glyph.Icons.chevDown;
+    if (els.btnTabsLeft) els.btnTabsLeft.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>';
+    if (els.btnTabsRight) els.btnTabsRight.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+    if (els.btnTbOverflow) els.btnTbOverflow.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg><span>Tools</span>';
     els.btnAddTab.innerHTML = Glyph.Icons.plus;
     els.btnTabsList.innerHTML = Glyph.Icons.listTabs;
     els.btnSidebar.innerHTML = Glyph.Icons.sidebar;
@@ -3467,6 +3770,7 @@
       {
         getType: () => (curTab() ? curTab().type : 'plain'),
         getAutoClose: () => S.autoClose,
+        getMultiWordSelect: () => Boolean(S.multiWordSelect),
         onSelectionChange: updateCursorPosOnly,
         onScroll: (ed) => {
           if (isSyncingScroll || !isMd() || currentMdView() !== 'split') return;
@@ -3483,7 +3787,9 @@
 
     Glyph.RichEditor.init(els.rt, {
       onEdit: handleContentEdited,
-      onStateChange: syncRichToolbarButtons
+      onStateChange: syncRichToolbarButtons,
+      getMultiWordSelect: () => Boolean(S.multiWordSelect),
+      onMultiSelectionChange: updateCursorPosOnly
     });
 
     Glyph.Tracker.init(els.trk, {
@@ -3642,8 +3948,13 @@
     changeTabType,
     setMdView,
     toggleTheme,
+    setAppTheme,
     setWordWrap,
     setSpellCheck,
+    setAutoFindOnSelect,
+    setMultiWordSelect,
+    syncResponsiveToolbar,
+    updateTabScrollArrows,
     openEmojiPickerAt,
     showEditorContextMenu,
     convertCaseString,

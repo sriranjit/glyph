@@ -472,8 +472,14 @@
             </div>
           </div>
 
-          <!-- Mode 2: Synchronized Side-by-Side Diff Viewport -->
-          <div class="diff-viewport ${viewMode === 'diff' ? '' : 'hide'}" id="diff-viewport"></div>
+          <!-- Mode 2: Synchronized Side-by-Side Diff Viewport + Gerrit-Style Scrollbar Overview Ruler -->
+          <div class="diff-viewport-shell ${viewMode === 'diff' ? '' : 'hide'}" id="diff-viewport-shell">
+            <div class="diff-viewport" id="diff-viewport"></div>
+            <div class="diff-overview-ruler" id="diff-overview-ruler" title="Diff overview map — click or drag to jump directly to changes">
+              <canvas class="diff-ruler-canvas" id="diff-ruler-canvas"></canvas>
+              <div class="diff-ruler-thumb" id="diff-ruler-thumb"></div>
+            </div>
+          </div>
         </div>
       `,
       footerHtml: `
@@ -492,7 +498,11 @@
         const leftSel = el.querySelector('#diff-left-tab');
         const rightSel = el.querySelector('#diff-right-tab');
         const editGrid = el.querySelector('#diff-edit-grid');
+        const viewportShell = el.querySelector('#diff-viewport-shell');
         const viewport = el.querySelector('#diff-viewport');
+        const overviewRuler = el.querySelector('#diff-overview-ruler');
+        const rulerCanvas = el.querySelector('#diff-ruler-canvas');
+        const rulerThumb = el.querySelector('#diff-ruler-thumb');
         const statAdd = el.querySelector('#diff-stat-add');
         const statDel = el.querySelector('#diff-stat-del');
         const statHunks = el.querySelector('#diff-stat-hunks');
@@ -552,10 +562,118 @@
           updateApplyButtons();
         }
 
+        function updateOverviewThumb() {
+          if (!overviewRuler || !rulerThumb || !viewport) return;
+          const sh = viewport.scrollHeight || 1;
+          const ch = viewport.clientHeight || 1;
+          const rH = overviewRuler.clientHeight || 1;
+          if (sh <= ch + 2) {
+            rulerThumb.style.top = '0px';
+            rulerThumb.style.height = rH + 'px';
+            return;
+          }
+          const topPx = (viewport.scrollTop / sh) * rH;
+          const heightPx = Math.max(18, (ch / sh) * rH);
+          rulerThumb.style.top = Math.min(rH - heightPx, Math.max(0, topPx)) + 'px';
+          rulerThumb.style.height = heightPx + 'px';
+        }
+
+        function renderOverviewRuler() {
+          if (!overviewRuler || !rulerCanvas) return;
+          const rect = overviewRuler.getBoundingClientRect();
+          const w = Math.max(16, Math.round(rect.width || 18));
+          const h = Math.max(40, Math.round(rect.height || 300));
+          const dpr = Math.max(1, global.devicePixelRatio || 1);
+          if (rulerCanvas.width !== Math.round(w * dpr) || rulerCanvas.height !== Math.round(h * dpr)) {
+            rulerCanvas.width = Math.round(w * dpr);
+            rulerCanvas.height = Math.round(h * dpr);
+          }
+          const ctx = rulerCanvas.getContext('2d');
+          if (!ctx) return;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+
+          if (!lastDiff || !lastDiff.rows || !lastDiff.rows.length || !lastDiff.hunks.length) {
+            updateOverviewThumb();
+            return;
+          }
+
+          const rows = lastDiff.rows;
+          const total = rows.length;
+          // Draw Gerrit-style change bands across full scrollbar height
+          // Red = deletion (left half / full), Green = addition (right half / full), Split Red+Green = modified!
+          for (let r = 0; r < total; r++) {
+            const row = rows[r];
+            if (row.type === 'eq') continue;
+            const y0 = Math.floor((r / total) * h);
+            const y1 = Math.max(y0 + 3, Math.ceil(((r + 1) / total) * h));
+            const bandH = Math.min(h - y0, y1 - y0);
+            const isActive = row.hunkIdx === activeHunkIdx;
+
+            if (row.type === 'del') {
+              ctx.fillStyle = isActive ? '#f87171' : 'rgba(239, 68, 68, 0.85)';
+              ctx.fillRect(1, y0, w - 2, bandH);
+            } else if (row.type === 'add') {
+              ctx.fillStyle = isActive ? '#4ade80' : 'rgba(34, 197, 94, 0.85)';
+              ctx.fillRect(1, y0, w - 2, bandH);
+            } else if (row.type === 'mod') {
+              const half = Math.floor((w - 2) / 2);
+              ctx.fillStyle = isActive ? '#f87171' : 'rgba(239, 68, 68, 0.85)';
+              ctx.fillRect(1, y0, half, bandH);
+              ctx.fillStyle = isActive ? '#4ade80' : 'rgba(34, 197, 94, 0.85)';
+              ctx.fillRect(1 + half, y0, w - 2 - half, bandH);
+            }
+          }
+
+          // Highlight active hunk bracket clearly on the overview ruler
+          if (activeHunkIdx >= 0 && activeHunkIdx < lastDiff.hunks.length) {
+            const ah = lastDiff.hunks[activeHunkIdx];
+            const ay0 = Math.floor((ah.startRow / total) * h);
+            const ay1 = Math.max(ay0 + 4, Math.ceil(((ah.endRow + 1) / total) * h));
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.25;
+            ctx.strokeRect(0.75, Math.max(0.75, ay0), w - 1.5, Math.min(h - 1.5, ay1 - ay0));
+          }
+          updateOverviewThumb();
+        }
+
+        function jumpViewportByRulerClientY(clientY) {
+          if (!overviewRuler || !viewport) return;
+          const rect = overviewRuler.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+          const sh = viewport.scrollHeight;
+          const ch = viewport.clientHeight;
+          viewport.scrollTop = Math.max(0, Math.min(sh - ch, ratio * sh - ch / 2));
+          updateOverviewThumb();
+          if (lastDiff && lastDiff.hunks.length && lastDiff.rows.length) {
+            const targetRow = Math.floor(ratio * lastDiff.rows.length);
+            const nearest = lastDiff.hunks.find((h) => targetRow >= h.startRow - 2 && targetRow <= h.endRow + 2);
+            if (nearest && nearest.idx !== activeHunkIdx) {
+              activeHunkIdx = nearest.idx;
+              highlightActiveHunk(false);
+            }
+          }
+        }
+
+        let rulerDragging = false;
+        overviewRuler?.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          rulerDragging = true;
+          jumpViewportByRulerClientY(e.clientY);
+        });
+        const onRulerMove = (e) => {
+          if (rulerDragging) jumpViewportByRulerClientY(e.clientY);
+        };
+        const onRulerUp = () => { rulerDragging = false; };
+        document.addEventListener('mousemove', onRulerMove);
+        document.addEventListener('mouseup', onRulerUp);
+        viewport.addEventListener('scroll', updateOverviewThumb, { passive: true });
+
         function highlightActiveHunk(scrollIntoCenter = true) {
           viewport.querySelectorAll('.diff-row.diff-hunk-active').forEach((r) => r.classList.remove('diff-hunk-active'));
           if (!lastDiff || activeHunkIdx < 0 || activeHunkIdx >= lastDiff.hunks.length) {
             updateNavState();
+            renderOverviewRuler();
             return;
           }
           const matching = viewport.querySelectorAll(`.diff-row[data-hunk="${activeHunkIdx}"]`);
@@ -564,6 +682,7 @@
             matching[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
           updateNavState();
+          renderOverviewRuler();
         }
 
         function jumpChange(delta) {
@@ -659,6 +778,7 @@
           if (!leftText && !rightText) {
             viewport.innerHTML = `<div class="diff-empty-state">Both sides are empty. Switch to <strong>Edit Inputs</strong> or pick tabs/files above to compare.</div>`;
             updateNavState();
+            renderOverviewRuler();
             return;
           }
 
@@ -675,6 +795,7 @@
               <div class="diff-table">${eqRowsHtml}</div>
             `;
             updateNavState();
+            renderOverviewRuler();
             return;
           }
 
@@ -743,13 +864,14 @@
           htmlParts.push('</div>');
           viewport.innerHTML = htmlParts.join('');
           highlightActiveHunk(false);
+          requestAnimationFrame(renderOverviewRuler);
         }
 
         function setMode(nextMode) {
           viewMode = nextMode;
           el.querySelectorAll('#diff-mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.dmode === viewMode));
           editGrid.classList.toggle('hide', viewMode !== 'edit');
-          viewport.classList.toggle('hide', viewMode !== 'diff');
+          viewportShell.classList.toggle('hide', viewMode !== 'diff');
           btnCompare.classList.toggle('hide', viewMode !== 'edit');
           renderDiff();
         }
@@ -1013,6 +1135,8 @@
         const origRemove = el.remove.bind(el);
         el.remove = () => {
           document.removeEventListener('keydown', onModalKey);
+          document.removeEventListener('mousemove', onRulerMove);
+          document.removeEventListener('mouseup', onRulerUp);
           origRemove();
         };
 

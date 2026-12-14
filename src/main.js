@@ -1787,7 +1787,92 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
       return { ok: true, relaunching: true };
     }
 
-    // Windows .exe or dev/fallback: move cleanly to Downloads and reveal/open!
+    // Windows .exe: replace running executable IN PLACE (preserving all Desktop, Start Menu, Taskbar & PATH shortcuts!)
+    if (process.platform === 'win32' && /\.exe$/i.test(safeName)) {
+      const runningExe = process.env.PORTABLE_EXECUTABLE_FILE || (app.isPackaged ? process.execPath : '');
+      const defaultInstallDir = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Glyph');
+      const isTempLaunch = !runningExe || runningExe.toLowerCase().startsWith(os.tmpdir().toLowerCase());
+      const targetExe = isTempLaunch ? path.join(defaultInstallDir, 'Glyph.exe') : runningExe;
+      const targetDir = path.dirname(targetExe);
+
+      try {
+        fs.mkdirSync(targetDir, { recursive: true });
+        const batPath = path.join(os.tmpdir(), `glyph-win-update-${Date.now()}.cmd`);
+        const escBat = (p) => String(p).replace(/%/g, '%%');
+        const batBody = [
+          '@echo off',
+          'setlocal',
+          `set "PID=${process.pid}"`,
+          `set "SRC=${escBat(tmpFile)}"`,
+          `set "DST=${escBat(targetExe)}"`,
+          'set /a TRIES=0',
+          ':wait_exit',
+          'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL',
+          'if not errorlevel 1 (',
+          '  set /a TRIES+=1',
+          '  if %TRIES% LSS 40 (',
+          '    ping -n 2 127.0.0.1 >NUL',
+          '    goto wait_exit',
+          '  )',
+          ')',
+          'set /a COPY_TRIES=0',
+          ':copy_retry',
+          'move /Y "%SRC%" "%DST%" >NUL 2>&1',
+          'if errorlevel 1 (',
+          '  copy /Y "%SRC%" "%DST%" >NUL 2>&1',
+          '  if errorlevel 1 (',
+          '    set /a COPY_TRIES+=1',
+          '    if %COPY_TRIES% LSS 15 (',
+          '      ping -n 2 127.0.0.1 >NUL',
+          '      goto copy_retry',
+          '    )',
+          '  ) else (',
+          '    del /F /Q "%SRC%" >NUL 2>&1',
+          '  )',
+          ')',
+          'start "" "%DST%"',
+          'del /F /Q "%~f0" >NUL 2>&1'
+        ].join('\r\n') + '\r\n';
+
+        fs.writeFileSync(batPath, batBody, 'ascii');
+        sendUpdateProgress({ phase: 'done', percent: 100, message: 'Applying update in place & restarting Glyph…' });
+
+        // Flush session before exiting so zero unsaved drafts are lost
+        try {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('app:requestFlush');
+          }
+        } catch {}
+
+        setTimeout(() => {
+          try {
+            const child = spawn('cmd.exe', ['/d', '/s', '/c', `"${batPath}"`], {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+              windowsVerbatimArguments: true
+            });
+            child.unref();
+          } catch {}
+          app.exit(0);
+        }, 650);
+        return { ok: true, relaunching: true, targetPath: targetExe };
+      } catch (winErr) {
+        // Fallback: save to Downloads if target folder is read-only
+        const downloadsDir = app.getPath('downloads');
+        const finalPath = path.join(downloadsDir, safeName);
+        try {
+          fs.copyFileSync(tmpFile, finalPath);
+          fs.unlinkSync(tmpFile);
+        } catch {}
+        const outPath = fs.existsSync(finalPath) ? finalPath : tmpFile;
+        sendUpdateProgress({ phase: 'done', percent: 100, message: `Saved to Downloads. Launching ${safeName}…` });
+        shell.openPath(outPath).catch(() => {});
+        return { ok: true, downloadedPath: outPath };
+      }
+    }
+
+    // Non-Windows dev/fallback: move cleanly to Downloads and reveal!
     const downloadsDir = app.getPath('downloads');
     const finalPath = path.join(downloadsDir, safeName);
     try {
@@ -1797,11 +1882,6 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
       // keep tmpFile if downloads copy fails
     }
     const outPath = fs.existsSync(finalPath) ? finalPath : tmpFile;
-    if (process.platform === 'win32' && /\.exe$/i.test(outPath)) {
-      sendUpdateProgress({ phase: 'done', percent: 100, message: `Saved to Downloads. Launching ${safeName}…` });
-      shell.openPath(outPath).catch(() => {});
-      return { ok: true, downloadedPath: outPath };
-    }
     shell.showItemInFolder(outPath);
     sendUpdateProgress({ phase: 'done', percent: 100, message: `Downloaded to ${outPath}` });
     return { ok: true, downloadedPath: outPath };

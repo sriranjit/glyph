@@ -353,8 +353,52 @@
     });
   }
 
+  /* ---------- Built-In Editor Themes & Custom Theme Color Definitions ---------- */
+  const APP_THEMES = [
+    { id: 'dark',            name: 'Obsidian Dark',   base: 'dark',  preview: ['#11141c', '#171b26', '#8b7bff'] },
+    { id: 'light',           name: 'Warm Paper',      base: 'light', preview: ['#f5f6fa', '#ffffff', '#5b4ee6'] },
+    { id: 'nord',            name: 'Nord',            base: 'dark',  preview: ['#292e39', '#2e3440', '#88c0d0'] },
+    { id: 'dracula',         name: 'Dracula',         base: 'dark',  preview: ['#21222c', '#282a36', '#bd93f9'] },
+    { id: 'monokai',         name: 'Monokai Pro',     base: 'dark',  preview: ['#21221c', '#272822', '#fd971f'] },
+    { id: 'tokyo-night',     name: 'Tokyo Night',     base: 'dark',  preview: ['#16161e', '#1a1b26', '#7aa2f7'] },
+    { id: 'catppuccin',      name: 'Catppuccin',      base: 'dark',  preview: ['#181825', '#1e1e2e', '#cba6f7'] },
+    { id: 'solarized-dark',  name: 'Solarized Dark',  base: 'dark',  preview: ['#03252e', '#002b36', '#2aa198'] },
+    { id: 'gruvbox',         name: 'Gruvbox Dark',    base: 'dark',  preview: ['#222222', '#282828', '#fabd2f'] },
+    { id: 'solarized-light', name: 'Solarized Light', base: 'light', preview: ['#eee8d5', '#fdf6e3', '#268bd2'] },
+    { id: 'sepia',           name: 'Sepia Reader',    base: 'light', preview: ['#efe5d1', '#f8f1e3', '#b45309'] },
+    { id: 'github-light',    name: 'GitHub Light',    base: 'light', preview: ['#f6f8fa', '#ffffff', '#0969da'] }
+  ];
+
+  const CUSTOMIZABLE_THEME_COLORS = [
+    { varName: '--bg-editor',   label: 'Editor Background' },
+    { varName: '--fg-editor',   label: 'Editor Text' },
+    { varName: '--bg-toolbar',  label: 'Toolbar' },
+    { varName: '--bg-chrome',   label: 'Tab Bar / Chrome' },
+    { varName: '--bg-sidebar',  label: 'Sidebar' },
+    { varName: '--accent',      label: 'Accent Color' },
+    { varName: '--bg-selection',label: 'Selection Highlight' },
+    { varName: '--border',      label: 'Borders' }
+  ];
+
   /* ---------- Settings & Syntax Color Customizer Modal ---------- */
   function openSettingsModal(state, callbacks) {
+    const activeAppTheme = state.appTheme || (state.theme === 'light' ? 'light' : 'dark');
+    const appThemesHtml = APP_THEMES.map(
+      (th) => `
+        <button type="button" class="app-theme-card${activeAppTheme === th.id ? ' active' : ''}" data-app-th="${th.id}">
+          <span class="app-theme-preview">
+            <span style="background:${th.preview[0]}"></span>
+            <span style="background:${th.preview[1]}"></span>
+            <span style="background:${th.preview[2]}"></span>
+          </span>
+          <span class="app-theme-name">
+            <span>${esc(th.name)}</span>
+            <span class="app-theme-tag">${th.base}</span>
+          </span>
+        </button>
+      `
+    ).join('');
+
     const palettesHtml = Glyph.Syntax.SYNTAX_PALETTES.map(
       (p) => `
         <button type="button" class="palette-choice${state.syntaxTheme === p.id ? ' active' : ''}" data-pal="${p.id}">
@@ -365,6 +409,17 @@
     ).join('');
 
     const cs = getComputedStyle(document.documentElement);
+    const themeColorRowsHtml = CUSTOMIZABLE_THEME_COLORS.map((item) => {
+      const val = (state.customTheme && state.customTheme[item.varName]) || cs.getPropertyValue(item.varName).trim() || '#171b26';
+      const hex = normalizeColorToHex(val);
+      return `
+        <div class="syntax-token-row">
+          <span>${esc(item.label)}</span>
+          <input type="color" data-theme-var="${item.varName}" value="${hex}">
+        </div>
+      `;
+    }).join('');
+
     const tokenRowsHtml = Glyph.Syntax.CUSTOMIZABLE_TOKENS.map((tok) => {
       const val = (state.customSyntax && state.customSyntax[tok.varName]) || cs.getPropertyValue(tok.varName).trim() || '#8b7bff';
       const hex = normalizeColorToHex(val);
@@ -377,17 +432,28 @@
     }).join('');
 
     openModal({
-      title: 'Appearance, Syntax Colors & Editor Settings',
+      title: 'Appearance, Themes & Editor Settings',
       bodyHtml: `
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">App Theme</div>
-            <div class="setting-desc">Switch between crisp Light Mode and obsidian Dark Mode</div>
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div>
+              <div class="setting-label">Editor Theme</div>
+              <div class="setting-desc">Choose from 12 built-in dark & light editor themes</div>
+            </div>
+            <div class="segmented" id="set-theme-seg">
+              <button type="button" data-th="light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
+              <button type="button" data-th="dark" class="${state.theme !== 'light' ? 'active' : ''}">Dark</button>
+            </div>
           </div>
-          <div class="segmented" id="set-theme-seg">
-            <button type="button" data-th="light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
-            <button type="button" data-th="dark" class="${state.theme === 'dark' ? 'active' : ''}">Dark</button>
+          <div class="app-theme-grid" id="set-app-themes">${appThemesHtml}</div>
+        </div>
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div class="setting-label">Customize Theme Colors</div>
+            <button type="button" class="btn-secondary" id="set-reset-theme" style="height:25px;padding:0 9px;font-size:11.5px">Reset Theme Colors</button>
           </div>
+          <div class="syntax-token-grid" id="set-theme-colors">${themeColorRowsHtml}</div>
         </div>
 
         <div>
@@ -422,6 +488,20 @@
             <div><div class="setting-label">Spell Checker</div><div class="setting-desc">Underline misspelled words & show right-click suggestions in Plain Text, Rich Text, Markdown & Tracker</div></div>
             <span class="toggle-switch">
               <input type="checkbox" id="set-spell" ${state.spellCheck !== false ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Auto-Find & Highlight Selected Word</div><div class="setting-desc">Automatically open Find and highlight all occurrences whenever you select a word (off by default)</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-autofind" ${state.autoFindOnSelect ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Multi-Word Non-Contiguous Selection</div><div class="setting-desc">Hold Ctrl+Click or Ctrl+Drag to select multiple separate words for simultaneous Copy & Formatting (off by default)</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-multisel" ${state.multiWordSelect ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </span>
           </label>
@@ -488,19 +568,44 @@
           if (callbacks.openUpdates) callbacks.openUpdates();
         });
 
+        const syncThemeActiveUi = () => {
+          const curApp = state.appTheme || (state.theme === 'light' ? 'light' : 'dark');
+          el.querySelectorAll('#set-theme-seg button').forEach((b) => b.classList.toggle('active', b.dataset.th === state.theme));
+          el.querySelectorAll('#set-app-themes .app-theme-card').forEach((c) => c.classList.toggle('active', c.dataset.appTh === curApp));
+          refreshThemeAndTokenInputs(el, state);
+        };
+
         el.querySelectorAll('#set-theme-seg button').forEach((btn) => {
           btn.addEventListener('click', () => {
-            el.querySelectorAll('#set-theme-seg button').forEach((b) => b.classList.toggle('active', b === btn));
             callbacks.setTheme(btn.dataset.th);
-            refreshTokenInputs(el, state);
+            syncThemeActiveUi();
           });
+        });
+
+        el.querySelectorAll('#set-app-themes .app-theme-card').forEach((card) => {
+          card.addEventListener('click', () => {
+            if (callbacks.setAppTheme) callbacks.setAppTheme(card.dataset.appTh);
+            syncThemeActiveUi();
+          });
+        });
+
+        el.querySelectorAll('#set-theme-colors input[type="color"]').forEach((inp) => {
+          inp.addEventListener('input', (e) => {
+            if (callbacks.setCustomThemeColor) callbacks.setCustomThemeColor(inp.dataset.themeVar, e.target.value);
+          });
+        });
+
+        el.querySelector('#set-reset-theme')?.addEventListener('click', () => {
+          if (callbacks.resetCustomTheme) callbacks.resetCustomTheme();
+          refreshThemeAndTokenInputs(el, state);
+          toast('Theme colors reset to preset', 'info');
         });
 
         el.querySelectorAll('#set-palettes .palette-choice').forEach((btn) => {
           btn.addEventListener('click', () => {
             el.querySelectorAll('#set-palettes .palette-choice').forEach((b) => b.classList.toggle('active', b === btn));
             callbacks.setSyntaxTheme(btn.dataset.pal);
-            refreshTokenInputs(el, state);
+            refreshThemeAndTokenInputs(el, state);
           });
         });
 
@@ -512,13 +617,15 @@
 
         el.querySelector('#set-reset-syn').addEventListener('click', () => {
           callbacks.resetCustomSyntax();
-          refreshTokenInputs(el, state);
+          refreshThemeAndTokenInputs(el, state);
           toast('Syntax colors reset to palette', 'info');
         });
 
         el.querySelector('#set-wrap').addEventListener('change', (e) => callbacks.setWordWrap(e.target.checked));
         el.querySelector('#set-ln').addEventListener('change', (e) => callbacks.setLineNumbers(e.target.checked));
         el.querySelector('#set-spell').addEventListener('change', (e) => callbacks.setSpellCheck && callbacks.setSpellCheck(e.target.checked));
+        el.querySelector('#set-autofind')?.addEventListener('change', (e) => callbacks.setAutoFindOnSelect && callbacks.setAutoFindOnSelect(e.target.checked));
+        el.querySelector('#set-multisel')?.addEventListener('change', (e) => callbacks.setMultiWordSelect && callbacks.setMultiWordSelect(e.target.checked));
         el.querySelector('#set-ac').addEventListener('change', (e) => callbacks.setAutoClose(e.target.checked));
         el.querySelector('#set-disk').addEventListener('change', (e) => callbacks.setAutoDisk(e.target.checked));
         el.querySelector('#set-auto-upd')?.addEventListener('change', (e) => callbacks.setAutoCheckUpdates && callbacks.setAutoCheckUpdates(e.target.checked));
@@ -526,9 +633,14 @@
     });
   }
 
-  function refreshTokenInputs(modalEl, state) {
+  function refreshThemeAndTokenInputs(modalEl, state) {
     requestAnimationFrame(() => {
       const cs = getComputedStyle(document.documentElement);
+      modalEl.querySelectorAll('#set-theme-colors input[type="color"]').forEach((inp) => {
+        const v = inp.dataset.themeVar;
+        const val = (state.customTheme && state.customTheme[v]) || cs.getPropertyValue(v).trim();
+        if (val) inp.value = normalizeColorToHex(val);
+      });
       modalEl.querySelectorAll('#set-tokens input[type="color"]').forEach((inp) => {
         const v = inp.dataset.synVar;
         const val = (state.customSyntax && state.customSyntax[v]) || cs.getPropertyValue(v).trim();
@@ -1118,9 +1230,12 @@
             return;
           }
           const base = `https://${owner}.github.io/${repo}`;
+          const winScript = `https://raw.githubusercontent.com/${owner}/${repo}/main/scripts/install-windows.ps1`;
           aptBox.innerHTML = `
             <div><b>Ubuntu / Debian APT Auto-Updates</b> (via GitHub Pages):</div>
             <code>echo "deb [trusted=yes] ${esc(base)} ./" | sudo tee /etc/apt/sources.list.d/glyph.list &amp;&amp; sudo apt update &amp;&amp; sudo apt install glyph</code>
+            <div style="margin-top:8px"><b>Windows Install / Update Command</b> (adds <code>glyph</code> &amp; <code>glyph-update</code> commands + keeps shortcuts fixed):</div>
+            <code>irm ${esc(winScript)} | iex</code>
           `;
         };
         renderAptSnippet(initOwner, initRepo);
@@ -1194,7 +1309,9 @@
               ? 'Download & Install .deb'
               : res.installType === 'appimage'
                 ? 'Download & Update AppImage'
-                : 'Download Update';
+                : res.installType === 'win-exe'
+                  ? 'Download & Update Glyph (.exe)'
+                  : 'Download Update';
 
           statusArea.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:10px">
@@ -1262,6 +1379,8 @@
   }
 
   Glyph.UI = {
+    APP_THEMES,
+    CUSTOMIZABLE_THEME_COLORS,
     TEXT_SWATCHES,
     HIGHLIGHT_SWATCHES,
     toast,

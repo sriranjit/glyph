@@ -54,6 +54,8 @@
   let gutterAnchorLine = -1;
   let lineSelAnchor = -1;
   let lineSelFocus = -1;
+  let multiRanges = [];
+  let pendingMultiSelectAdd = false;
 
   const VIEWPORT_THRESHOLD_LINES = 200;
   const LARGE_FILE_CHARS = 35000;
@@ -227,6 +229,8 @@
 
   function setActiveTab(tabId, content, selStart = 0, selEnd = 0, scrollTop = 0) {
     activeTabId = tabId || '__default__';
+    multiRanges = [];
+    pendingMultiSelectAdd = false;
     const text = typeof content === 'string' ? content : '';
     cachedScrollTop = scrollTop || 0;
     cachedScrollLeft = 0;
@@ -376,6 +380,22 @@
     ed.addEventListener('mousedown', (e) => {
       lineSelAnchor = -1;
       lineSelFocus = -1;
+      const multiEnabled = typeof opts.getMultiWordSelect === 'function' && opts.getMultiWordSelect();
+      if (multiEnabled && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        // Preserve any existing single selection before browser moves caret on Ctrl+Click
+        const curS = ed.selectionStart || 0;
+        const curE = ed.selectionEnd || 0;
+        if (curE > curS) {
+          addOrToggleMultiRange(curS, curE, false);
+        }
+        pendingMultiSelectAdd = true;
+        isTripleClickSelecting = false;
+        return;
+      }
+      pendingMultiSelectAdd = false;
+      if (multiRanges.length) {
+        clearMultiSelections();
+      }
       isTripleClickSelecting = e.detail === 3;
       if (isTripleClickSelecting) {
         queueMicrotask(trimTrailingNewline);
@@ -383,6 +403,21 @@
     });
 
     ed.addEventListener('mouseup', (e) => {
+      if (pendingMultiSelectAdd) {
+        pendingMultiSelectAdd = false;
+        const s = ed.selectionStart || 0;
+        const end = ed.selectionEnd || 0;
+        if (end > s) {
+          addOrToggleMultiRange(s, end, true);
+        } else {
+          const wb = getWordBoundsAt(ed.value, s);
+          if (wb) addOrToggleMultiRange(wb.start, wb.end, true);
+        }
+        const h = getHistory();
+        h.lastSelStart = ed.selectionStart || 0;
+        h.lastSelEnd = ed.selectionEnd || 0;
+        return;
+      }
       if (e.detail === 3 || isTripleClickSelecting) {
         isTripleClickSelecting = false;
         trimTrailingNewline();
@@ -392,9 +427,28 @@
       h.lastSelEnd = ed.selectionEnd || 0;
     });
 
+    ed.addEventListener('copy', (e) => {
+      if (!multiRanges.length) return;
+      const cd = e.clipboardData || global.clipboardData;
+      if (!cd) return;
+      e.preventDefault();
+      cd.setData('text/plain', getMultiSelectionJoinedText());
+    });
+
+    ed.addEventListener('cut', (e) => {
+      if (!multiRanges.length) return;
+      const cd = e.clipboardData || global.clipboardData;
+      if (!cd) return;
+      e.preventDefault();
+      cd.setData('text/plain', getMultiSelectionJoinedText());
+      transformMultiRanges(() => '');
+      clearMultiSelections();
+    });
+
     ed.addEventListener('click', (e) => {
-      // Ctrl+Click on URLs opens them in default browser
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      const multiEnabled = typeof opts.getMultiWordSelect === 'function' && opts.getMultiWordSelect();
+      // Ctrl+Click on URLs opens them in default browser (skip if user just added a multi-word selection!)
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !multiEnabled) {
         const url = getUrlAtCursor();
         if (url) {
           e.preventDefault();
@@ -999,9 +1053,176 @@
       const s = Math.max(0, m.start - sliceStart);
       const e = Math.min(sliceEnd - sliceStart, m.end - sliceStart);
       if (i === currentFindIdx) localCur = local.length;
-      local.push({ start: s, end: e });
+      local.push(m.cls ? { start: s, end: e, cls: m.cls } : { start: s, end: e });
     }
     return { local, localCur };
+  }
+
+  /* ---------- Non-Contiguous Multi-Word Selection Helpers ---------- */
+  function getWordBoundsAt(text, pos) {
+    if (!text) return null;
+    const isWordCh = (c) => /[\w$-]/.test(c || '');
+    let idx = Math.max(0, Math.min(pos, text.length));
+    if (idx === text.length || !isWordCh(text[idx])) {
+      if (idx > 0 && isWordCh(text[idx - 1])) idx--;
+      else return null;
+    }
+    let start = idx;
+    let end = idx + 1;
+    while (start > 0 && isWordCh(text[start - 1])) start--;
+    while (end < text.length && isWordCh(text[end])) end++;
+    return end > start ? { start, end } : null;
+  }
+
+  function normalizeMultiRanges(list) {
+    if (!ed || !Array.isArray(list) || !list.length) return [];
+    const maxLen = ed.value.length;
+    const cleaned = list
+      .map((r) => ({
+        start: Math.max(0, Math.min(Number(r.start) || 0, maxLen)),
+        end: Math.max(0, Math.min(Number(r.end) || 0, maxLen))
+      }))
+      .filter((r) => r.end > r.start)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged = [];
+    for (const r of cleaned) {
+      if (!merged.length || r.start > merged[merged.length - 1].end) {
+        merged.push(r);
+      } else {
+        merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, r.end);
+      }
+    }
+    return merged;
+  }
+
+  function repaintWithMulti() {
+    if (pendingPaintArgs) {
+      paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, false);
+    } else if (ed) {
+      const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+      paintNow(type, [], -1, false);
+    }
+    if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+  }
+
+  function addOrToggleMultiRange(start, end, allowToggleOff = true) {
+    if (end <= start) return;
+    if (allowToggleOff) {
+      const exactIdx = multiRanges.findIndex((r) => r.start === start && r.end === end);
+      if (exactIdx >= 0) {
+        multiRanges.splice(exactIdx, 1);
+        repaintWithMulti();
+        return;
+      }
+    }
+    multiRanges = normalizeMultiRanges([...multiRanges, { start, end }]);
+    repaintWithMulti();
+  }
+
+  function setMultiSelections(list) {
+    multiRanges = normalizeMultiRanges(list);
+    repaintWithMulti();
+  }
+
+  function clearMultiSelections() {
+    if (!multiRanges.length) return;
+    multiRanges = [];
+    repaintWithMulti();
+  }
+
+  function getMultiSelections() {
+    return multiRanges.map((r) => ({ start: r.start, end: r.end }));
+  }
+
+  function getMultiSelectionJoinedText() {
+    if (!ed || !multiRanges.length) return '';
+    rebuildLineIndex(ed.value);
+    let out = '';
+    for (let i = 0; i < multiRanges.length; i++) {
+      const r = multiRanges[i];
+      if (i > 0) {
+        const prevLine = getLineIndexAt(multiRanges[i - 1].end);
+        const curLine = getLineIndexAt(r.start);
+        out += curLine === prevLine ? ' ' : '\n';
+      }
+      out += ed.value.slice(r.start, r.end);
+    }
+    return out;
+  }
+
+  function transformMultiRanges(fn) {
+    if (!ed || !multiRanges.length) return false;
+    const orig = ed.value;
+    const sorted = normalizeMultiRanges(multiRanges);
+    if (!sorted.length) return false;
+    let out = '';
+    let pos = 0;
+    const nextRanges = [];
+    for (const r of sorted) {
+      out += orig.slice(pos, r.start);
+      const rep = String(fn(orig.slice(r.start, r.end)) ?? '');
+      const newStart = out.length;
+      out += rep;
+      const newEnd = out.length;
+      if (newEnd > newStart) nextRanges.push({ start: newStart, end: newEnd });
+      pos = r.end;
+    }
+    out += orig.slice(pos);
+    const lastEnd = nextRanges.length ? nextRanges[nextRanges.length - 1].end : 0;
+    replaceRange(0, orig.length, out, lastEnd, lastEnd, { preserveScroll: true });
+    multiRanges = nextRanges;
+    repaintWithMulti();
+    return true;
+  }
+
+  /** Merge Find matches + Multi-Word selection marks into one clean non-overlapping sorted list */
+  function buildOverlayMarks(findMatches, currentFindIdx) {
+    const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
+    const hasMulti = multiRanges.length > 0;
+    if (!hasMulti) {
+      return { marks: findMatches, activeIdx: currentFindIdx };
+    }
+    const combined = [];
+    if (hasFind) {
+      for (let i = 0; i < findMatches.length; i++) {
+        combined.push({
+          start: findMatches[i].start,
+          end: findMatches[i].end,
+          cls: i === currentFindIdx ? 'fm-cur' : 'fm-hit',
+          pri: 1
+        });
+      }
+    }
+    for (let i = 0; i < multiRanges.length; i++) {
+      combined.push({
+        start: multiRanges[i].start,
+        end: multiRanges[i].end,
+        cls: 'msel-hit',
+        pri: 2
+      });
+    }
+    combined.sort((a, b) => a.start - b.start || b.pri - a.pri);
+    const clean = [];
+    for (const m of combined) {
+      if (!clean.length) { clean.push(m); continue; }
+      const prev = clean[clean.length - 1];
+      if (m.start >= prev.end) {
+        clean.push(m);
+      } else if (m.pri > prev.pri) {
+        // Multi-selection wins visual priority over find match on overlap
+        if (m.start > prev.start) {
+          const origPrevEnd = prev.end;
+          prev.end = m.start;
+          clean.push(m);
+          if (origPrevEnd > m.end) clean.push({ start: m.end, end: origPrevEnd, cls: prev.cls, pri: prev.pri });
+        } else {
+          const origPrevEnd = prev.end;
+          clean[clean.length - 1] = m;
+          if (origPrevEnd > m.end) clean.push({ start: m.end, end: origPrevEnd, cls: prev.cls, pri: prev.pri });
+        }
+      }
+    }
+    return { marks: clean, activeIdx: -1 };
   }
 
   function renderOverlayContent(type, findMatches, currentFindIdx, contentChanged, checkBox = false) {
@@ -1011,6 +1232,7 @@
 
     const hasSyntax = Glyph.Syntax.hasHighlight(type);
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
+    const hasMulti = multiRanges.length > 0;
     const isWrap = wrapEl.classList.contains('word-wrap');
     if (isWrap) {
       computeWrappedHeightsIfNeeded();
@@ -1018,8 +1240,8 @@
     const canVirtualize = canUseViewportVirtualization();
     // Only disable overlay for giant un-virtualizable single/few-line files (>350KB with <200 lines)
     const tooLargeUnvirtualized =
-      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind;
-    const useOverlay = (hasSyntax || hasFind) && !tooLargeUnvirtualized;
+      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti;
+    const useOverlay = (hasSyntax || hasFind || hasMulti) && !tooLargeUnvirtualized;
 
     const overlayToggled = useOverlay !== lastOverlayMode;
     if (overlayToggled) {
@@ -1043,6 +1265,8 @@
       if (isWrap) computeWrappedHeightsIfNeeded();
     }
     const lh = getLineHeightPx();
+    const { marks: mergedMarks, activeIdx: mergedActiveIdx } = buildOverlayMarks(findMatches, currentFindIdx);
+    const multiSig = hasMulti ? multiRanges.map((r) => r.start + '-' + r.end).join(',') : '';
 
     // Fast Viewport Virtualization (works for BOTH unwrapped AND wrapped large files!)
     if (canUseViewportVirtualization()) {
@@ -1067,7 +1291,7 @@
         startY = startLine * lh;
       }
 
-      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}`;
+      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}`;
       if (!contentChanged && sig === lastRenderedWindowSig) {
         return;
       }
@@ -1076,7 +1300,7 @@
       const sliceStart = cachedLineStarts[startLine];
       const sliceEnd = endLine < lineCount ? cachedLineStarts[endLine] : val.length;
       const sliceText = val.slice(sliceStart, sliceEnd);
-      const { local, localCur } = sliceFindMatches(findMatches, currentFindIdx, sliceStart, sliceEnd);
+      const { local, localCur } = sliceFindMatches(mergedMarks, mergedActiveIdx, sliceStart, sliceEnd);
 
       renderedStartY = startY;
       hlInner.style.paddingTop = '';
@@ -1091,7 +1315,7 @@
     hlInner.style.minHeight = '';
     lastRenderedWindowSig = '';
 
-    hlInner.innerHTML = Glyph.Syntax.highlight(val, type, findMatches, currentFindIdx) + '\n ';
+    hlInner.innerHTML = Glyph.Syntax.highlight(val, type, mergedMarks, mergedActiveIdx) + '\n ';
     syncScroll(false);
   }
 
@@ -1294,6 +1518,15 @@
 
   function wrapSelection(prefix, suffix, placeholder = 'text') {
     ed.focus();
+    if (multiRanges.length) {
+      transformMultiRanges((sel) => {
+        if (sel.startsWith(prefix) && sel.endsWith(suffix) && sel.length >= prefix.length + suffix.length) {
+          return sel.slice(prefix.length, sel.length - suffix.length);
+        }
+        return prefix + sel + suffix;
+      });
+      return;
+    }
     const s = ed.selectionStart;
     const e = ed.selectionEnd;
     const val = ed.value;
@@ -1731,6 +1964,20 @@
   }
 
   function onKeyDown(e) {
+    // Clear multi-word selection on Escape; delete all multi-selected words on Backspace/Delete
+    if (multiRanges.length) {
+      if (e.key === 'Escape') {
+        clearMultiSelections();
+        return;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        transformMultiRanges(() => '');
+        clearMultiSelections();
+        return;
+      }
+    }
+
     // Ctrl+Shift+ArrowUp / ArrowDown: Whole-line selection (without partial-line cutoff or trailing \n!)
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
@@ -1910,6 +2157,11 @@
     scrollMatchToCenter,
     jumpToLine,
     getLineHeightPx,
-    getScrollTop: () => cachedScrollTop
+    getScrollTop: () => cachedScrollTop,
+    getMultiSelections,
+    setMultiSelections,
+    clearMultiSelections,
+    transformMultiRanges,
+    getMultiSelectionJoinedText
   };
 })(window);

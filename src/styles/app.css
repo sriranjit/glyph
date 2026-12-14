@@ -133,6 +133,46 @@ button {
   box-shadow: 0 2px 6px var(--accent-ring);
 }
 
+.tabs-bar-wrap {
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+
+.tab-scroll-arrow {
+  align-self: center;
+  width: 22px;
+  height: 26px;
+  margin-top: 3px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-toolbar);
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+.tab-scroll-arrow:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--fg-primary);
+}
+.tab-scroll-arrow:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.tab-scroll-arrow svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
 .tabs-scroll {
   display: flex;
   align-items: flex-end;
@@ -143,6 +183,7 @@ button {
   gap: 2px;
   padding-top: 5px;
   scrollbar-width: none;
+  scroll-behavior: smooth;
 }
 .tabs-scroll::-webkit-scrollbar {
   display: none;
@@ -351,10 +392,11 @@ button {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 5px 8px;
+  padding: 5px 6px;
   background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   flex-shrink: 0;
   min-height: 40px;
 }
@@ -362,6 +404,60 @@ button {
 .tb-group {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.tb-group[data-tb-group="view"],
+.tb-group[data-tb-group="ai-diff"] {
+  gap: 4px;
+}
+
+.tb-overflow-hidden {
+  display: none !important;
+}
+
+.tb-overflow-btn {
+  border: 1px solid var(--border) !important;
+  background: var(--bg-subtle) !important;
+  color: var(--fg-primary) !important;
+  padding: 0 7px !important;
+  gap: 3px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+}
+.tb-overflow-btn:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+.tb-overflow-popover {
+  min-width: 240px;
+  max-width: 340px;
+  padding: 8px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tb-ov-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tb-ov-section + .tb-ov-section {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.tb-ov-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+  padding: 0 2px;
+}
+.tb-ov-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
@@ -369,13 +465,13 @@ button {
   width: 1px;
   height: 18px;
   background: var(--border);
-  margin: 0 3px;
+  margin: 0 2px;
   flex-shrink: 0;
 }
 
 .tb-spacer {
   flex: 1;
-  min-width: 8px;
+  min-width: 4px;
 }
 
 .icon-btn {
@@ -384,8 +480,8 @@ button {
   justify-content: center;
   gap: 5px;
   height: 28px;
-  min-width: 28px;
-  padding: 0 6px;
+  min-width: 26px;
+  padding: 0 5px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--fg-secondary);
@@ -640,6 +736,36 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sb-item-close {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.52;
+  cursor: pointer;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.sb-item:hover .sb-item-close,
+.sb-item.active .sb-item-close {
+  opacity: 0.85;
+}
+.sb-item-close:hover {
+  opacity: 1 !important;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.sb-item-close svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
 .sb-empty {
   padding: 24px 14px;
   text-align: center;
@@ -825,6 +951,13 @@ button {
   overflow-wrap: break-word;
 }
 
+/* Wider tab stops in Plain Text mode so pasted browser tables keep clean column spacing (like Ubuntu Text Editor) */
+.editor-wrap.plain-mode #hl,
+.editor-wrap.plain-mode #ed {
+  tab-size: 8;
+  -moz-tab-size: 8;
+}
+
 #hl {
   z-index: 1;
   overflow: hidden;
@@ -925,6 +1058,19 @@ button {
   border-radius: 2px;
   color: inherit;
 }
+/* Non-contiguous Multi-Word Selection Highlights (Code Overlay & Rich Text) */
+.msel-hit {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  border-radius: 2px;
+  color: inherit;
+}
+::highlight(glyph-multi-sel) {
+  background-color: rgba(139, 123, 255, 0.34);
+  text-decoration: underline;
+  text-decoration-color: #8b7bff;
+  color: inherit;
+}
 
 /* Native CSS Custom Highlights for Rich Text Find */
 ::highlight(glyph-find) {
@@ -949,6 +1095,8 @@ button {
   font-family: var(--ef);
   font-size: var(--fs);
   line-height: var(--lh);
+  tab-size: 4;
+  -moz-tab-size: 4;
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
@@ -976,6 +1124,30 @@ button {
 #rt ul { list-style: disc; padding-left: 1.65em; margin: 0.35em 0; }
 #rt ol { list-style: decimal; padding-left: 1.75em; margin: 0.35em 0; }
 #rt li { margin: 0.15em 0; }
+#rt ol li::marker,
+#rt ul li::marker {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+#rt table:not(.rt-table) {
+  border-collapse: collapse;
+  margin: 8px 0;
+  max-width: 100%;
+  font-size: 0.96em;
+}
+#rt table:not(.rt-table) th,
+#rt table:not(.rt-table) td {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+#rt table:not(.rt-table) th {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
 #rt ul ul { list-style: circle; }
 #rt ul ul ul { list-style: square; }
 #rt blockquote {
@@ -4045,12 +4217,99 @@ body.zen-mode .statusbar {
   user-select: text;
 }
 
+.diff-viewport-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
 .diff-viewport {
   flex: 1;
   min-height: 0;
   overflow: auto;
   background: var(--bg-editor);
   user-select: text;
+}
+/* Gerrit-Style Diff Scrollbar Overview Ruler */
+.diff-overview-ruler {
+  width: 18px;
+  flex-shrink: 0;
+  position: relative;
+  background: var(--bg-sidebar);
+  border-left: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+}
+.diff-ruler-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.diff-ruler-thumb {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 36px;
+  background: rgba(148, 163, 184, 0.18);
+  border-top: 1px solid rgba(148, 163, 184, 0.55);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.55);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+/* Extended App Theme Swatch Grid in Settings */
+.app-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 7px;
+}
+.app-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.app-theme-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.app-theme-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.app-theme-preview {
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(128, 138, 160, 0.25);
+  display: flex;
+  overflow: hidden;
+}
+.app-theme-preview span:nth-child(1) { flex: 0 0 26%; }
+.app-theme-preview span:nth-child(2) { flex: 1; }
+.app-theme-preview span:nth-child(3) { flex: 0 0 18%; }
+.app-theme-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.app-theme-tag {
+  font-size: 9.5px;
+  font-weight: 650;
+  color: var(--fg-muted);
+  text-transform: uppercase;
 }
 .diff-table {
   display: flex;
