@@ -55,6 +55,11 @@
   let edMouseDownX = 0;
   let edMouseDownY = 0;
   let isPointerDragging = false;
+  let isGutterDragging = false;
+  let edDragAnchorStart = -1;
+  let edDragAnchorEnd = -1;
+  let edDragAnchorCaptured = false;
+  let edDragInGutter = false;
   let gutterAnchorLine = -1;
   let lineSelAnchor = -1;
   let lineSelFocus = -1;
@@ -495,12 +500,80 @@
       }
     };
 
+    const captureEdDragAnchor = () => {
+      if (!isPointerDragging || edDragAnchorCaptured || !ed) return;
+      edDragAnchorStart = ed.selectionStart || 0;
+      edDragAnchorEnd = ed.selectionEnd || 0;
+      edDragAnchorCaptured = true;
+    };
+
+    const getLineFromClientY = (clientY) => {
+      rebuildLineIndex(ed.value);
+      const rect = ed.getBoundingClientRect();
+      const lh = getLineHeightPx();
+      const padTop = getPaddingTopPx();
+      const isWrap = Boolean(wrapEl && wrapEl.classList.contains('word-wrap'));
+      if (isWrap && !cachedWrapTops) {
+        computeWrappedHeightsIfNeeded();
+      }
+      const y = clientY - rect.top + ed.scrollTop - padTop;
+      if (y < 0) return { line: 0, belowEnd: false };
+      if (isWrap && cachedWrapTops && cachedWrapHeights) {
+        const lastIdx = cachedLineCount - 1;
+        const totalH = cachedWrapTops[lastIdx] + cachedWrapHeights[lastIdx];
+        if (y >= totalH) return { line: lastIdx, belowEnd: true };
+        return { line: findWrapLineAtY(y), belowEnd: false };
+      }
+      const totalH = cachedLineCount * lh;
+      if (y >= totalH) return { line: cachedLineCount - 1, belowEnd: true };
+      return { line: Math.max(0, Math.min(Math.floor(y / lh), cachedLineCount - 1)), belowEnd: false };
+    };
+
+    const applyGutterLineSelection = (targetLine) => {
+      if (!ed || gutterAnchorLine < 0) return;
+      rebuildLineIndex(ed.value);
+      const clampedAnchor = Math.max(0, Math.min(gutterAnchorLine, cachedLineCount - 1));
+      const clampedTarget = Math.max(0, Math.min(targetLine, cachedLineCount - 1));
+      const fromLine = Math.min(clampedAnchor, clampedTarget);
+      const toLine = Math.max(clampedAnchor, clampedTarget);
+      const s = cachedLineStarts[fromLine];
+      const end = toLine + 1 < cachedLineCount ? cachedLineStarts[toLine + 1] - 1 : ed.value.length;
+      const dir = clampedTarget < clampedAnchor ? 'backward' : 'forward';
+      ed.focus();
+      ed.setSelectionRange(s, end, dir);
+      updateCursorVisuals();
+      if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+    };
+
+    document.addEventListener('selectionchange', () => {
+      if (isPointerDragging && !edDragAnchorCaptured && document.activeElement === ed) {
+        captureEdDragAnchor();
+      }
+    });
+
     ed.addEventListener('mousedown', (e) => {
       edMouseDownX = e.clientX;
       edMouseDownY = e.clientY;
       isPointerDragging = e.button === 0;
+      isGutterDragging = false;
+      edDragInGutter = false;
       lineSelAnchor = -1;
       lineSelFocus = -1;
+
+      if (isPointerDragging) {
+        if (gutterEl) gutterEl.classList.add('ed-dragging');
+        if (e.shiftKey) {
+          const anc = ed.selectionDirection === 'backward' ? (ed.selectionEnd || 0) : (ed.selectionStart || 0);
+          edDragAnchorStart = anc;
+          edDragAnchorEnd = anc;
+          edDragAnchorCaptured = true;
+        } else {
+          edDragAnchorStart = -1;
+          edDragAnchorEnd = -1;
+          edDragAnchorCaptured = false;
+          requestAnimationFrame(captureEdDragAnchor);
+        }
+      }
 
       // Alt+Drag: Column / Box Selection!
       if (e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -545,19 +618,87 @@
     });
 
     global.addEventListener('mousemove', (e) => {
-      if (!isColDragging || !colSel || !ed) return;
-      const pt = getLineColFromClientPoint(e.clientX, e.clientY);
-      if (pt.line !== colSel.focusLine || pt.col !== colSel.focusCol) {
-        colSel.focusLine = pt.line;
-        colSel.focusCol = pt.col;
-        repaintWithMulti();
+      if (!ed) return;
+      if ((isPointerDragging || isGutterDragging || isColDragging) && e.buttons === 0) {
+        finalizePointerUp(e);
+        return;
       }
-    });
+      if (isColDragging && colSel) {
+        const pt = getLineColFromClientPoint(e.clientX, e.clientY);
+        if (pt.line !== colSel.focusLine || pt.col !== colSel.focusCol) {
+          colSel.focusLine = pt.line;
+          colSel.focusCol = pt.col;
+          repaintWithMulti();
+        }
+        return;
+      }
+      if (isGutterDragging) {
+        e.preventDefault();
+        const edRect = ed.getBoundingClientRect();
+        if (e.clientY < edRect.top) {
+          ed.scrollTop = Math.max(0, ed.scrollTop - getLineHeightPx());
+        } else if (e.clientY > edRect.bottom) {
+          ed.scrollTop = Math.min(ed.scrollHeight, ed.scrollTop + getLineHeightPx());
+        }
+        const hit = getLineFromClientY(e.clientY);
+        applyGutterLineSelection(hit.line);
+        return;
+      }
+      if (!isPointerDragging || pendingMultiSelectAdd) return;
+
+      // Capture exact mousedown anchor right before Blink processes the first drag move
+      if (!edDragAnchorCaptured) {
+        captureEdDragAnchor();
+      }
+
+      const edRect = ed.getBoundingClientRect();
+      // When pointer moves leftward over line numbers gutter (or sidebar), clamp cleanly to column 0 of the line at clientY
+      // so Chromium's out-of-bounds textarea drag hit-test never jumps selection to offset 0 or corrupts the range!
+      if (e.clientX <= edRect.left + 2) {
+        e.preventDefault();
+        edDragInGutter = true;
+        if (e.clientY < edRect.top) {
+          ed.scrollTop = Math.max(0, ed.scrollTop - getLineHeightPx());
+        } else if (e.clientY > edRect.bottom) {
+          ed.scrollTop = Math.min(ed.scrollHeight, ed.scrollTop + getLineHeightPx());
+        }
+        if (ed.scrollLeft > 0) {
+          ed.scrollLeft = 0;
+        }
+        const hit = getLineFromClientY(e.clientY);
+        const targetOffset = hit.belowEnd ? ed.value.length : (cachedLineStarts[hit.line] || 0);
+        const ancS = edDragAnchorStart >= 0 ? edDragAnchorStart : (ed.selectionStart || 0);
+        const ancE = edDragAnchorEnd >= 0 ? edDragAnchorEnd : (ed.selectionEnd || 0);
+        if (targetOffset < ancS) {
+          ed.setSelectionRange(targetOffset, ancE, 'backward');
+        } else if (targetOffset > ancE) {
+          ed.setSelectionRange(ancS, targetOffset, 'forward');
+        } else {
+          ed.setSelectionRange(ancS, ancE, 'forward');
+        }
+        updateCursorVisuals();
+        if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+      } else {
+        edDragInGutter = false;
+      }
+    }, true);
 
     const finalizePointerUp = (e) => {
+      if (gutterEl) gutterEl.classList.remove('ed-dragging');
+      if (isGutterDragging) {
+        isGutterDragging = false;
+        if (ed) {
+          const h = getHistory();
+          h.lastSelStart = ed.selectionStart || 0;
+          h.lastSelEnd = ed.selectionEnd || 0;
+        }
+        return;
+      }
       if (isColDragging) {
         isColDragging = false;
         isPointerDragging = false;
+        edDragAnchorCaptured = false;
+        edDragInGutter = false;
         if (colSel && colSel.anchorLine === colSel.focusLine && colSel.anchorCol === colSel.focusCol) {
           const lineStart = cachedLineStarts[Math.min(colSel.anchorLine, cachedLineCount - 1)] || 0;
           const lineLen = getLineLength(Math.min(colSel.anchorLine, cachedLineCount - 1));
@@ -570,6 +711,8 @@
       }
       if (!isPointerDragging && !pendingMultiSelectAdd && !isTripleClickSelecting) return;
       isPointerDragging = false;
+      edDragAnchorCaptured = false;
+      edDragInGutter = false;
       const moved = e ? Math.hypot((e.clientX || 0) - edMouseDownX, (e.clientY || 0) - edMouseDownY) : 999;
 
       if (pendingMultiSelectAdd) {
@@ -603,7 +746,11 @@
     // Always clean up drag/triple-click/multi-select flags even when mouse is released outside #ed!
     global.addEventListener('mouseup', finalizePointerUp);
     global.addEventListener('blur', () => {
+      if (gutterEl) gutterEl.classList.remove('ed-dragging');
       isPointerDragging = false;
+      isGutterDragging = false;
+      edDragAnchorCaptured = false;
+      edDragInGutter = false;
       isTripleClickSelecting = false;
       pendingMultiSelectAdd = false;
       isColDragging = false;
@@ -731,7 +878,10 @@
           return;
         }
         const lnEl = e.target.closest('.gutter-ln');
-        if (!lnEl || !ed) return;
+        if (!lnEl || !ed) {
+          if (e.button === 0) e.preventDefault();
+          return;
+        }
         e.preventDefault();
         rebuildLineIndex(ed.value);
         const lineIdx = Number(lnEl.dataset.ln);
@@ -743,20 +893,11 @@
           return;
         }
 
-        let fromLine = lineIdx;
-        let toLine = lineIdx;
-        if (e.shiftKey && gutterAnchorLine >= 0 && gutterAnchorLine < cachedLineCount) {
-          fromLine = Math.min(gutterAnchorLine, lineIdx);
-          toLine = Math.max(gutterAnchorLine, lineIdx);
-        } else {
+        if (!(e.shiftKey && gutterAnchorLine >= 0 && gutterAnchorLine < cachedLineCount)) {
           gutterAnchorLine = lineIdx;
         }
-        const s = cachedLineStarts[fromLine];
-        const end = toLine + 1 < cachedLineCount ? cachedLineStarts[toLine + 1] - 1 : ed.value.length;
-        ed.focus();
-        ed.setSelectionRange(s, end);
-        updateCursorVisuals();
-        if (typeof opts.onSelectionChange === 'function') opts.onSelectionChange();
+        isGutterDragging = e.button === 0;
+        applyGutterLineSelection(lineIdx);
       });
     }
 

@@ -4095,7 +4095,7 @@
     els.btnLineNum.addEventListener('click', () => setLineNumbers(!S.lineNumbers));
     els.btnFind.addEventListener('click', () => Glyph.Find.open(false));
 
-    // More Tools & Export Menu (compact top-level with clean flyout submenus!)
+    // More Tools & Export Menu (4 submenus for Workspace, Bookmarks, Micro-Utilities & Export; format/line actions directly at top level!)
     els.btnMore.addEventListener('click', () => {
       const t = curTab();
       const isCode = t && t.type !== 'text' && t.type !== 'tracker';
@@ -4118,7 +4118,7 @@
 
         <div class="ctx-submenu-wrap" data-more-sub="bookmarks">
           <button type="button" class="popover-menu-item more-sub-trigger">
-            <span>Bookmarks &amp; Lines</span>
+            <span>Bookmarks &amp; Logs</span>
             <span class="more-sub-arrow">▸</span>
           </button>
           <div class="ctx-submenu">
@@ -4135,11 +4135,6 @@
             <button type="button" class="popover-menu-item" data-m="prefixSuffix"><span>Add Prefix / Suffix…</span></button>
             <button type="button" class="popover-menu-item" data-m="joinLines"><span>Join Lines (Comma)</span></button>
             <button type="button" class="popover-menu-item" data-m="sqlIn"><span>Format as SQL IN (…)</span></button>
-            <div class="popover-divider"></div>
-            <button type="button" class="popover-menu-item" data-m="sortAsc"><span>Sort Lines (A → Z)</span></button>
-            <button type="button" class="popover-menu-item" data-m="sortDesc"><span>Sort Lines (Z → A)</span></button>
-            <button type="button" class="popover-menu-item" data-m="dedup"><span>Remove Duplicate Lines</span></button>
-            <button type="button" class="popover-menu-item" data-m="trim"><span>Trim Trailing Spaces</span></button>
           </div>
         </div>
 
@@ -4162,12 +4157,6 @@
             <button type="button" class="popover-menu-item" data-m="uJsonYaml"><span>Convert JSON → YAML</span></button>
             <button type="button" class="popover-menu-item" data-m="uYamlJson"><span>Convert YAML → JSON</span></button>
             <button type="button" class="popover-menu-item" data-m="uCsvMd"><span>CSV / TSV → Markdown Table</span></button>
-            <div class="popover-divider"></div>
-            <button type="button" class="popover-menu-item" data-m="fmtJson"><span>Format JSON</span><span class="shortcut">${esc(scLabel('edit.formatJson'))}</span></button>
-            <button type="button" class="popover-menu-item" data-m="minJson"><span>Minify JSON</span></button>
-            <button type="button" class="popover-menu-item" data-m="fmtSql"><span>Format SQL</span><span class="shortcut">${esc(scLabel('edit.formatSql'))}</span></button>
-            <button type="button" class="popover-menu-item" data-m="singleSql"><span>SQL: Single Line per Query</span><span class="shortcut">${esc(scLabel('edit.singleLineSql'))}</span></button>
-            <button type="button" class="popover-menu-item" data-m="fmtHtml"><span>Format HTML / XML</span></button>
           </div>
         </div>
 
@@ -4183,10 +4172,22 @@
         </div>
 
         <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="fmtJson"><span>Format JSON</span><span class="shortcut">${esc(scLabel('edit.formatJson'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="minJson"><span>Minify JSON</span></button>
+        <button type="button" class="popover-menu-item" data-m="fmtSql"><span>Format SQL</span><span class="shortcut">${esc(scLabel('edit.formatSql'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="singleSql"><span>SQL: Single Line per Query</span><span class="shortcut">${esc(scLabel('edit.singleLineSql'))}</span></button>
+        <button type="button" class="popover-menu-item" data-m="fmtHtml"><span>Format HTML / XML</span></button>
+
+        <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="sortAsc"><span>Sort Lines (A → Z)</span></button>
+        <button type="button" class="popover-menu-item" data-m="sortDesc"><span>Sort Lines (Z → A)</span></button>
+        <button type="button" class="popover-menu-item" data-m="dedup"><span>Remove Duplicate Lines</span></button>
+        <button type="button" class="popover-menu-item" data-m="trim"><span>Trim Trailing Spaces</span></button>
         <button type="button" class="popover-menu-item" data-m="stamp"><span>Insert Timestamp</span><span class="shortcut">${esc(scLabel('edit.timestamp'))}</span></button>
         <button type="button" class="popover-menu-item" data-m="toggleWs"><span>${S.showWhitespace ? 'Hide Whitespace' : 'Show Whitespace'}</span></button>
-        <button type="button" class="popover-menu-item" data-m="reopen"><span>Reopen Closed Tab</span><span class="shortcut">${esc(scLabel('tab.reopen'))}</span></button>
+
         <div class="popover-divider"></div>
+        <button type="button" class="popover-menu-item" data-m="reopen"><span>Reopen Closed Tab</span><span class="shortcut">${esc(scLabel('tab.reopen'))}</span></button>
         <button type="button" class="popover-menu-item" data-m="shortcuts"><span>Customize Shortcuts…</span><span class="shortcut">${esc(scLabel('help.shortcuts'))}</span></button>
         <button type="button" class="popover-menu-item" data-m="updates"><span>Check for Updates…</span></button>
       `;
@@ -4198,8 +4199,9 @@
           const wr = wrap.getBoundingClientRect();
           const vw = window.innerWidth || 1200;
           const vh = window.innerHeight || 800;
-          sub.classList.toggle('flip-left', wr.right + 256 > vw - 8);
-          sub.classList.toggle('flip-up', wr.top + 320 > vh - 12 && wr.top > 240);
+          const subH = sub.offsetHeight || 260;
+          sub.classList.toggle('flip-left', wr.right + 258 > vw - 8);
+          sub.classList.toggle('flip-up', wr.top + subH > vh - 12 && wr.top > 180);
         };
         pop.querySelectorAll('.ctx-submenu-wrap').forEach((wrap) => {
           wrap.addEventListener('mouseenter', () => {

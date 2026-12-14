@@ -616,45 +616,37 @@
           </div>
         </details>
 
-        <details class="settings-accordion" id="set-sec-tools">
-          <summary class="settings-acc-head">
-            <div class="settings-acc-title-wrap">
-              <span class="settings-acc-title">AI, Shortcuts &amp; Software Updates</span>
-              <span class="settings-acc-sub">Google Gemini Free API, keyboard bindings &amp; GitHub Releases updater</span>
+        <div class="settings-static-section" id="set-sec-tools">
+          <div class="settings-static-heading">AI, Shortcuts &amp; Software Updates</div>
+          <label class="setting-row" style="cursor:pointer">
+            <div><div class="setting-label">Check for Updates Automatically</div><div class="setting-desc">Silently check GitHub Releases on launch when repository is configured</div></div>
+            <span class="toggle-switch">
+              <input type="checkbox" id="set-auto-upd" ${state.autoCheckUpdates !== false ? 'checked' : ''}>
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Google Gemini AI (Free API)</div>
+              <div class="setting-desc">Configure your personal free Gemini API key for Refine &amp; Document Summary</div>
             </div>
-            ${chevSvg}
-          </summary>
-          <div class="settings-acc-body">
-            <label class="setting-row" style="cursor:pointer">
-              <div><div class="setting-label">Check for Updates Automatically</div><div class="setting-desc">Silently check GitHub Releases on launch when repository is configured</div></div>
-              <span class="toggle-switch">
-                <input type="checkbox" id="set-auto-upd" ${state.autoCheckUpdates !== false ? 'checked' : ''}>
-                <span class="toggle-slider"></span>
-              </span>
-            </label>
-            <div class="setting-row">
-              <div>
-                <div class="setting-label">Google Gemini AI (Free API)</div>
-                <div class="setting-desc">Configure your personal free Gemini API key for Refine &amp; Document Summary</div>
-              </div>
-              <button type="button" class="btn-secondary" id="set-open-ai">Gemini AI Setup…</button>
-            </div>
-            <div class="setting-row">
-              <div>
-                <div class="setting-label">Software Updates</div>
-                <div class="setting-desc">Check GitHub Releases &amp; install .deb / .AppImage / .exe updates</div>
-              </div>
-              <button type="button" class="btn-secondary" id="set-open-updates">Check for Updates…</button>
-            </div>
-            <div class="setting-row">
-              <div>
-                <div class="setting-label">Keyboard Shortcuts</div>
-                <div class="setting-desc">Customize any shortcut key binding</div>
-              </div>
-              <button type="button" class="btn-secondary" id="set-open-shortcuts">Customize Shortcuts…</button>
-            </div>
+            <button type="button" class="btn-secondary" id="set-open-ai">Gemini AI Setup…</button>
           </div>
-        </details>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Software Updates</div>
+              <div class="setting-desc">Check GitHub Releases &amp; install .deb / .AppImage / .exe updates</div>
+            </div>
+            <button type="button" class="btn-secondary" id="set-open-updates">Check for Updates…</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Keyboard Shortcuts</div>
+              <div class="setting-desc">Customize any shortcut key binding</div>
+            </div>
+            <button type="button" class="btn-secondary" id="set-open-shortcuts">Customize Shortcuts…</button>
+          </div>
+        </div>
       `,
       footerHtml: `<span style="margin-right:auto;font-size:12px;color:var(--fg-muted)">Created by Sri Ranjit M &copy; 2026</span><button type="button" class="btn-primary" data-modal-done>Done</button>`,
       onBind(el, close) {
