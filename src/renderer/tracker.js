@@ -1552,7 +1552,7 @@
               ${qrSvgHtml ? `
               <div class="sync-qr-col">
                 <div class="sync-qr-box" id="sync-qr-box" title="Click to view Large QR for easy scanning">${qrSvgHtml}</div>
-                <button type="button" class="btn-secondary sync-qr-zoom-btn" id="sync-qr-enlarge-btn" title="Open big scannable QR code">⛶ Large QR</button>
+                <button type="button" class="btn-secondary sync-qr-zoom-btn" id="sync-qr-enlarge-btn" title="Open big scannable QR code">${Glyph.Icons.expand}<span>Large QR</span></button>
                 <div class="sync-qr-caption">Scan with Glyph Mobile</div>
               </div>
               ` : ''}

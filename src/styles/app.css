@@ -8683,6 +8683,10 @@ body.zen-mode .statusbar {
   box-shadow: 0 8px 24px rgba(124, 107, 255, 0.25);
 }
 .sync-qr-zoom-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 24px !important;
   padding: 0 9px !important;
   font-size: 11px !important;
