@@ -5627,123 +5627,197 @@ body.zen-mode .statusbar {
   border-color: #38bdf8;
   color: #ffffff;
 }
+/* Mermaid Static Preview (markdownlivepreview.com style) + Hover Toolbar & Scroll-Zoom Modal (markdownviewer.pages.dev style) */
 .md-mermaid-wrap {
-  margin: 14px 0;
+  position: relative;
+  margin: 16px 0;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: #161b26;
-  overflow: hidden;
+  background: transparent;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
 }
-:root[data-theme="light"]:not([data-app-theme="ubuntu-cobalt"]) .md-mermaid-wrap {
-  background: #ffffff;
+.md-mermaid-wrap:hover {
+  background: rgba(148, 163, 184, 0.045);
 }
-:root[data-app-theme="ubuntu-cobalt"] .md-mermaid-wrap {
-  border-color: #0d3d6b;
-  background: #002240;
+:root[data-theme="light"]:not([data-app-theme="ubuntu-cobalt"]) .md-mermaid-wrap:hover {
+  background: rgba(15, 23, 42, 0.025);
 }
-:root[data-app-theme="ubuntu-cobalt"] .md-mermaid-wrap .md-code-header {
-  background: #00315c;
-  color: #cbe2ff;
-  border-bottom-color: #0d3d6b;
+:root[data-app-theme="ubuntu-cobalt"] .md-mermaid-wrap:hover {
+  background: rgba(56, 189, 248, 0.055);
 }
-.md-mermaid-actions {
+.md-mermaid-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 5px;
+  opacity: 0;
+  transition: opacity 0.18s ease;
 }
-.md-mmd-pct {
-  min-width: 34px;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
+.md-mermaid-wrap:hover .md-mermaid-toolbar,
+.md-mermaid-wrap:focus-within .md-mermaid-toolbar {
+  opacity: 1;
 }
-:root[data-app-theme="ubuntu-cobalt"] .md-mmd-pct {
-  color: #93c5fd;
-}
-.md-mermaid-stage {
-  padding: 20px 18px;
-  overflow: auto;
-  display: flex;
-  min-height: 96px;
-  max-height: 74vh;
-  cursor: grab;
-  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-.md-mermaid-stage.panning,
-.mermaid-zoom-body.panning {
-  cursor: grabbing !important;
-  user-select: none;
-}
-.md-mermaid-canvas {
-  margin: auto;
-  display: flex;
+#pv .md-mermaid-tb-btn {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+#pv .md-mermaid-tb-btn svg {
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
 }
-.md-mermaid-stage svg,
-.mermaid-zoom-canvas svg {
+#pv .md-mermaid-tb-btn:hover {
+  color: var(--fg-primary);
+  border-color: var(--accent);
+  background: var(--bg-subtle);
+}
+:root[data-app-theme="ubuntu-cobalt"] #pv .md-mermaid-tb-btn {
+  background: #002b54;
+  border-color: #165e9e;
+  color: #dbeafe;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+}
+:root[data-app-theme="ubuntu-cobalt"] #pv .md-mermaid-tb-btn:hover {
+  background: #0c3b66;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.md-mermaid-stage {
+  padding: 16px 10px;
+  overflow-x: auto;
+  overflow-y: visible;
+  text-align: center;
+  line-height: normal;
+  word-break: normal;
+}
+.md-mermaid-stage svg {
   display: block;
-  height: auto;
+  max-width: 100%;
+  height: auto !important;
+  margin: 0 auto;
   overflow: visible;
 }
-/* Strictly isolate Mermaid <foreignObject> labels from #pv Markdown document typography! */
+/* Strictly isolate Mermaid <foreignObject> labels from #pv Markdown document typography */
 .md-mermaid-stage p,
-.mermaid-zoom-canvas p {
+.mermaid-zoom-body p {
   margin: 0 !important;
   padding: 0 !important;
   line-height: 1.35 !important;
-  color: inherit;
 }
-.md-mermaid-stage .edgeLabel rect,
-.mermaid-zoom-canvas .edgeLabel rect {
-  rx: 4px;
-  ry: 4px;
+.md-mermaid-stage ul,
+.md-mermaid-stage ol,
+.mermaid-zoom-body ul,
+.mermaid-zoom-body ol {
+  margin: 0 !important;
 }
 .md-mermaid-loading {
-  margin: auto;
+  padding: 24px 0;
   font-size: 12px;
   color: var(--fg-muted);
 }
 .md-mermaid-err {
   color: var(--danger);
-  font-size: 12px;
+  font-size: 12.5px;
+  text-align: left;
   margin-bottom: 8px;
+  white-space: pre-wrap;
 }
 .md-mermaid-fallback {
   width: 100%;
   margin: 0;
   font-size: 12px;
+  text-align: left;
 }
 .mermaid-zoom-backdrop {
   padding-top: 3vh !important;
   padding-bottom: 3vh !important;
   align-items: center !important;
+  background: rgba(0, 0, 0, 0.72) !important;
 }
 .mermaid-zoom-card {
-  width: min(1140px, 95vw) !important;
-  max-width: 95vw !important;
-  height: 88vh !important;
-  max-height: 92vh !important;
+  width: min(1160px, 92vw) !important;
+  max-width: 92vw !important;
+  height: 86vh !important;
+  max-height: 90vh !important;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
 }
 .mermaid-zoom-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 11px 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 .mermaid-zoom-header h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 650;
+  color: var(--fg-primary);
+}
+.mermaid-zoom-body {
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  background: var(--bg-preview);
+  line-height: normal;
+  word-break: normal;
+}
+.mermaid-zoom-body.dragging {
+  cursor: grabbing;
+}
+.mermaid-zoom-canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+.mermaid-zoom-canvas svg {
+  display: block;
+  max-width: none !important;
+  max-height: none !important;
+  transform-origin: center center;
+  user-select: none;
+  -webkit-user-drag: none;
+  overflow: visible;
+}
+.mermaid-zoom-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .mermaid-zoom-controls {
   display: flex;
@@ -5752,40 +5826,51 @@ body.zen-mode .statusbar {
   flex-shrink: 0;
 }
 .mermaid-zoom-pct {
-  min-width: 44px;
+  min-width: 48px;
   text-align: center;
   font-size: 12px;
   font-weight: 600;
   color: var(--fg-secondary);
   font-variant-numeric: tabular-nums;
 }
-.mermaid-zoom-body {
-  flex: 1;
-  min-height: 320px;
-  overflow: auto;
-  padding: 28px;
-  display: flex;
-  cursor: grab;
-  background: #161b26;
-  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
-  background-size: 18px 18px;
+.mermaid-zoom-hint {
+  font-size: 11.5px;
+  color: var(--fg-muted);
 }
-:root[data-theme="light"]:not([data-app-theme="ubuntu-cobalt"]) .mermaid-zoom-body {
-  background: #ffffff;
-  background-image: radial-gradient(rgba(100, 116, 139, 0.16) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-body {
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-card {
   background: #002240;
-  background-image: radial-gradient(rgba(125, 211, 252, 0.13) 1px, transparent 1px);
-  background-size: 18px 18px;
+  border-color: #0d3d6b;
 }
-.mermaid-zoom-canvas {
-  margin: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-header,
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-footer {
+  background: #00284c;
+  border-color: #0d3d6b;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-header h3 {
+  color: #f1f5f9;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-header .icon-btn {
+  color: #cbe2ff;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-header .icon-btn:hover {
+  background: #0c3b66;
+  color: #ffffff;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-footer .btn-secondary {
+  background: #00315c;
+  border-color: #165e9e;
+  color: #dbeafe;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-footer .btn-secondary:hover {
+  background: #0c3b66;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-pct {
+  color: #dbeafe;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-hint {
+  color: #93c5fd;
 }
 
 /* Micro-Utilities Modals (Epoch, JWT, Prefix/Suffix, Filter Lines) */
