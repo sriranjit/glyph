@@ -481,13 +481,45 @@ function resolveRendererHtml(relName) {
   return path.join(__dirname, relName);
 }
 
+function raiseMainWindow(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (win.isMinimized()) win.restore();
+    win.setSkipTaskbar(false);
+    win.show();
+    if (typeof win.moveTop === 'function') win.moveTop();
+    if (process.platform === 'linux') {
+      // Bypass Mutter/GNOME focus-stealing suppression when reopening alongside always-on-top Sticky Notes or from tray
+      win.setAlwaysOnTop(true);
+      win.show();
+      win.focus();
+      setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+          try {
+            win.setAlwaysOnTop(false);
+            if (stickyWindow && !stickyWindow.isDestroyed()) {
+              stickyWindow.setAlwaysOnTop(true, 'floating');
+            }
+            win.focus();
+          } catch {}
+        }
+      }, 90);
+    } else {
+      try { app.focus({ steal: true }); } catch {}
+      win.focus();
+    }
+  } catch {}
+}
+
 function showOrCreateMainWindow(opts = {}) {
-  if (!mainWindow || mainWindow.isDestroyed()) {
+  if (!mainWindow || mainWindow.isDestroyed() || isForceClosing) {
+    if (isForceClosing) {
+      setTimeout(() => showOrCreateMainWindow(opts), 140);
+      return;
+    }
     createWindow({ startHidden: false });
   } else {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    raiseMainWindow(mainWindow);
   }
   if (opts.openSchedule) {
     const payload = opts.schedulePayload || {};
@@ -745,7 +777,6 @@ function createWindow(opts = {}) {
   rendererReady = false;
   isForceClosing = false;
   mainWindow = new BrowserWindow(winOpts);
-  if (ws.maximized && !startHidden) mainWindow.maximize();
 
   // Initialize Chromium's built-in Hunspell spell checker
   try {
@@ -772,17 +803,26 @@ function createWindow(opts = {}) {
     });
   });
 
-  mainWindow.once('ready-to-show', () => {
-    if (!startHidden && mainWindow && !mainWindow.isDestroyed()) {
+  // Always show BEFORE maximizing (prevents Linux/GNOME Electron bug where maximize() before show leaves window unmapped!)
+  let didInitialShow = false;
+  const revealWindow = () => {
+    if (didInitialShow || startHidden || !mainWindow || mainWindow.isDestroyed()) return;
+    didInitialShow = true;
+    if (ws.maximized) {
       mainWindow.show();
+      mainWindow.maximize();
     }
-  });
+    raiseMainWindow(mainWindow);
+  };
+  mainWindow.once('ready-to-show', revealWindow);
 
   const entryHtml = resolveRendererHtml('index.html');
   mainWindow.loadFile(entryHtml);
 
   mainWindow.webContents.on('did-finish-load', () => {
     if (hotPatchManager) hotPatchManager.markBootSucceeded();
+    // Safety fallback if ready-to-show was missed on Linux recreate alongside Sticky Notes
+    setTimeout(revealWindow, 70);
   });
 
   // Crash-guard: if a hot-patched index.html fails to load, auto-rollback to bundled app.asar cleanly!
@@ -826,38 +866,13 @@ function createWindow(opts = {}) {
     return { action: 'deny' };
   });
 
-  // Persist session cleanly on close; hide to System Tray when background reminders are active!
+  // Persist session cleanly on close; keep main process alive in System Tray (or alongside Sticky Notes)
+  // and cleanly destroy mainWindow renderer so reopening always maps a fresh window reliably on Linux/Windows!
   mainWindow.on('close', (e) => {
     if (isForceClosing) return;
     if (!mainWindow || mainWindow.isDestroyed()) return;
 
-    if (!isQuitting && shouldKeepRunningInTray()) {
-      e.preventDefault();
-      // Flush session immediately so drafts are persisted even while minimized to tray
-      try {
-        mainWindow.webContents.send('app:request-flush', getWindowBoundsSnapshot());
-      } catch {}
-      mainWindow.hide();
-      updateTrayMenuAndTooltip();
-      if (!hasShownTrayHint && scheduleManager && scheduleManager.hasActiveUpcomingEvents()) {
-        hasShownTrayHint = true;
-        try {
-          if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
-            const iconPath2 = path.join(__dirname, '..', 'build', 'icon.png');
-            const hint = new Notification({
-              title: 'Glyph is running in the background',
-              body: 'Scheduled event reminders will still notify you on time. Use the system tray icon to reopen or quit.',
-              icon: fs.existsSync(iconPath2) ? iconPath2 : undefined,
-              silent: true
-            });
-            hint.on('click', () => showOrCreateMainWindow());
-            hint.show();
-          }
-        } catch {}
-      }
-      return;
-    }
-
+    const stayInTray = !isQuitting && shouldKeepRunningInTray();
     e.preventDefault();
     isForceClosing = true;
 
@@ -867,6 +882,26 @@ function createWindow(opts = {}) {
       done = true;
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.destroy();
+      }
+      isForceClosing = false;
+      if (stayInTray) {
+        updateTrayMenuAndTooltip();
+        if (!hasShownTrayHint && scheduleManager && scheduleManager.hasActiveUpcomingEvents()) {
+          hasShownTrayHint = true;
+          try {
+            if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+              const iconPath2 = path.join(__dirname, '..', 'build', 'icon.png');
+              const hint = new Notification({
+                title: 'Glyph is running in the background',
+                body: 'Scheduled event reminders will still notify you on time. Click the tray or Glyph icon to reopen.',
+                icon: fs.existsSync(iconPath2) ? iconPath2 : undefined,
+                silent: true
+              });
+              hint.on('click', () => showOrCreateMainWindow());
+              hint.show();
+            }
+          } catch {}
+        }
       }
     };
 
@@ -887,6 +922,7 @@ function createWindow(opts = {}) {
 
   mainWindow.on('closed', () => {
     rendererReady = false;
+    isForceClosing = false;
     mainWindow = null;
   });
 }
@@ -1986,15 +2022,21 @@ function isAllowedUpdateDownloadUrl(url) {
   return false;
 }
 
+function getBasePatchNumber() {
+  return Math.max(0, Number(PKG && PKG.glyphPatch) || 0);
+}
+
 ipcMain.handle('app:getInfo', () => {
   const repoInfo = getConfiguredUpdateRepo();
+  const basePatch = getBasePatchNumber();
   const patchInfo = hotPatchManager
     ? hotPatchManager.getInfo()
     : { patchNumber: 0, pendingPatchNumber: 0, installedAt: '', notes: '', isPatched: false };
   return {
     version: getAppVersion(),
-    patchNumber: patchInfo.patchNumber,
-    pendingPatchNumber: patchInfo.pendingPatchNumber,
+    basePatchNumber: basePatch,
+    patchNumber: Math.max(basePatch, Number(patchInfo.patchNumber) || 0),
+    pendingPatchNumber: Number(patchInfo.pendingPatchNumber) || 0,
     patchInstalledAt: patchInfo.installedAt,
     isPatched: patchInfo.isPatched,
     platform: process.platform,
@@ -2006,8 +2048,9 @@ ipcMain.handle('app:getInfo', () => {
 
 ipcMain.handle('update:check', async (_e, override) => {
   const currentVersion = getAppVersion();
+  const basePatch = getBasePatchNumber();
   const patchInfo = hotPatchManager ? hotPatchManager.getInfo() : { patchNumber: 0, pendingPatchNumber: 0 };
-  const installedPatch = Math.max(Number(patchInfo.patchNumber) || 0, Number(patchInfo.pendingPatchNumber) || 0);
+  const installedPatch = Math.max(basePatch, Number(patchInfo.patchNumber) || 0, Number(patchInfo.pendingPatchNumber) || 0);
   const installType = detectInstallType();
   const { owner, repo } = getConfiguredUpdateRepo(override);
 
@@ -2863,6 +2906,10 @@ ipcMain.on('sticky:setPosition', (_e, pos) => {
   const y = Math.round(Number(pos.y) || 0);
   stickyWindow.setPosition(x, y, false);
 });
+ipcMain.handle('sticky:openMain', () => {
+  showOrCreateMainWindow();
+  return { ok: true };
+});
 ipcMain.handle('sticky:sendToMain', (_e, note) => {
   if (!note || typeof note !== 'object') return { ok: false };
   const payload = {
@@ -2870,7 +2917,7 @@ ipcMain.handle('sticky:sendToMain', (_e, note) => {
     content: String(note.content || '')
   };
   if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow();
+    createWindow({ startHidden: false });
     mainWindow.webContents.once('did-finish-load', () => {
       setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -2879,9 +2926,7 @@ ipcMain.handle('sticky:sendToMain', (_e, note) => {
       }, 350);
     });
   } else {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    raiseMainWindow(mainWindow);
     mainWindow.webContents.send('app:open-sticky-tab', payload);
   }
   return { ok: true };
@@ -3010,9 +3055,11 @@ if (!gotLock) {
   pendingOpenFiles = extractCliFiles(process.argv, INITIAL_LAUNCH_CWD);
 
   app.on('second-instance', (_event, argv, workingDirectory) => {
-    showOrCreateMainWindow();
-    const files = extractCliFiles(argv, workingDirectory);
-    if (files.length) sendFilesToRenderer(files);
+    app.whenReady().then(() => {
+      showOrCreateMainWindow();
+      const files = extractCliFiles(argv, workingDirectory);
+      if (files.length) sendFilesToRenderer(files);
+    });
   });
 
   app.on('open-file', (event, filePath) => {

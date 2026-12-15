@@ -32,9 +32,13 @@
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
+  const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const YEAR_MIN = 1950;
+  const YEAR_MAX = 2099;
   const CHEV_LEFT_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>';
   const CHEV_RIGHT_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+  const CHEV_TINY_DOWN = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 
   const esc = (s) => Glyph.Syntax.escHtml(s);
   const escAttr = (s) =>
@@ -85,13 +89,19 @@
     const today = formatDateYmd(new Date());
     const tom = formatDateYmd(new Date(Date.now() + 86400000));
     const prefix = ymd === today ? 'Today · ' : ymd === tom ? 'Tomorrow · ' : '';
-    return `${prefix}${WEEKDAYS[dt.getDay()]}, ${MONTH_NAMES[dt.getMonth()].slice(0, 3)} ${dt.getDate()}, ${dt.getFullYear()}`;
+    return `${prefix}${WEEKDAYS[dt.getDay()]}, ${MONTH_SHORT[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
   }
 
   function formatPickerDate(ymd) {
     const dt = parseYmd(ymd);
     if (!dt) return 'Pick date';
-    return `${WEEKDAYS[dt.getDay()]}, ${MONTH_NAMES[dt.getMonth()].slice(0, 3)} ${dt.getDate()}, ${dt.getFullYear()}`;
+    return `${WEEKDAYS[dt.getDay()]}, ${MONTH_SHORT[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+  }
+
+  function formatCompactDate(ymd) {
+    const dt = parseYmd(ymd);
+    if (!dt) return '';
+    return `${MONTH_SHORT[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
   }
 
   function eventOccursOnDate(evt, ymd) {
@@ -117,40 +127,101 @@
     return Boolean(evt.done);
   }
 
-  /* ---------- Modern Custom Date Picker Popover ---------- */
-  function openDatePickerPopover(anchorEl, currentYmd, onPick) {
-    const todayStr = formatDateYmd(new Date());
+  function buildScrollableYearsHtml(selectedYear, todayYear, attrName) {
+    const items = [];
+    for (let y = YEAR_MIN; y <= YEAR_MAX; y++) {
+      const cls = [
+        'sched-year-item',
+        y === todayYear ? 'today' : '',
+        y === selectedYear ? 'selected' : ''
+      ].filter(Boolean).join(' ');
+      items.push(`<button type="button" class="${cls}" ${attrName}="${y}">${y}</button>`);
+    }
+    return `
+      <div class="sched-year-scroll-wrap">
+        <div class="sched-scroll-blur-top" aria-hidden="true"></div>
+        <div class="sched-year-scroll" data-year-scroll="1">${items.join('')}</div>
+        <div class="sched-scroll-blur-bottom" aria-hidden="true"></div>
+      </div>
+    `;
+  }
+
+  function centerSelectedYear(containerEl) {
+    const sc = containerEl && containerEl.querySelector('[data-year-scroll="1"]');
+    const sel = sc && sc.querySelector('.sched-year-item.selected');
+    if (sc && sel) {
+      const top = sel.offsetTop - (sc.clientHeight - sel.offsetHeight) / 2;
+      sc.scrollTop = Math.max(0, top);
+    }
+  }
+
+  /* ---------- Modern Custom Date Picker Popover (Shared by Schedule Events & Tracker!) ---------- */
+  function openDatePickerPopover(anchorEl, currentYmd, onPickOrOpts) {
+    const opts = typeof onPickOrOpts === 'function' ? { onPick: onPickOrOpts } : (onPickOrOpts || {});
+    const onPick = opts.onPick;
+    const allowClear = Boolean(opts.allowClear);
+
+    const nowDt = new Date();
+    const todayStr = formatDateYmd(nowDt);
+    const todayYear = nowDt.getFullYear();
     const tomStr = formatDateYmd(new Date(Date.now() + 86400000));
     const nextWkStr = formatDateYmd(new Date(Date.now() + 7 * 86400000));
-    let selected = parseYmd(currentYmd) ? currentYmd : todayStr;
-    const baseDt = parseYmd(selected) || new Date();
+    const selected = parseYmd(currentYmd) ? currentYmd : '';
+    const baseDt = parseYmd(selected) || nowDt;
     let vYear = baseDt.getFullYear();
     let vMonth = baseDt.getMonth();
+    let mode = 'days'; // 'days' | 'months' | 'years'
 
     const html = `
       <div class="sched-dp-presets">
         <button type="button" class="sched-preset-chip" data-dp-preset="${todayStr}">Today</button>
         <button type="button" class="sched-preset-chip" data-dp-preset="${tomStr}">Tomorrow</button>
         <button type="button" class="sched-preset-chip" data-dp-preset="${nextWkStr}">+7 Days</button>
+        ${allowClear ? `<button type="button" class="sched-preset-chip danger" data-dp-clear="1">Clear</button>` : ''}
       </div>
       <div class="sched-dp-nav">
-        <button type="button" class="sched-nav-circle" data-dp-nav="-1" title="Previous Month">${CHEV_LEFT_SVG}</button>
-        <div class="sched-dp-month" id="sched-dp-month"></div>
-        <button type="button" class="sched-nav-circle" data-dp-nav="1" title="Next Month">${CHEV_RIGHT_SVG}</button>
+        <button type="button" class="sched-nav-circle" data-dp-nav="-1" title="Previous">${CHEV_LEFT_SVG}</button>
+        <div class="sched-dp-selectors">
+          <button type="button" class="sched-dp-pill-btn" id="sched-dp-month-btn" data-dp-mode="months" title="Click to choose month"></button>
+          <button type="button" class="sched-dp-pill-btn" id="sched-dp-year-btn" data-dp-mode="years" title="Click to scroll & choose year"></button>
+        </div>
+        <button type="button" class="sched-nav-circle" data-dp-nav="1" title="Next">${CHEV_RIGHT_SVG}</button>
       </div>
-      <div class="sched-dp-wk">${WEEKDAYS.map((w) => `<span>${w.slice(0, 2)}</span>`).join('')}</div>
-      <div class="sched-dp-grid" id="sched-dp-grid"></div>
+      <div class="sched-dp-body" id="sched-dp-body"></div>
     `;
 
     Glyph.UI.openPopover(
       anchorEl,
       html,
       (pop, close) => {
-        const monthEl = pop.querySelector('#sched-dp-month');
-        const gridEl = pop.querySelector('#sched-dp-grid');
+        const monthBtn = pop.querySelector('#sched-dp-month-btn');
+        const yearBtn = pop.querySelector('#sched-dp-year-btn');
+        const bodyEl = pop.querySelector('#sched-dp-body');
 
-        function renderMini() {
-          monthEl.innerHTML = `<b>${MONTH_NAMES[vMonth]}</b> <span>${vYear}</span>`;
+        function renderView() {
+          monthBtn.innerHTML = `<span>${MONTH_NAMES[vMonth]}</span>${CHEV_TINY_DOWN}`;
+          yearBtn.innerHTML = `<span>${vYear}</span>${CHEV_TINY_DOWN}`;
+          monthBtn.classList.toggle('active', mode === 'months');
+          yearBtn.classList.toggle('active', mode === 'years');
+
+          if (mode === 'months') {
+            bodyEl.innerHTML = `
+              <div class="sched-months-grid">
+                ${MONTH_SHORT.map((mName, idx) => `
+                  <button type="button" class="sched-month-tile${idx === vMonth ? ' selected' : ''}${idx === nowDt.getMonth() && vYear === todayYear ? ' today' : ''}" data-dp-pick-month="${idx}">${mName}</button>
+                `).join('')}
+              </div>
+            `;
+            return;
+          }
+
+          if (mode === 'years') {
+            bodyEl.innerHTML = buildScrollableYearsHtml(vYear, todayYear, 'data-dp-pick-year');
+            requestAnimationFrame(() => centerSelectedYear(bodyEl));
+            return;
+          }
+
+          // Default: Days grid
           const first = new Date(vYear, vMonth, 1);
           const startDow = first.getDay();
           const daysInMonth = new Date(vYear, vMonth + 1, 0).getDate();
@@ -177,22 +248,58 @@
             ].filter(Boolean).join(' ');
             cells.push(`<button type="button" class="${cls}" data-dp-date="${ymd}">${dt.getDate()}</button>`);
           }
-          gridEl.innerHTML = cells.join('');
+          bodyEl.innerHTML = `
+            <div class="sched-dp-wk">${WEEKDAYS.map((w) => `<span>${w.slice(0, 2)}</span>`).join('')}</div>
+            <div class="sched-dp-grid">${cells.join('')}</div>
+          `;
         }
 
         pop.addEventListener('click', (e) => {
+          if (e.target.closest('[data-dp-clear]')) {
+            close();
+            if (typeof onPick === 'function') onPick('');
+            return;
+          }
           const pre = e.target.closest('[data-dp-preset]');
           if (pre) {
             close();
             if (typeof onPick === 'function') onPick(pre.dataset.dpPreset);
             return;
           }
+          const modeBtn = e.target.closest('[data-dp-mode]');
+          if (modeBtn) {
+            const target = modeBtn.dataset.dpMode;
+            mode = mode === target ? 'days' : target;
+            renderView();
+            return;
+          }
+          const pickM = e.target.closest('[data-dp-pick-month]');
+          if (pickM) {
+            vMonth = Number(pickM.dataset.dpPickMonth);
+            mode = 'days';
+            renderView();
+            return;
+          }
+          const pickY = e.target.closest('[data-dp-pick-year]');
+          if (pickY) {
+            vYear = Number(pickY.dataset.dpPickYear);
+            mode = 'days';
+            renderView();
+            return;
+          }
           const nav = e.target.closest('[data-dp-nav]');
           if (nav) {
-            vMonth += Number(nav.dataset.dpNav);
-            if (vMonth < 0) { vMonth = 11; vYear--; }
-            else if (vMonth > 11) { vMonth = 0; vYear++; }
-            renderMini();
+            const dir = Number(nav.dataset.dpNav);
+            if (mode === 'months') {
+              vYear = Math.max(YEAR_MIN, Math.min(YEAR_MAX, vYear + dir));
+            } else if (mode === 'years') {
+              vYear = Math.max(YEAR_MIN, Math.min(YEAR_MAX, vYear + dir * 10));
+            } else {
+              vMonth += dir;
+              if (vMonth < 0) { vMonth = 11; vYear = Math.max(YEAR_MIN, vYear - 1); }
+              else if (vMonth > 11) { vMonth = 0; vYear = Math.min(YEAR_MAX, vYear + 1); }
+            }
+            renderView();
             return;
           }
           const cell = e.target.closest('[data-dp-date]');
@@ -202,13 +309,13 @@
           }
         });
 
-        renderMini();
+        renderView();
       },
       'sched-date-popover'
     );
   }
 
-  /* ---------- Modern Custom Time Picker Popover (Start & End Time) ---------- */
+  /* ---------- Modern Scrollable Drum Time Picker Popover (With Top & Bottom Blur!) ---------- */
   function openTimePickerPopover(anchorEl, opts) {
     const {
       value = '',
@@ -217,6 +324,12 @@
       onPick
     } = opts || {};
 
+    const ITEM_H = 36;
+    const HOURS = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const MINUTES = Array.from({ length: 60 }, (_, i) => i);
+    const PERIODS = ['AM', 'PM'];
+
+    const initialVal = value || '';
     const fallback = isEnd ? addMinutesToHhMm(startRef || '09:00', 30) : '09:00';
     const parsed = parseHhMm(value || fallback) || { h: 9, min: 0 };
     let period = parsed.h >= 12 ? 'PM' : 'AM';
@@ -229,9 +342,6 @@
       return `${pad2(h24)}:${pad2(minute)}`;
     };
 
-    const hours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-    const mins = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
-
     const presetsHtml = isEnd
       ? `
         <button type="button" class="sched-preset-chip" data-tp-dur="15">+15m</button>
@@ -242,7 +352,6 @@
       `
       : `
         <button type="button" class="sched-preset-chip" data-tp-now="0">Now</button>
-        <button type="button" class="sched-preset-chip" data-tp-now="15">+15m</button>
         <button type="button" class="sched-preset-chip" data-tp-fixed="09:00">9:00 AM</button>
         <button type="button" class="sched-preset-chip" data-tp-fixed="14:00">2:00 PM</button>
         <button type="button" class="sched-preset-chip" data-tp-fixed="18:00">6:00 PM</button>
@@ -251,31 +360,34 @@
     const html = `
       <div class="sched-tp-top">
         <div class="sched-tp-display" id="sched-tp-display">${esc(formatTime12(to24()))}</div>
-        <div class="segmented sched-tp-ampm" id="sched-tp-ampm">
-          <button type="button" data-tp-p="AM" class="${period === 'AM' ? 'active' : ''}">AM</button>
-          <button type="button" data-tp-p="PM" class="${period === 'PM' ? 'active' : ''}">PM</button>
-        </div>
+        <span class="sched-tp-hint">Scroll or click</span>
       </div>
       <div class="sched-tp-presets">${presetsHtml}</div>
-      <div class="sched-tp-cols">
-        <div class="sched-tp-col">
-          <div class="sched-tp-col-lbl">Hour</div>
-          <div class="sched-tp-grid" id="sched-tp-hours">
-            ${hours.map((h) => `<button type="button" class="sched-tp-cell${h === hour12 ? ' active' : ''}" data-tp-h="${h}">${h}</button>`).join('')}
+      <div class="sched-wheel-headers">
+        <span>Hour</span>
+        <span>Min</span>
+        <span>AM/PM</span>
+      </div>
+      <div class="sched-wheel-viewport">
+        <div class="sched-wheel-band" aria-hidden="true">
+          <span class="sched-wheel-colon">:</span>
+        </div>
+        <div class="sched-wheel-fade-top" aria-hidden="true"></div>
+        <div class="sched-wheel-cols">
+          <div class="sched-wheel-col" id="sched-whl-h" data-whl="h" role="listbox" aria-label="Hour">
+            ${HOURS.map((h, i) => `<button type="button" class="sched-wheel-item${h === hour12 ? ' active' : ''}" data-tp-h="${h}" data-idx="${i}">${pad2(h)}</button>`).join('')}
+          </div>
+          <div class="sched-wheel-col" id="sched-whl-m" data-whl="m" role="listbox" aria-label="Minute">
+            ${MINUTES.map((m, i) => `<button type="button" class="sched-wheel-item${m === minute ? ' active' : ''}" data-tp-m="${m}" data-idx="${i}">${pad2(m)}</button>`).join('')}
+          </div>
+          <div class="sched-wheel-col sched-wheel-col-p" id="sched-whl-p" data-whl="p" role="listbox" aria-label="AM or PM">
+            ${PERIODS.map((p, i) => `<button type="button" class="sched-wheel-item${p === period ? ' active' : ''}" data-tp-p="${p}" data-idx="${i}">${p}</button>`).join('')}
           </div>
         </div>
-        <div class="sched-tp-col">
-          <div class="sched-tp-col-lbl">Minute</div>
-          <div class="sched-tp-grid" id="sched-tp-mins">
-            ${mins.map((m) => `<button type="button" class="sched-tp-cell${m === minute ? ' active' : ''}" data-tp-m="${m}">${pad2(m)}</button>`).join('')}
-          </div>
-        </div>
+        <div class="sched-wheel-fade-bottom" aria-hidden="true"></div>
       </div>
       <div class="sched-tp-foot">
-        <label class="sched-tp-exact">
-          <span>Exact min</span>
-          <input type="number" id="sched-tp-exact-m" min="0" max="59" value="${minute}">
-        </label>
+        <button type="button" class="btn-secondary sched-tp-cancel" id="sched-tp-cancel">Cancel</button>
         <button type="button" class="btn-primary sched-tp-apply" id="sched-tp-apply">Set Time</button>
       </div>
     `;
@@ -285,21 +397,86 @@
       html,
       (pop, close) => {
         const disp = pop.querySelector('#sched-tp-display');
-        const exactM = pop.querySelector('#sched-tp-exact-m');
+        const colH = pop.querySelector('#sched-whl-h');
+        const colM = pop.querySelector('#sched-whl-m');
+        const colP = pop.querySelector('#sched-whl-p');
+
+        const colLocks = new Map();
+
+        const scrollColToIdx = (col, idx, preferSmooth = false) => {
+          if (!col) return;
+          const targetTop = Math.max(0, idx * ITEM_H);
+          const dist = Math.abs(col.scrollTop - targetTop);
+          const useSmooth = preferSmooth && dist > 2 && dist <= ITEM_H * 5 && typeof col.scrollTo === 'function';
+          colLocks.set(col, Date.now() + (useSmooth ? 520 : 160));
+          if (useSmooth) {
+            col.scrollTo({ top: targetTop, behavior: 'smooth' });
+          } else {
+            col.scrollTop = targetTop;
+          }
+        };
 
         const syncUi = (notifyLive = true) => {
           const val24 = to24();
           disp.textContent = formatTime12(val24);
-          pop.querySelectorAll('[data-tp-p]').forEach((b) => b.classList.toggle('active', b.dataset.tpP === period));
-          pop.querySelectorAll('[data-tp-h]').forEach((b) => b.classList.toggle('active', Number(b.dataset.tpH) === hour12));
-          pop.querySelectorAll('[data-tp-m]').forEach((b) => b.classList.toggle('active', Number(b.dataset.tpM) === minute));
-          if (exactM && document.activeElement !== exactM) exactM.value = String(minute);
+          colH.querySelectorAll('.sched-wheel-item').forEach((b) =>
+            b.classList.toggle('active', Number(b.dataset.tpH) === hour12)
+          );
+          colM.querySelectorAll('.sched-wheel-item').forEach((b) =>
+            b.classList.toggle('active', Number(b.dataset.tpM) === minute)
+          );
+          colP.querySelectorAll('.sched-wheel-item').forEach((b) =>
+            b.classList.toggle('active', b.dataset.tpP === period)
+          );
           if (notifyLive && typeof onPick === 'function') onPick(val24);
         };
 
+        // Wire scroll-snap selection listener on each scrollable wheel column
+        const bindWheelScroll = (col, values, onChangeIdx) => {
+          let settleTimer = null;
+          const clearLock = () => colLocks.delete(col);
+          col.addEventListener('wheel', clearLock, { passive: true });
+          col.addEventListener('touchstart', clearLock, { passive: true });
+
+          const readCentered = () => {
+            const lockUntil = colLocks.get(col) || 0;
+            if (Date.now() < lockUntil) return;
+            const idx = Math.max(0, Math.min(values.length - 1, Math.round(col.scrollTop / ITEM_H)));
+            onChangeIdx(idx);
+          };
+          col.addEventListener('scroll', () => {
+            readCentered();
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(readCentered, 75);
+          }, { passive: true });
+        };
+
+        bindWheelScroll(colH, HOURS, (idx) => {
+          if (HOURS[idx] !== hour12) {
+            hour12 = HOURS[idx];
+            syncUi(true);
+          }
+        });
+        bindWheelScroll(colM, MINUTES, (idx) => {
+          if (MINUTES[idx] !== minute) {
+            minute = MINUTES[idx];
+            syncUi(true);
+          }
+        });
+        bindWheelScroll(colP, PERIODS, (idx) => {
+          if (PERIODS[idx] !== period) {
+            period = PERIODS[idx];
+            syncUi(true);
+          }
+        });
+
+        // Position columns immediately on open so active Hour, Minute & AM/PM sit squarely inside center band
+        scrollColToIdx(colH, Math.max(0, HOURS.indexOf(hour12)), false);
+        scrollColToIdx(colM, Math.max(0, MINUTES.indexOf(minute)), false);
+        scrollColToIdx(colP, Math.max(0, PERIODS.indexOf(period)), false);
+
         pop.addEventListener('click', (e) => {
-          const clr = e.target.closest('[data-tp-clear]');
-          if (clr) {
+          if (e.target.closest('[data-tp-clear]')) {
             close();
             if (typeof onPick === 'function') onPick('');
             return;
@@ -325,38 +502,33 @@
             if (typeof onPick === 'function') onPick(fix.dataset.tpFixed);
             return;
           }
-          const pBtn = e.target.closest('[data-tp-p]');
-          if (pBtn) {
-            period = pBtn.dataset.tpP;
-            syncUi(true);
-            return;
-          }
           const hBtn = e.target.closest('[data-tp-h]');
           if (hBtn) {
             hour12 = Number(hBtn.dataset.tpH);
+            scrollColToIdx(colH, Number(hBtn.dataset.idx), true);
             syncUi(true);
             return;
           }
           const mBtn = e.target.closest('[data-tp-m]');
           if (mBtn) {
             minute = Number(mBtn.dataset.tpM);
+            scrollColToIdx(colM, Number(mBtn.dataset.idx), true);
             syncUi(true);
             return;
           }
-          if (e.target.closest('#sched-tp-apply')) {
-            if (typeof onPick === 'function') onPick(to24());
-            close();
+          const pBtn = e.target.closest('[data-tp-p]');
+          if (pBtn) {
+            period = pBtn.dataset.tpP;
+            scrollColToIdx(colP, Number(pBtn.dataset.idx), true);
+            syncUi(true);
+            return;
           }
-        });
-
-        exactM?.addEventListener('input', () => {
-          const n = Math.max(0, Math.min(59, parseInt(exactM.value, 10) || 0));
-          minute = n;
-          syncUi(true);
-        });
-        exactM?.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter') {
-            ev.preventDefault();
+          if (e.target.closest('#sched-tp-cancel')) {
+            if (typeof onPick === 'function') onPick(initialVal);
+            close();
+            return;
+          }
+          if (e.target.closest('#sched-tp-apply')) {
             if (typeof onPick === 'function') onPick(to24());
             close();
           }
@@ -623,11 +795,14 @@
   async function openModal(opts = {}) {
     await refreshFromMain();
 
-    const todayStr = formatDateYmd(new Date());
+    const nowDt = new Date();
+    const todayStr = formatDateYmd(nowDt);
+    const todayYear = nowDt.getFullYear();
     let selectedDate = parseYmd(opts.date) ? opts.date : todayStr;
-    const initDt = parseYmd(selectedDate) || new Date();
+    const initDt = parseYmd(selectedDate) || nowDt;
     let viewYear = initDt.getFullYear();
     let viewMonth = initDt.getMonth();
+    let calMode = 'days'; // 'days' | 'months' | 'years'
     let listMode = 'day'; // 'day' | 'upcoming' | 'all'
     let editingEvent = null;
     let highlightEventId = opts.focusEventId || '';
@@ -695,17 +870,17 @@
           <div class="sched-cal-pane">
             <div class="sched-cal-card">
               <div class="sched-cal-nav">
-                <div class="sched-cal-month-label" id="sched-month-label"></div>
+                <div class="sched-cal-selectors">
+                  <button type="button" class="sched-cal-pill-btn" id="sched-cal-month-btn" data-cal-mode="months" title="Click to choose month"></button>
+                  <button type="button" class="sched-cal-pill-btn year" id="sched-cal-year-btn" data-cal-mode="years" title="Click to scroll & choose year"></button>
+                </div>
                 <div class="sched-cal-nav-actions">
                   <button type="button" class="sched-today-pill" id="sched-today-btn">Today</button>
-                  <button type="button" class="sched-nav-circle" id="sched-prev-month" title="Previous Month">${CHEV_LEFT_SVG}</button>
-                  <button type="button" class="sched-nav-circle" id="sched-next-month" title="Next Month">${CHEV_RIGHT_SVG}</button>
+                  <button type="button" class="sched-nav-circle" id="sched-prev-month" title="Previous">${CHEV_LEFT_SVG}</button>
+                  <button type="button" class="sched-nav-circle" id="sched-next-month" title="Next">${CHEV_RIGHT_SVG}</button>
                 </div>
               </div>
-              <div class="sched-weekdays">
-                ${WEEKDAYS.map((w, idx) => `<div class="${idx === 0 || idx === 6 ? 'wknd' : ''}">${w}</div>`).join('')}
-              </div>
-              <div class="sched-cal-grid" id="sched-cal-grid"></div>
+              <div class="sched-cal-body" id="sched-cal-body"></div>
             </div>
 
             <div class="sched-bg-card">
@@ -745,50 +920,73 @@
         <button type="button" class="btn-primary" data-modal-done>Done</button>
       `,
       onBind(el, close) {
-        const monthLabel = el.querySelector('#sched-month-label');
-        const calGrid = el.querySelector('#sched-cal-grid');
+        const calMonthBtn = el.querySelector('#sched-cal-month-btn');
+        const calYearBtn = el.querySelector('#sched-cal-year-btn');
+        const calBody = el.querySelector('#sched-cal-body');
         const detailPane = el.querySelector('#sched-detail-pane');
         const footerStatus = el.querySelector('#sched-footer-status');
         const bgDot = el.querySelector('#sched-bg-dot');
 
         function renderCalendar() {
-          monthLabel.innerHTML = `<span class="sched-month-name">${MONTH_NAMES[viewMonth]}</span> <span class="sched-month-year">${viewYear}</span>`;
-          const firstDay = new Date(viewYear, viewMonth, 1);
-          const startDow = firstDay.getDay();
-          const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-          const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+          calMonthBtn.innerHTML = `<span>${MONTH_NAMES[viewMonth]}</span>${CHEV_TINY_DOWN}`;
+          calYearBtn.innerHTML = `<span>${viewYear}</span>${CHEV_TINY_DOWN}`;
+          calMonthBtn.classList.toggle('active', calMode === 'months');
+          calYearBtn.classList.toggle('active', calMode === 'years');
 
-          const cells = [];
-          for (let i = 0; i < 42; i++) {
-            let dt;
-            let outside = false;
-            if (i < startDow) {
-              dt = new Date(viewYear, viewMonth - 1, prevMonthDays - startDow + 1 + i);
-              outside = true;
-            } else if (i < startDow + daysInMonth) {
-              dt = new Date(viewYear, viewMonth, i - startDow + 1);
-            } else {
-              dt = new Date(viewYear, viewMonth + 1, i - (startDow + daysInMonth) + 1);
-              outside = true;
+          if (calMode === 'months') {
+            calBody.innerHTML = `
+              <div class="sched-months-grid sched-months-grid-main">
+                ${MONTH_SHORT.map((mName, idx) => `
+                  <button type="button" class="sched-month-tile${idx === viewMonth ? ' selected' : ''}${idx === nowDt.getMonth() && viewYear === todayYear ? ' today' : ''}" data-cal-pick-month="${idx}">${mName}</button>
+                `).join('')}
+              </div>
+            `;
+          } else if (calMode === 'years') {
+            calBody.innerHTML = buildScrollableYearsHtml(viewYear, todayYear, 'data-cal-pick-year');
+            requestAnimationFrame(() => centerSelectedYear(calBody));
+          } else {
+            const firstDay = new Date(viewYear, viewMonth, 1);
+            const startDow = firstDay.getDay();
+            const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+            const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+
+            const cells = [];
+            for (let i = 0; i < 42; i++) {
+              let dt;
+              let outside = false;
+              if (i < startDow) {
+                dt = new Date(viewYear, viewMonth - 1, prevMonthDays - startDow + 1 + i);
+                outside = true;
+              } else if (i < startDow + daysInMonth) {
+                dt = new Date(viewYear, viewMonth, i - startDow + 1);
+              } else {
+                dt = new Date(viewYear, viewMonth + 1, i - (startDow + daysInMonth) + 1);
+                outside = true;
+              }
+              const ymd = formatDateYmd(dt);
+              const evts = getEventsForDate(ymd);
+              const isToday = ymd === todayStr;
+              const isSel = ymd === selectedDate;
+              const isWknd = dt.getDay() === 0 || dt.getDay() === 6;
+              const dotsHtml = evts
+                .slice(0, 3)
+                .map((e) => `<span class="sched-cal-dot${isEventDoneOnDate(e, ymd) ? ' done' : ''}" style="background:${escAttr(e.color || '#6366f1')}"></span>`)
+                .join('');
+              const moreHtml = evts.length > 3 ? `<span class="sched-cal-more">+</span>` : '';
+              cells.push(`
+                <button type="button" class="sched-cal-cell${outside ? ' outside' : ''}${isWknd ? ' wknd' : ''}${isToday ? ' today' : ''}${isSel ? ' selected' : ''}${evts.length ? ' has-evts' : ''}" data-cal-date="${ymd}" title="${escAttr(formatFriendlyDate(ymd))}${evts.length ? ` (${evts.length} event${evts.length === 1 ? '' : 's'})` : ''}">
+                  <span class="sched-cal-num">${dt.getDate()}</span>
+                  <span class="sched-cal-dots">${dotsHtml}${moreHtml}</span>
+                </button>
+              `);
             }
-            const ymd = formatDateYmd(dt);
-            const evts = getEventsForDate(ymd);
-            const isToday = ymd === todayStr;
-            const isSel = ymd === selectedDate;
-            const isWknd = dt.getDay() === 0 || dt.getDay() === 6;
-            const dotsHtml = evts
-              .slice(0, 3)
-              .map((e) => `<span class="sched-cal-dot${isEventDoneOnDate(e, ymd) ? ' done' : ''}" style="background:${escAttr(e.color || '#6366f1')}"></span>`)
-              .join('');
-            const moreHtml = evts.length > 3 ? `<span class="sched-cal-more">+</span>` : '';
-            cells.push(`
-              <button type="button" class="sched-cal-cell${outside ? ' outside' : ''}${isWknd ? ' wknd' : ''}${isToday ? ' today' : ''}${isSel ? ' selected' : ''}${evts.length ? ' has-evts' : ''}" data-cal-date="${ymd}" title="${escAttr(formatFriendlyDate(ymd))}${evts.length ? ` (${evts.length} event${evts.length === 1 ? '' : 's'})` : ''}">
-                <span class="sched-cal-num">${dt.getDate()}</span>
-                <span class="sched-cal-dots">${dotsHtml}${moreHtml}</span>
-              </button>
-            `);
+            calBody.innerHTML = `
+              <div class="sched-weekdays">
+                ${WEEKDAYS.map((w, idx) => `<div class="${idx === 0 || idx === 6 ? 'wknd' : ''}">${w}</div>`).join('')}
+              </div>
+              <div class="sched-cal-grid" id="sched-cal-grid">${cells.join('')}</div>
+            `;
           }
-          calGrid.innerHTML = cells.join('');
 
           const trayOn = cachedPrefs.keepInTray !== false;
           if (bgDot) bgDot.classList.toggle('active', trayOn);
@@ -1033,6 +1231,7 @@
                 viewYear = dt.getFullYear();
                 viewMonth = dt.getMonth();
               }
+              calMode = 'days';
               highlightEventId = (res.event && res.event.id) || '';
               editingEvent = null;
               Glyph.UI.toast(`Scheduled "${title}" for ${formatTime12(timeVal)}`, 'success');
@@ -1189,14 +1388,35 @@
           }
         });
 
+        calMonthBtn.addEventListener('click', () => {
+          calMode = calMode === 'months' ? 'days' : 'months';
+          renderCalendar();
+        });
+        calYearBtn.addEventListener('click', () => {
+          calMode = calMode === 'years' ? 'days' : 'years';
+          renderCalendar();
+        });
+
         el.querySelector('#sched-prev-month').addEventListener('click', () => {
-          viewMonth -= 1;
-          if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
+          if (calMode === 'months') {
+            viewYear = Math.max(YEAR_MIN, viewYear - 1);
+          } else if (calMode === 'years') {
+            viewYear = Math.max(YEAR_MIN, viewYear - 10);
+          } else {
+            viewMonth -= 1;
+            if (viewMonth < 0) { viewMonth = 11; viewYear = Math.max(YEAR_MIN, viewYear - 1); }
+          }
           renderCalendar();
         });
         el.querySelector('#sched-next-month').addEventListener('click', () => {
-          viewMonth += 1;
-          if (viewMonth > 11) { viewMonth = 0; viewYear += 1; }
+          if (calMode === 'months') {
+            viewYear = Math.min(YEAR_MAX, viewYear + 1);
+          } else if (calMode === 'years') {
+            viewYear = Math.min(YEAR_MAX, viewYear + 10);
+          } else {
+            viewMonth += 1;
+            if (viewMonth > 11) { viewMonth = 0; viewYear = Math.min(YEAR_MAX, viewYear + 1); }
+          }
           renderCalendar();
         });
         el.querySelector('#sched-today-btn').addEventListener('click', () => {
@@ -1204,13 +1424,28 @@
           selectedDate = formatDateYmd(now);
           viewYear = now.getFullYear();
           viewMonth = now.getMonth();
+          calMode = 'days';
           listMode = 'day';
           editingEvent = null;
           el.querySelectorAll('#sched-view-seg button').forEach((b) => b.classList.toggle('active', b.dataset.sv === 'day'));
           renderAll();
         });
 
-        calGrid.addEventListener('click', (e) => {
+        calBody.addEventListener('click', (e) => {
+          const mBtn = e.target.closest('[data-cal-pick-month]');
+          if (mBtn) {
+            viewMonth = Number(mBtn.dataset.calPickMonth);
+            calMode = 'days';
+            renderCalendar();
+            return;
+          }
+          const yBtn = e.target.closest('[data-cal-pick-year]');
+          if (yBtn) {
+            viewYear = Number(yBtn.dataset.calPickYear);
+            calMode = 'days';
+            renderCalendar();
+            return;
+          }
           const cell = e.target.closest('[data-cal-date]');
           if (!cell) return;
           selectedDate = cell.dataset.calDate;
@@ -1302,6 +1537,9 @@
   Glyph.Schedule = {
     init,
     openModal,
+    openDatePickerPopover,
+    openTimePickerPopover,
+    formatCompactDate,
     refreshFromMain,
     saveEvent,
     deleteEvent,

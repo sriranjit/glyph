@@ -50,8 +50,8 @@
     pop.className = 'popover' + (extraClass ? ' ' + extraClass : '');
     pop.innerHTML = html;
     pop.addEventListener('mousedown', (e) => {
-      // Keep editor text selection alive unless clicking an interactive form control or its label
-      if (!e.target.closest('input, select, textarea, label')) {
+      // Keep editor text selection alive unless clicking an interactive form control or scrollable picker
+      if (!e.target.closest('input, select, textarea, label, .sched-year-scroll, .sched-wheel-col')) {
         e.preventDefault();
       }
       e.stopPropagation();

@@ -789,7 +789,19 @@
       </td>`;
     }
     if (col.type === 'date') {
-      return `<td class="trk-td-date"><input type="date" class="trk-cell-input" ${attrs} value="${escAttr(val || '')}"></td>`;
+      const formatted = val && Glyph.Schedule && Glyph.Schedule.formatCompactDate
+        ? Glyph.Schedule.formatCompactDate(val)
+        : (val || '');
+      const hasVal = Boolean(val);
+      return `<td class="trk-td-date">
+        <div class="trk-date-wrap${hasVal ? ' has-val' : ''}">
+          <button type="button" class="trk-date-btn${hasVal ? '' : ' empty'}" ${attrs} data-val="${escAttr(val || '')}" title="${escAttr(hasVal ? `Date: ${formatted} (click to change)` : 'Pick date')}">
+            <span class="trk-date-ico">${Glyph.Icons.calendar}</span>
+            <span class="trk-date-lbl">${esc(formatted || 'Pick date')}</span>
+          </button>
+          ${hasVal ? `<button type="button" class="trk-date-clear" ${attrs} title="Clear date" aria-label="Clear date">×</button>` : ''}
+        </div>
+      </td>`;
     }
     if (col.type === 'number') {
       return `<td class="trk-td-num"><input type="number" class="trk-cell-input" ${attrs} value="${escAttr(val ?? '')}" placeholder="0"></td>`;
@@ -1109,6 +1121,47 @@
     // Click delegation for buttons
     rootEl.addEventListener('click', async (e) => {
       if (!currentData) return;
+
+      const dateClearBtn = e.target.closest('.trk-date-clear');
+      if (dateClearBtn) {
+        const sec = findSection(dateClearBtn.dataset.secId);
+        const row = findRow(sec, dateClearBtn.dataset.rowId);
+        if (row) {
+          const now = Date.now();
+          const colId = dateClearBtn.dataset.colId;
+          row.cells[colId] = '';
+          row.cellTimes = row.cellTimes || {};
+          row.cellTimes[colId] = now;
+          row.updatedAt = now;
+          commitChange(true, true);
+        }
+        return;
+      }
+
+      const dateBtn = e.target.closest('.trk-date-btn');
+      if (dateBtn) {
+        const secId = dateBtn.dataset.secId;
+        const rowId = dateBtn.dataset.rowId;
+        const colId = dateBtn.dataset.colId;
+        const curVal = dateBtn.dataset.val || '';
+        if (Glyph.Schedule && typeof Glyph.Schedule.openDatePickerPopover === 'function') {
+          Glyph.Schedule.openDatePickerPopover(dateBtn, curVal, {
+            allowClear: true,
+            onPick(pickedYmd) {
+              const sec = findSection(secId);
+              const row = findRow(sec, rowId);
+              if (!row) return;
+              const now = Date.now();
+              row.cells[colId] = pickedYmd || '';
+              row.cellTimes = row.cellTimes || {};
+              row.cellTimes[colId] = now;
+              row.updatedAt = now;
+              commitChange(true, true);
+            }
+          });
+        }
+        return;
+      }
 
       const urlBtn = e.target.closest('[data-open-url]');
       if (urlBtn) {

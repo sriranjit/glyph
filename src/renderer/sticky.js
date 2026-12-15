@@ -236,6 +236,10 @@
     bodyEl.focus();
   });
 
+  $('sticky-open-glyph-btn')?.addEventListener('click', () => {
+    if (api && api.openMain) api.openMain();
+  });
+
   $('sticky-copy-btn').addEventListener('click', () => {
     const n = activeNote();
     if (!n) return;

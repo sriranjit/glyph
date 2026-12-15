@@ -143,6 +143,7 @@ contextBridge.exposeInMainWorld('api', {
     syncTheme: (themePayload) => ipcRenderer.invoke('sticky:syncTheme', themePayload),
     getPosition: () => ipcRenderer.invoke('sticky:getPosition'),
     setPosition: (x, y) => ipcRenderer.send('sticky:setPosition', { x, y }),
+    openMain: () => ipcRenderer.invoke('sticky:openMain'),
     sendToMain: (note) => ipcRenderer.invoke('sticky:sendToMain', note),
     onModeChanged: (cb) => {
       const listener = (_e, mode) => cb(mode);
