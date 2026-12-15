@@ -8675,6 +8675,58 @@ body.zen-mode .statusbar {
   align-items: center;
   justify-content: center;
   line-height: 0;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.sync-qr-box:hover {
+  transform: scale(1.03);
+  box-shadow: 0 8px 24px rgba(124, 107, 255, 0.25);
+}
+.sync-qr-zoom-btn {
+  height: 24px !important;
+  padding: 0 9px !important;
+  font-size: 11px !important;
+  border-radius: 999px !important;
+}
+.sync-qr-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  background: rgba(8, 10, 16, 0.86);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: fadeIn 0.15s ease;
+}
+.sync-qr-lightbox-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.sync-qr-lightbox-title {
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 700;
+}
+.sync-qr-lightbox-sub {
+  color: #94a3b8;
+  font-size: 12.5px;
+  margin-top: -6px;
+}
+.sync-qr-lightbox-card {
+  background: #ffffff;
+  padding: 18px;
+  border-radius: 20px;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.55);
+  line-height: 0;
+}
+.sync-qr-lightbox-card svg {
+  display: block;
+  width: min(74vmin, 340px);
+  height: min(74vmin, 340px);
 }
 .sync-qr-box svg {
   display: block;

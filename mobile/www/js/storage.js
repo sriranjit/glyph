@@ -38,7 +38,7 @@
         }
       ],
       settings: {
-        theme: 'dark', // dark | light | cobalt
+        theme: 'dark', // dark | light
         fontSize: 15,
         wordWrap: true,
         firebaseDbUrl: ''
@@ -52,15 +52,19 @@
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
       const def = defaultState();
+      const mergedSettings = {
+        ...def.settings,
+        ...(parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {})
+      };
+      if (mergedSettings.theme !== 'dark' && mergedSettings.theme !== 'light') {
+        mergedSettings.theme = 'dark';
+      }
       return {
         notes: Array.isArray(parsed.notes) ? parsed.notes : def.notes,
         todos: Array.isArray(parsed.todos) ? parsed.todos : def.todos,
         trackers: Array.isArray(parsed.trackers) ? parsed.trackers : [],
         stickies: Array.isArray(parsed.stickies) ? parsed.stickies : def.stickies,
-        settings: {
-          ...def.settings,
-          ...(parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {})
-        }
+        settings: mergedSettings
       };
     } catch {
       return defaultState();

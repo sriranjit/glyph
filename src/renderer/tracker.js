@@ -1551,7 +1551,8 @@
             <div class="sync-qr-row">
               ${qrSvgHtml ? `
               <div class="sync-qr-col">
-                <div class="sync-qr-box" id="sync-qr-box">${qrSvgHtml}</div>
+                <div class="sync-qr-box" id="sync-qr-box" title="Click to view Large QR for easy scanning">${qrSvgHtml}</div>
+                <button type="button" class="btn-secondary sync-qr-zoom-btn" id="sync-qr-enlarge-btn" title="Open big scannable QR code">⛶ Large QR</button>
                 <div class="sync-qr-caption">Scan with Glyph Mobile</div>
               </div>
               ` : ''}
@@ -1638,6 +1639,42 @@
             if (activePane === 'join') el.querySelector('#sync-join-code')?.focus();
           });
         });
+
+        const openLargeQr = () => {
+          if (!tab || !tab.syncShareCode || !Glyph.UI || !Glyph.UI.buildQrSvg) return;
+          const existing = document.getElementById('sync-qr-lightbox');
+          if (existing) existing.remove();
+          const bigSvg = Glyph.UI.buildQrSvg(tab.syncShareCode, 340);
+          if (!bigSvg) return;
+          const lb = document.createElement('div');
+          lb.id = 'sync-qr-lightbox';
+          lb.className = 'sync-qr-lightbox';
+          lb.innerHTML = `
+            <div class="sync-qr-lightbox-inner">
+              <div class="sync-qr-lightbox-title">${esc(tab.name || (isFile ? 'Live Shared Note' : 'Live Shared Tracker'))}</div>
+              <div class="sync-qr-lightbox-sub">Scan with Glyph Mobile camera</div>
+              <div class="sync-qr-lightbox-card">${bigSvg}</div>
+              <button type="button" class="btn-primary" id="sync-qr-lb-close">Close Large QR</button>
+            </div>
+          `;
+          const cleanup = () => {
+            document.removeEventListener('keydown', onEsc, true);
+            lb.remove();
+          };
+          const onEsc = (ev) => {
+            if (ev.key === 'Escape') {
+              ev.stopPropagation();
+              cleanup();
+            }
+          };
+          document.addEventListener('keydown', onEsc, true);
+          lb.addEventListener('click', (ev) => {
+            if (ev.target === lb || ev.target.closest('#sync-qr-lb-close')) cleanup();
+          });
+          document.body.appendChild(lb);
+        };
+        el.querySelector('#sync-qr-box')?.addEventListener('click', openLargeQr);
+        el.querySelector('#sync-qr-enlarge-btn')?.addEventListener('click', openLargeQr);
 
         el.querySelector('#sync-copy-code')?.addEventListener('click', async () => {
           const code = el.querySelector('#sync-share-code-out')?.value || '';

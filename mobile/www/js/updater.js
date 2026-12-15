@@ -7,7 +7,7 @@
 (function (global) {
   const GM = (global.GlyphMobile = global.GlyphMobile || {});
 
-  const APP_VERSION = '1.0.7';
+  const APP_VERSION = '1.0.8';
   const REPO_OWNER = 'sriranjit';
   const REPO_NAME = 'glyph';
   const DEFAULT_API_BASE = 'https://api.github.com';

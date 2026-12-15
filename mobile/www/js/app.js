@@ -5,10 +5,13 @@
   const $ = (s) => document.querySelector(s);
 
   const ICONS = {
-    glyph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>',
+    glyph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3H6a2.2 2.2 0 0 0-2.2 2.2v13.6A2.2 2.2 0 0 0 6 21h12a2.2 2.2 0 0 0 2.2-2.2v-6.3"/><path d="M8 16.8h8"/><path d="M18.6 2.4a1.85 1.85 0 1 1 2.62 2.62L13.1 13.14l-3.65.91.91-3.65L18.6 2.4Z"/></svg>',
     back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
     plus: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
     qr: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h3M20 20h0"/></svg>',
+    expand: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    trash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+    archive: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5" rx="1"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
     settings: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>',
     notes: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
     todo: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
@@ -27,6 +30,7 @@
   let activeTrackerId = null;
   let noteSearch = '';
   let todoFilter = 'all'; // all | active | done
+  let showArchivedByTab = { notes: false, todo: false, tracker: false, stickies: false };
   let syncPushTimer = null;
   let noteHistory = { noteId: null, undo: [], redo: [] };
   let activeScannerCleanup = null;
@@ -48,15 +52,238 @@
     return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
-  function toast(msg, kind = 'info', duration = 2400) {
+  function toast(msg, kind = 'info', duration = 2400, onUndo = null) {
     const root = $('#toast-root');
     if (!root) return;
-    while (root.children.length >= 2) root.firstElementChild.remove();
+    if (typeof onUndo === 'function') {
+      root.innerHTML = '';
+    } else {
+      while (root.children.length >= 2) root.firstElementChild.remove();
+    }
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
-    el.textContent = msg;
+    const span = document.createElement('span');
+    span.textContent = msg;
+    el.appendChild(span);
+    let timer = null;
+    if (typeof onUndo === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-undo-btn';
+      btn.textContent = 'Undo';
+      btn.addEventListener('click', () => {
+        if (timer) clearTimeout(timer);
+        el.remove();
+        onUndo();
+      });
+      el.appendChild(btn);
+    }
     root.appendChild(el);
-    setTimeout(() => el.remove(), duration);
+    timer = setTimeout(() => el.remove(), typeof onUndo === 'function' ? Math.max(duration, 4200) : duration);
+  }
+
+  /* ---------- Swipe-to-Delete (Right) & Swipe-to-Archive (Left) Engine ---------- */
+  function wrapSwipeHtml(innerHtml, { kind, id, archived = false, extraClass = '' }) {
+    const archLbl = archived ? 'Unarchive' : 'Archive';
+    return `
+      <div class="swipe-row${extraClass ? ' ' + extraClass : ''}${archived ? ' is-archived' : ''}" data-swipe-kind="${esc(kind)}" data-swipe-id="${esc(id)}">
+        <div class="swipe-bg">
+          <div class="swipe-act swipe-act-del">${ICONS.trash}<span>Delete</span></div>
+          <div class="swipe-act swipe-act-arch"><span>${archLbl}</span>${ICONS.archive}</div>
+        </div>
+        <div class="swipe-fg">${innerHtml}</div>
+      </div>
+    `;
+  }
+
+  function deleteItemWithUndo(kind, id) {
+    const map = { note: 'notes', todo: 'todos', tracker: 'trackers', sticky: 'stickies' };
+    const listKey = map[kind];
+    if (!listKey) return;
+    const arr = state[listKey];
+    const idx = arr.findIndex((x) => x.id === id);
+    if (idx < 0) return;
+    const [removed] = arr.splice(idx, 1);
+    if (removed.syncShareCode && (activeNoteId === id || activeTrackerId === id)) {
+      syncClient.unwatch();
+    }
+    persist();
+    render();
+    toast('Deleted item', 'info', 4200, () => {
+      state[listKey].splice(Math.min(idx, state[listKey].length), 0, removed);
+      persist();
+      render();
+      toast('Restored', 'success', 1600);
+    });
+  }
+
+  function toggleArchiveItemWithUndo(kind, id) {
+    const map = { note: 'notes', todo: 'todos', tracker: 'trackers', sticky: 'stickies' };
+    const listKey = map[kind];
+    if (!listKey) return;
+    const item = state[listKey].find((x) => x.id === id);
+    if (!item) return;
+    const prev = Boolean(item.archived);
+    item.archived = !prev;
+    item.updatedAt = Date.now();
+    // If unarchiving last archived item, switch back to active view cleanly
+    if (prev && state[listKey].filter((x) => x.archived).length === 0) {
+      const tabKey = kind === 'note' ? 'notes' : kind === 'sticky' ? 'stickies' : kind;
+      showArchivedByTab[tabKey] = false;
+    }
+    persist();
+    render();
+    toast(item.archived ? 'Archived' : 'Unarchived', 'info', 4200, () => {
+      item.archived = prev;
+      persist();
+      render();
+      toast('Undone', 'success', 1600);
+    });
+  }
+
+  function bindSwipeRows(container) {
+    if (!container) return;
+    container.querySelectorAll('.swipe-row').forEach((row) => {
+      const fg = row.querySelector('.swipe-fg');
+      if (!fg) return;
+      const kind = row.dataset.swipeKind;
+      const id = row.dataset.swipeId;
+
+      let startX = 0;
+      let startY = 0;
+      let dx = 0;
+      let active = false;
+      let horizontal = false;
+      let trackingTouch = false;
+
+      const begin = (x, y, target) => {
+        if (target && target.closest('input, button, select, textarea, a')) return false;
+        startX = x;
+        startY = y;
+        dx = 0;
+        active = true;
+        horizontal = false;
+        row.classList.remove('swiping-right', 'swiping-left');
+        return true;
+      };
+
+      const move = (x, y, cancelEvent) => {
+        if (!active) return;
+        const deltaX = x - startX;
+        const deltaY = y - startY;
+        if (!horizontal) {
+          if (Math.abs(deltaY) > 10 && Math.abs(deltaY) > Math.abs(deltaX)) {
+            active = false;
+            return;
+          }
+          if (Math.abs(deltaX) > 10 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15) {
+            horizontal = true;
+            row.classList.add('is-dragging');
+          } else {
+            return;
+          }
+        }
+        if (cancelEvent) cancelEvent();
+        dx = Math.max(-140, Math.min(140, deltaX));
+        fg.style.transform = `translateX(${dx}px)`;
+        row.classList.toggle('swiping-right', dx > 12);
+        row.classList.toggle('swiping-left', dx < -12);
+      };
+
+      const finish = () => {
+        if (!active) return;
+        active = false;
+        row.classList.remove('is-dragging');
+        if (!horizontal) return;
+
+        row.dataset.swipedAt = String(Date.now());
+        const threshold = Math.min(92, Math.max(64, (row.offsetWidth || 320) * 0.27));
+        if (dx >= threshold) {
+          // Swipe RIGHT -> Delete
+          fg.style.transform = 'translateX(108%)';
+          setTimeout(() => deleteItemWithUndo(kind, id), 165);
+        } else if (dx <= -threshold) {
+          // Swipe LEFT -> Archive / Unarchive
+          fg.style.transform = 'translateX(-108%)';
+          setTimeout(() => toggleArchiveItemWithUndo(kind, id), 165);
+        } else {
+          fg.style.transform = '';
+          row.classList.remove('swiping-right', 'swiping-left');
+        }
+        horizontal = false;
+      };
+
+      row.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        trackingTouch = true;
+        begin(e.touches[0].clientX, e.touches[0].clientY, e.target);
+      }, { passive: true });
+      row.addEventListener('touchmove', (e) => {
+        if (!trackingTouch || !e.touches || !e.touches.length) return;
+        move(e.touches[0].clientX, e.touches[0].clientY, () => { if (e.cancelable) e.preventDefault(); });
+      }, { passive: false });
+      row.addEventListener('touchend', () => {
+        if (!trackingTouch) return;
+        trackingTouch = false;
+        finish();
+      });
+      row.addEventListener('touchcancel', () => {
+        trackingTouch = false;
+        active = false;
+        horizontal = false;
+        row.classList.remove('is-dragging', 'swiping-right', 'swiping-left');
+        fg.style.transform = '';
+      });
+
+      // Mouse / Pointer support for desktop preview & automated E2E verification
+      row.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || e.button !== 0) return;
+        if (begin(e.clientX, e.clientY, e.target)) {
+          try { row.setPointerCapture(e.pointerId); } catch {}
+        }
+      });
+      row.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch' || !active) return;
+        move(e.clientX, e.clientY, null);
+      });
+      row.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'touch') return;
+        finish();
+      });
+      row.addEventListener('pointercancel', (e) => {
+        if (e.pointerType === 'touch') return;
+        active = false;
+        horizontal = false;
+        row.classList.remove('is-dragging', 'swiping-right', 'swiping-left');
+        fg.style.transform = '';
+      });
+    });
+  }
+
+  function wasJustSwiped(el) {
+    const row = el && el.closest ? el.closest('.swipe-row') : null;
+    if (!row || !row.dataset.swipedAt) return false;
+    return Date.now() - Number(row.dataset.swipedAt) < 380;
+  }
+
+  function renderArchiveBarHtml(tabKey, archivedCount) {
+    const viewing = Boolean(showArchivedByTab[tabKey]);
+    if (!archivedCount && !viewing) return '';
+    return `
+      <div class="archive-bar">
+        <button type="button" class="pill-btn${!viewing ? ' active' : ''}" data-arch-mode="active">Active</button>
+        <button type="button" class="pill-btn${viewing ? ' active' : ''}" data-arch-mode="archived">Archived (${archivedCount})</button>
+      </div>
+    `;
+  }
+
+  function bindArchiveBar(tabKey, rerenderFn) {
+    document.querySelectorAll('[data-arch-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        showArchivedByTab[tabKey] = btn.dataset.archMode === 'archived';
+        rerenderFn();
+      });
+    });
   }
 
   function buildQrSvg(text, sizePx = 180) {
@@ -111,17 +338,18 @@
   }
 
   function applyTheme() {
-    const th = state.settings.theme || 'dark';
+    const th = state.settings.theme === 'light' ? 'light' : 'dark';
+    state.settings.theme = th;
     document.documentElement.dataset.theme = th;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.content = th === 'light' ? '#ffffff' : th === 'cobalt' ? '#15253d' : '#171a23';
+      meta.content = th === 'light' ? '#ffffff' : '#171a23';
     }
     if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.StatusBar) {
       const sb = global.Capacitor.Plugins.StatusBar;
       try {
         sb.setStyle({ style: th === 'light' ? 'LIGHT' : 'DARK' }).catch(() => {});
-        sb.setBackgroundColor({ color: th === 'light' ? '#ffffff' : th === 'cobalt' ? '#15253d' : '#171a23' }).catch(() => {});
+        sb.setBackgroundColor({ color: th === 'light' ? '#ffffff' : '#171a23' }).catch(() => {});
       } catch {}
     }
   }
@@ -285,11 +513,38 @@
     if (typeof onBind === 'function') onBind($('#sheet-body'), closeSheet);
   }
 
+  /* ---------- Large QR Lightbox Overlay (Easy Scan) ---------- */
+  function closeLargeQrLightbox() {
+    const lb = $('#qr-lightbox');
+    if (lb) lb.remove();
+  }
+
+  function openLargeQrLightbox(shareCode, label = 'Live Sync QR') {
+    closeLargeQrLightbox();
+    const bigSvg = buildQrSvg(shareCode, 340);
+    if (!bigSvg) return;
+    const el = document.createElement('div');
+    el.id = 'qr-lightbox';
+    el.className = 'qr-lightbox';
+    el.innerHTML = `
+      <div class="qr-lightbox-title">${esc(label)}</div>
+      <div class="qr-lightbox-sub">Hold camera steady to scan</div>
+      <div class="qr-lightbox-card" id="qr-lightbox-card">${bigSvg}</div>
+      <button type="button" class="btn btn-primary" id="qr-lightbox-close" style="min-width:140px">Close Large QR</button>
+    `;
+    el.addEventListener('click', (e) => {
+      if (e.target === el || e.target.closest('#qr-lightbox-close')) closeLargeQrLightbox();
+    });
+    document.body.appendChild(el);
+  }
+
   /* ---------- Navigation & Header Chrome ---------- */
   function updateChrome() {
     const isDetail = Boolean(activeNoteId || activeTrackerId);
+    const pill = $('#top-section-pill');
     $('#btn-back').classList.toggle('hide', !isDetail);
     $('#brand-icon').classList.toggle('hide', isDetail);
+    if (pill) pill.classList.toggle('hide', isDetail);
     $('#bottom-nav').classList.toggle('hide', isDetail);
     $('#fab-add').classList.toggle('hide', isDetail || activeTab === 'todo');
     $('#main-surface').classList.toggle('editor-mode', Boolean(activeNoteId));
@@ -305,8 +560,10 @@
       const trk = state.trackers.find((t) => t.id === activeTrackerId);
       $('#top-title').textContent = (trk && trk.data && trk.data.title) || 'Tracker';
     } else {
+      // Show app name "Glyph" cleanly on Home screens (like WhatsApp / Instagram), with subtle tab pill!
       const labels = { notes: 'Notes', todo: 'Todo', tracker: 'Tracker', stickies: 'Stickies' };
-      $('#top-title').textContent = labels[activeTab] || 'Glyph';
+      $('#top-title').textContent = 'Glyph';
+      if (pill) pill.textContent = labels[activeTab] || 'Notes';
     }
   }
 
@@ -334,7 +591,10 @@
   /* ---------- TAB 1: NOTES ---------- */
   function renderNotesList() {
     const q = noteSearch.trim().toLowerCase();
+    const archivedCount = state.notes.filter((n) => Boolean(n.archived)).length;
+    const viewingArchived = Boolean(showArchivedByTab.notes);
     const list = [...state.notes]
+      .filter((n) => Boolean(n.archived) === viewingArchived)
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .filter((n) => !q || (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q));
 
@@ -343,7 +603,7 @@
           .map((n) => {
             const snippet = String(n.content || '').replace(/\n\s*\n+/g, '\n').trim().slice(0, 140) || 'Empty note…';
             const lines = String(n.content || '').split('\n').length;
-            return `
+            const inner = `
               <div class="item-card" data-open-note="${esc(n.id)}">
                 <div class="card-head">
                   <div class="card-title">${esc(n.title || 'Untitled Note')}</div>
@@ -356,12 +616,13 @@
                 </div>
               </div>
             `;
+            return wrapSwipeHtml(inner, { kind: 'note', id: n.id, archived: Boolean(n.archived) });
           })
           .join('')}</div>`
       : `<div class="empty-state">
            <div class="empty-ico">${ICONS.notes}</div>
-           <h3>${q ? 'No matching notes' : 'No notes yet'}</h3>
-           <p>${q ? 'Try a different search keyword.' : 'Tap + to create a plain text note, or scan a Desktop Glyph QR code to live sync.'}</p>
+           <h3>${q ? 'No matching notes' : viewingArchived ? 'No archived notes' : 'No notes yet'}</h3>
+           <p>${q ? 'Try a different search keyword.' : viewingArchived ? 'Swipe left on any note to archive it here.' : 'Tap + to create a plain text note, or scan a Desktop Glyph QR code to live sync.'}</p>
          </div>`;
 
     $('#main-surface').innerHTML = `
@@ -370,9 +631,12 @@
         <input type="search" id="notes-search-inp" placeholder="Search notes…" value="${esc(noteSearch)}">
         <button type="button" class="btn btn-sm" id="btn-import-txt">Import .txt</button>
       </div>
+      ${renderArchiveBarHtml('notes', archivedCount)}
       ${cardsHtml}
     `;
 
+    bindArchiveBar('notes', renderNotesList);
+    bindSwipeRows($('#main-surface'));
     $('#notes-search-inp').addEventListener('input', (e) => {
       noteSearch = e.target.value;
       renderNotesList();
@@ -381,7 +645,10 @@
     });
     $('#btn-import-txt').addEventListener('click', () => triggerImportFile('txt'));
     document.querySelectorAll('[data-open-note]').forEach((card) => {
-      card.addEventListener('click', () => openNote(card.dataset.openNote));
+      card.addEventListener('click', () => {
+        if (wasJustSwiped(card)) return;
+        openNote(card.dataset.openNote);
+      });
     });
   }
 
@@ -506,10 +773,13 @@
 
   /* ---------- TAB 2: TODO ---------- */
   function renderTodoTab() {
-    const total = state.todos.length;
-    const done = state.todos.filter((t) => t.done).length;
+    const archivedCount = state.todos.filter((t) => Boolean(t.archived)).length;
+    const viewingArchived = Boolean(showArchivedByTab.todo);
+    const pool = state.todos.filter((t) => Boolean(t.archived) === viewingArchived);
+    const total = pool.length;
+    const done = pool.filter((t) => t.done).length;
     const pct = total ? Math.round((done / total) * 100) : 0;
-    const visible = state.todos.filter((t) => {
+    const visible = pool.filter((t) => {
       if (todoFilter === 'active') return !t.done;
       if (todoFilter === 'done') return t.done;
       return true;
@@ -517,30 +787,34 @@
 
     const listHtml = visible.length
       ? `<div class="card-list">${visible
-          .map(
-            (t) => `
-          <div class="todo-item${t.done ? ' done' : ''}" data-todo-id="${esc(t.id)}">
-            <input type="checkbox" class="todo-check" data-todo-toggle="${esc(t.id)}"${t.done ? ' checked' : ''}>
-            <div class="todo-text">${esc(t.text)}</div>
-            <button type="button" class="prio-chip prio-${esc(t.priority || 'Medium')}" data-todo-prio="${esc(t.id)}" title="Tap to change priority">${esc(t.priority || 'Medium')}</button>
-            <button type="button" class="mini-del" data-todo-del="${esc(t.id)}" aria-label="Delete">×</button>
-          </div>`
-          )
+          .map((t) => {
+            const inner = `
+              <div class="todo-item${t.done ? ' done' : ''}" data-todo-id="${esc(t.id)}">
+                <input type="checkbox" class="todo-check" data-todo-toggle="${esc(t.id)}"${t.done ? ' checked' : ''}>
+                <div class="todo-text">${esc(t.text)}</div>
+                <button type="button" class="prio-chip prio-${esc(t.priority || 'Medium')}" data-todo-prio="${esc(t.id)}" title="Tap to change priority">${esc(t.priority || 'Medium')}</button>
+                <button type="button" class="mini-del" data-todo-del="${esc(t.id)}" aria-label="Delete">×</button>
+              </div>`;
+            return wrapSwipeHtml(inner, { kind: 'todo', id: t.id, archived: Boolean(t.archived), extraClass: 'swipe-todo' });
+          })
           .join('')}</div>`
       : `<div class="empty-state">
            <div class="empty-ico">${ICONS.todo}</div>
-           <h3>${todoFilter === 'done' ? 'No completed tasks yet' : 'All caught up!'}</h3>
-           <p>Add quick daily tasks above and check them off on the go.</p>
+           <h3>${viewingArchived ? 'No archived tasks' : todoFilter === 'done' ? 'No completed tasks yet' : 'All caught up!'}</h3>
+           <p>${viewingArchived ? 'Swipe left on any task to archive it here.' : 'Add quick daily tasks above and check them off on the go.'}</p>
          </div>`;
 
     $('#main-surface').innerHTML = `
+      ${!viewingArchived ? `
       <form class="todo-add-row" id="todo-add-form">
         <input type="text" id="todo-new-inp" placeholder="Add a quick task…" autocomplete="off">
         <button type="submit" class="btn btn-primary" style="height:44px">Add</button>
       </form>
+      ` : ''}
+      ${renderArchiveBarHtml('todo', archivedCount)}
       <div class="progress-card">
         <div class="progress-top">
-          <span>Daily Progress</span>
+          <span>${viewingArchived ? 'Archived Progress' : 'Daily Progress'}</span>
           <span>${done} / ${total} done (${pct}%)</span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
@@ -554,7 +828,10 @@
       ${listHtml}
     `;
 
-    $('#todo-add-form').addEventListener('submit', (e) => {
+    bindArchiveBar('todo', renderTodoTab);
+    bindSwipeRows($('#main-surface'));
+
+    $('#todo-add-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const inp = $('#todo-new-inp');
       const text = (inp.value || '').trim();
@@ -579,7 +856,7 @@
     });
 
     $('#btn-clear-done')?.addEventListener('click', () => {
-      state.todos = state.todos.filter((t) => !t.done);
+      state.todos = state.todos.filter((t) => Boolean(t.archived) !== viewingArchived || !t.done);
       persist();
       renderTodoTab();
       toast('Cleared completed tasks', 'info');
@@ -611,11 +888,7 @@
     });
 
     document.querySelectorAll('[data-todo-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.todos = state.todos.filter((t) => t.id !== btn.dataset.todoDel);
-        persist();
-        renderTodoTab();
-      });
+      btn.addEventListener('click', () => deleteItemWithUndo('todo', btn.dataset.todoDel));
     });
   }
 
@@ -633,45 +906,56 @@
   }
 
   function renderTrackerList() {
-    const list = [...state.trackers].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    if (!list.length) {
-      $('#main-surface').innerHTML = `
+    const archivedCount = state.trackers.filter((t) => Boolean(t.archived)).length;
+    const viewingArchived = Boolean(showArchivedByTab.tracker);
+    const list = [...state.trackers]
+      .filter((t) => Boolean(t.archived) === viewingArchived)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+    const bodyHtml = !list.length
+      ? `
         <div class="empty-state">
           <div class="empty-ico">${ICONS.tracker}</div>
-          <h3>No Trackers Yet</h3>
-          <p>Create a structured TODO Tracker or scan a QR code from Desktop Glyph to edit a Live Shared Tracker in real time.</p>
+          <h3>${viewingArchived ? 'No Archived Trackers' : 'No Trackers Yet'}</h3>
+          <p>${viewingArchived ? 'Swipe left on any tracker to archive it here.' : 'Create a structured TODO Tracker or scan a QR code from Desktop Glyph to edit a Live Shared Tracker in real time.'}</p>
+          ${!viewingArchived ? `
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
             <button type="button" class="btn btn-primary" id="btn-trk-create-empty">+ New Tracker</button>
             <button type="button" class="btn" id="btn-trk-join-empty">Scan / Join Shared</button>
           </div>
+          ` : ''}
         </div>
-      `;
-      $('#btn-trk-create-empty').addEventListener('click', createNewTracker);
-      $('#btn-trk-join-empty').addEventListener('click', openJoinSyncSheet);
-      return;
-    }
+      `
+      : `<div class="card-list">${list
+          .map((t) => {
+            const st = trackerStats(t.data);
+            const inner = `
+              <div class="item-card" data-open-trk="${esc(t.id)}">
+                <div class="card-head">
+                  <div class="card-title">${esc(t.data.title || 'TODO Tracker')}</div>
+                  ${t.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
+                </div>
+                <div class="progress-track" style="margin:4px 0"><div class="progress-fill" style="width:${st.pct}%"></div></div>
+                <div class="card-meta">
+                  <span>${st.sections} sections · ${st.done}/${st.total} done (${st.pct}%)</span>
+                  <span>${esc(formatRelTime(t.updatedAt))}</span>
+                </div>
+              </div>
+            `;
+            return wrapSwipeHtml(inner, { kind: 'tracker', id: t.id, archived: Boolean(t.archived) });
+          })
+          .join('')}</div>`;
 
-    $('#main-surface').innerHTML = `<div class="card-list">${list
-      .map((t) => {
-        const st = trackerStats(t.data);
-        return `
-          <div class="item-card" data-open-trk="${esc(t.id)}">
-            <div class="card-head">
-              <div class="card-title">${esc(t.data.title || 'TODO Tracker')}</div>
-              ${t.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
-            </div>
-            <div class="progress-track" style="margin:4px 0"><div class="progress-fill" style="width:${st.pct}%"></div></div>
-            <div class="card-meta">
-              <span>${st.sections} sections · ${st.done}/${st.total} done (${st.pct}%)</span>
-              <span>${esc(formatRelTime(t.updatedAt))}</span>
-            </div>
-          </div>
-        `;
-      })
-      .join('')}</div>`;
-
+    $('#main-surface').innerHTML = `${renderArchiveBarHtml('tracker', archivedCount)}${bodyHtml}`;
+    bindArchiveBar('tracker', renderTrackerList);
+    bindSwipeRows($('#main-surface'));
+    $('#btn-trk-create-empty')?.addEventListener('click', createNewTracker);
+    $('#btn-trk-join-empty')?.addEventListener('click', openJoinSyncSheet);
     document.querySelectorAll('[data-open-trk]').forEach((el) => {
-      el.addEventListener('click', () => openTracker(el.dataset.openTrk));
+      el.addEventListener('click', () => {
+        if (wasJustSwiped(el)) return;
+        openTracker(el.dataset.openTrk);
+      });
     });
   }
 
@@ -897,33 +1181,42 @@
 
   /* ---------- TAB 4: STICKY NOTES ---------- */
   function renderStickiesTab() {
-    const list = [...state.stickies].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    if (!list.length) {
-      $('#main-surface').innerHTML = `
+    const archivedCount = state.stickies.filter((s) => Boolean(s.archived)).length;
+    const viewingArchived = Boolean(showArchivedByTab.stickies);
+    const list = [...state.stickies]
+      .filter((s) => Boolean(s.archived) === viewingArchived)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+    const bodyHtml = !list.length
+      ? `
         <div class="empty-state">
           <div class="empty-ico">${ICONS.stickies}</div>
-          <h3>No Sticky Notes Yet</h3>
-          <p>Tap + to jot down quick reminders, snippets, or phone numbers.</p>
+          <h3>${viewingArchived ? 'No Archived Stickies' : 'No Sticky Notes Yet'}</h3>
+          <p>${viewingArchived ? 'Swipe left on any sticky note to archive it here.' : 'Tap + to jot down quick reminders, snippets, or phone numbers.'}</p>
         </div>
-      `;
-      return;
-    }
+      `
+      : `<div class="sticky-grid">${list
+          .map((s) => {
+            const inner = `
+              <div class="sticky-card" style="--sticky-accent:${esc(s.color || '#7c6bff')}" data-edit-sticky="${esc(s.id)}">
+                <div class="sticky-title">${esc(s.title || 'Sticky Note')}</div>
+                <div class="sticky-body">${esc(s.content || 'Tap to edit…')}</div>
+                <div class="sticky-foot">
+                  <span>${esc(formatRelTime(s.updatedAt))}</span>
+                </div>
+              </div>`;
+            return wrapSwipeHtml(inner, { kind: 'sticky', id: s.id, archived: Boolean(s.archived), extraClass: 'swipe-sticky' });
+          })
+          .join('')}</div>`;
 
-    $('#main-surface').innerHTML = `<div class="sticky-grid">${list
-      .map(
-        (s) => `
-      <div class="sticky-card" style="--sticky-accent:${esc(s.color || '#7c6bff')}" data-edit-sticky="${esc(s.id)}">
-        <div class="sticky-title">${esc(s.title || 'Sticky Note')}</div>
-        <div class="sticky-body">${esc(s.content || 'Tap to edit…')}</div>
-        <div class="sticky-foot">
-          <span>${esc(formatRelTime(s.updatedAt))}</span>
-        </div>
-      </div>`
-      )
-      .join('')}</div>`;
-
+    $('#main-surface').innerHTML = `${renderArchiveBarHtml('stickies', archivedCount)}${bodyHtml}`;
+    bindArchiveBar('stickies', renderStickiesTab);
+    bindSwipeRows($('#main-surface'));
     document.querySelectorAll('[data-edit-sticky]').forEach((el) => {
-      el.addEventListener('click', () => openStickyEditor(el.dataset.editSticky));
+      el.addEventListener('click', () => {
+        if (wasJustSwiped(el)) return;
+        openStickyEditor(el.dataset.editSticky);
+      });
     });
   }
 
@@ -1035,7 +1328,11 @@
           <div style="font-size:13px;color:var(--live);font-weight:700;margin-bottom:8px">
             ● Live Sync Active (AES-256-GCM Encrypted)
           </div>
-          ${qrHtml ? `<div class="qr-center"><div class="qr-frame" id="mob-qr-frame">${qrHtml}</div><div style="font-size:12px;color:var(--fg-muted)">Scan from another phone or paste on Desktop Glyph</div></div>` : ''}
+          ${qrHtml ? `<div class="qr-center">
+            <div class="qr-frame" id="mob-qr-frame" title="Tap for large scannable QR">${qrHtml}</div>
+            <button type="button" class="btn btn-sm" id="mob-big-qr-btn">${ICONS.expand}<span>View Large QR</span></button>
+            <div style="font-size:12px;color:var(--fg-muted)">Tap QR to enlarge for easy scanning</div>
+          </div>` : ''}
           <div class="field-group">
             <label>Share Code</label>
             <textarea class="text-area" id="mob-share-code" rows="3" readonly>${esc(item.syncShareCode)}</textarea>
@@ -1053,6 +1350,10 @@
           <button type="button" class="btn btn-primary" id="mob-start-sync" style="width:100%">Start Live Sync &amp; Generate QR</button>
         `,
       onBind(body, close) {
+        const openBig = () => openLargeQrLightbox(item.syncShareCode, isFile ? (item.title || 'Shared Note') : (item.data && item.data.title) || 'Shared Tracker');
+        body.querySelector('#mob-qr-frame')?.addEventListener('click', openBig);
+        body.querySelector('#mob-big-qr-btn')?.addEventListener('click', openBig);
+
         body.querySelector('#mob-copy-code')?.addEventListener('click', async () => {
           await copyText(item.syncShareCode);
           toast('Share Code copied!', 'success');
@@ -1274,12 +1575,11 @@
         <div class="setting-row">
           <div>
             <div class="setting-name">Theme</div>
-            <div class="setting-sub">Matches Desktop Glyph themes</div>
+            <div class="setting-sub">Dark or Light appearance</div>
           </div>
           <div class="seg-group" id="set-theme-seg">
-            <button type="button" data-th="dark" class="${state.settings.theme === 'dark' ? 'active' : ''}">Dark</button>
+            <button type="button" data-th="dark" class="${state.settings.theme !== 'light' ? 'active' : ''}">Dark</button>
             <button type="button" data-th="light" class="${state.settings.theme === 'light' ? 'active' : ''}">Light</button>
-            <button type="button" data-th="cobalt" class="${state.settings.theme === 'cobalt' ? 'active' : ''}">Cobalt</button>
           </div>
         </div>
 
@@ -1571,6 +1871,7 @@
         else syncClient.pauseForBackground();
       });
       CapApp.addListener('backButton', () => {
+        if ($('#qr-lightbox')) { closeLargeQrLightbox(); return; }
         if ($('#sheet-backdrop')) { closeSheet(); return; }
         if (goBack()) return;
         CapApp.exitApp();
@@ -1588,6 +1889,10 @@
     openStickyEditor,
     openJoinSyncSheet,
     openSettingsSheet,
+    openLargeQrLightbox,
+    closeLargeQrLightbox,
+    deleteItemWithUndo,
+    toggleArchiveItemWithUndo,
     joinByCode,
     goBack,
     syncClient,
