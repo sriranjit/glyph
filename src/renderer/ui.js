@@ -50,8 +50,8 @@
     pop.className = 'popover' + (extraClass ? ' ' + extraClass : '');
     pop.innerHTML = html;
     pop.addEventListener('mousedown', (e) => {
-      // Keep editor text selection alive unless clicking an actual input
-      if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+      // Keep editor text selection alive unless clicking an interactive form control or its label
+      if (!e.target.closest('input, select, textarea, label')) {
         e.preventDefault();
       }
       e.stopPropagation();
@@ -324,36 +324,112 @@
     '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#38bdf8', '#34d399'
   ];
 
+  function normalizeToHexColor(colorStr, fallback = '#7c6eff') {
+    const raw = String(colorStr || '').trim();
+    if (!raw) return fallback;
+    if (/^#[0-9a-f]{6}$/i.test(raw)) return raw.toLowerCase();
+    const shortM = raw.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+    if (shortM) {
+      return `#${shortM[1]}${shortM[1]}${shortM[2]}${shortM[2]}${shortM[3]}${shortM[3]}`.toLowerCase();
+    }
+    const rgbM = raw.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+    if (rgbM) {
+      const hex = [rgbM[1], rgbM[2], rgbM[3]]
+        .map((n) => Math.max(0, Math.min(255, Number(n) || 0)).toString(16).padStart(2, '0'))
+        .join('');
+      return '#' + hex;
+    }
+    return fallback;
+  }
+
   function openColorPopover(anchorEl, opts) {
     const { title, swatches, currentColor, resetLabel, onPick, onReset } = opts;
+    const activeHex = currentColor ? normalizeToHexColor(currentColor, '') : '';
+    const pickerHex = activeHex || '#7c6eff';
     const grid = swatches
-      .map((c) => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" title="${c}"></button>`)
+      .map((c) => {
+        const isActive = activeHex && c.toLowerCase() === activeHex;
+        return `<button type="button" class="swatch${isActive ? ' active' : ''}" data-color="${c}" style="background:${c}" title="${c}" aria-pressed="${isActive ? 'true' : 'false'}"></button>`;
+      })
       .join('');
     const html = `
       <div class="popover-title">${esc(title)}</div>
       <div class="swatch-grid">${grid}</div>
-      <div class="popover-row">
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-secondary);cursor:pointer">
-          <input type="color" id="pop-custom-color" value="${currentColor || '#7c6eff'}">
+      <div class="popover-row pop-custom-row">
+        <label class="pop-custom-label" title="Choose Custom Color">
+          <input type="color" id="pop-custom-color" value="${pickerHex}">
           <span>Custom</span>
         </label>
-        <button type="button" class="btn-secondary" id="pop-reset-color" style="height:26px;padding:0 10px;font-size:11.5px">${esc(resetLabel || 'Reset')}</button>
+        <input type="text" id="pop-hex-input" class="pop-hex-input" value="${pickerHex}" maxlength="7" spellcheck="false" aria-label="Custom Hex Color">
+        <button type="button" class="btn-primary util-mini-btn" id="pop-apply-custom" title="Apply Custom Color">Apply</button>
+      </div>
+      <div class="popover-row pop-reset-row">
+        <button type="button" class="btn-secondary" id="pop-reset-color" style="width:100%;height:26px;padding:0 10px;font-size:11.5px">${esc(resetLabel || 'Reset')}</button>
       </div>
     `;
     openPopover(anchorEl, html, (pop, close) => {
-      pop.querySelectorAll('.swatch').forEach((btn) => {
+      const swatchesEls = [...pop.querySelectorAll('.swatch')];
+      const syncActiveSwatch = (hex) => {
+        const norm = String(hex || '').toLowerCase();
+        swatchesEls.forEach((b) => {
+          const on = norm && b.dataset.color.toLowerCase() === norm;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      };
+
+      swatchesEls.forEach((btn) => {
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
         btn.addEventListener('click', () => {
           onPick(btn.dataset.color);
           close();
         });
       });
+
       const picker = pop.querySelector('#pop-custom-color');
-      picker.addEventListener('input', (e) => onPick(e.target.value));
+      const hexInput = pop.querySelector('#pop-hex-input');
+      const applyBtn = pop.querySelector('#pop-apply-custom');
+      const resetBtn = pop.querySelector('#pop-reset-color');
+
+      // IMPORTANT: Do NOT call onPick() during live `input` on <input type="color">, because onPick()
+      // focuses the Rich Text editor which steals focus from and prematurely closes the native color dialog!
+      picker.addEventListener('input', (e) => {
+        const val = normalizeToHexColor(e.target.value, pickerHex);
+        hexInput.value = val;
+        syncActiveSwatch(val);
+      });
       picker.addEventListener('change', (e) => {
-        onPick(e.target.value);
+        const val = normalizeToHexColor(e.target.value, pickerHex);
+        hexInput.value = val;
+        onPick(val);
         close();
       });
-      pop.querySelector('#pop-reset-color').addEventListener('click', () => {
+
+      hexInput.addEventListener('input', () => {
+        const norm = normalizeToHexColor(hexInput.value, '');
+        if (norm) {
+          picker.value = norm;
+          syncActiveSwatch(norm);
+        }
+      });
+      hexInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const val = normalizeToHexColor(hexInput.value, picker.value);
+          onPick(val);
+          close();
+        }
+      });
+
+      applyBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      applyBtn.addEventListener('click', () => {
+        const val = normalizeToHexColor(hexInput.value, picker.value);
+        onPick(val);
+        close();
+      });
+
+      resetBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      resetBtn.addEventListener('click', () => {
         onReset();
         close();
       });
@@ -777,6 +853,13 @@
               </span>
             </label>
             <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">BETA Template</div><div class="setting-desc">Show BETA Template in the Glyph menu (below New TODO Tracker) to generate Rich Text BETA notes from git logs (off by default)</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-beta-template" ${state.betaTemplate ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
               <div><div class="setting-label">Auto-close Brackets &amp; Quotes</div><div class="setting-desc">Automatically close (), [], {}, &quot;&quot;, '' and wrap selections</div></div>
               <span class="toggle-switch">
                 <input type="checkbox" id="set-ac" ${state.autoClose ? 'checked' : ''}>
@@ -955,6 +1038,7 @@
         el.querySelector('#set-ln').addEventListener('change', (e) => callbacks.setLineNumbers(e.target.checked));
         el.querySelector('#set-folding')?.addEventListener('change', (e) => callbacks.setCodeFolding && callbacks.setCodeFolding(e.target.checked));
         el.querySelector('#set-whitespace')?.addEventListener('change', (e) => callbacks.setShowWhitespace && callbacks.setShowWhitespace(e.target.checked));
+        el.querySelector('#set-beta-template')?.addEventListener('change', (e) => callbacks.setBetaTemplate && callbacks.setBetaTemplate(e.target.checked));
         el.querySelector('#set-spell').addEventListener('change', (e) => callbacks.setSpellCheck && callbacks.setSpellCheck(e.target.checked));
         const acSubWrap = el.querySelector('#set-ac-subs');
         el.querySelector('#set-autosuggest')?.addEventListener('change', (e) => {

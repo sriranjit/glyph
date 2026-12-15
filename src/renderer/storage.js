@@ -38,6 +38,8 @@
       multiWordSelect: Boolean(state.multiWordSelect),
       codeFolding: state.codeFolding !== false,
       showWhitespace: Boolean(state.showWhitespace),
+      betaTemplate: Boolean(state.betaTemplate),
+      betaTemplateConfig: state.betaTemplateConfig || null,
       autoCheckUpdates: state.autoCheckUpdates !== false,
       updateRepoOverride: state.updateRepoOverride || null,
       autoClose: state.autoClose,

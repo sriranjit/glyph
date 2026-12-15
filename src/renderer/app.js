@@ -39,6 +39,8 @@
     multiWordSelect: false,
     codeFolding: true,
     showWhitespace: false,
+    betaTemplate: false,
+    betaTemplateConfig: null,
     splitTabId: null,
     csvView: 'source', // source | table
     autoCheckUpdates: true,
@@ -436,6 +438,61 @@
     });
   }
 
+  function setBetaTemplate(on) {
+    S.betaTemplate = Boolean(on);
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast(`BETA Template ${S.betaTemplate ? 'enabled' : 'disabled'}`, 'info');
+  }
+
+  function getBetaTemplateConfig() {
+    if (Glyph.BetaTemplate && typeof Glyph.BetaTemplate.normalizeConfig === 'function') {
+      return Glyph.BetaTemplate.normalizeConfig(S.betaTemplateConfig);
+    }
+    return S.betaTemplateConfig || {};
+  }
+
+  function setBetaTemplateConfig(cfg) {
+    S.betaTemplateConfig =
+      Glyph.BetaTemplate && typeof Glyph.BetaTemplate.normalizeConfig === 'function'
+        ? Glyph.BetaTemplate.normalizeConfig(cfg)
+        : cfg;
+    Glyph.Storage.scheduleMeta(S);
+  }
+
+  function openBetaTemplateSettings(onSavedCb) {
+    if (!Glyph.BetaTemplate || typeof Glyph.BetaTemplate.openSettingsModal !== 'function') return;
+    Glyph.BetaTemplate.openSettingsModal(getBetaTemplateConfig(), (savedCfg) => {
+      setBetaTemplateConfig(savedCfg);
+      Glyph.UI.toast('BETA Template settings saved', 'success');
+      if (typeof onSavedCb === 'function') onSavedCb(savedCfg);
+    });
+  }
+
+  function openBetaTemplate() {
+    if (!Glyph.BetaTemplate || typeof Glyph.BetaTemplate.openModal !== 'function') return;
+    Glyph.BetaTemplate.openModal(
+      ({ html, parsed }) => {
+        const existingCount = S.tabs.filter((t) => /^BETA Notes/i.test(t.name || '')).length;
+        const tabName = existingCount ? `BETA Notes (${existingCount + 1})` : 'BETA Notes';
+        createTab({
+          name: tabName,
+          type: 'text',
+          content: html,
+          saved: false
+        });
+        const stats = (parsed && parsed.stats) || { repoCount: 0, commitCount: 0 };
+        Glyph.UI.toast(
+          `Generated BETA notes (${stats.repoCount} repo${stats.repoCount === 1 ? '' : 's'}, ${stats.commitCount} item${stats.commitCount === 1 ? '' : 's'})`,
+          'success'
+        );
+      },
+      {
+        getConfig: getBetaTemplateConfig,
+        onOpenSettings: (cb) => openBetaTemplateSettings(cb)
+      }
+    );
+  }
+
   function captureCurrentTabCursor() {
     const t = curTab();
     if (!t) return;
@@ -508,6 +565,7 @@
     Glyph.Storage.deleteDraft(tab.id);
     Glyph.CodeEditor.clearTabHistory(tab.id);
     Glyph.Tracker.clearTabHistory(tab.id);
+    Glyph.RichEditor.clearHistoryForTab(tab.id);
 
     if (S.splitTabId === id) {
       S.splitTabId = null;
@@ -1238,6 +1296,7 @@
       els.rt.innerHTML = t.content || '';
       Glyph.RichEditor.upgradeDom(els.rt);
       Glyph.RichEditor.normalizeDefaultColors(els.rt);
+      Glyph.RichEditor.setActiveTab(t.id);
       els.rt.scrollTop = t.scrollTop || 0;
     } else if (t.type === 'tracker') {
       t.content = Glyph.Tracker.loadTab(t.id, t.content, t.name);
@@ -1324,6 +1383,9 @@
       updateWindowTitle();
     }
 
+    if (t.type === 'text') {
+      Glyph.RichEditor.commitHistorySnapshot(false, 'typing');
+    }
     const findState = Glyph.Find.getState();
     if (t.type === 'md' && currentMdView() !== 'source') {
       scheduleMarkdownPreview(t.content);
@@ -2129,7 +2191,7 @@
               if (global.api && global.api.editAction) global.api.editAction('undo');
               else document.execCommand('undo');
             } else if (isTracker()) Glyph.Tracker.undo();
-            else if (isRich()) { focusEditor(); document.execCommand('undo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
+            else if (isRich()) Glyph.RichEditor.undo();
             else Glyph.CodeEditor.undo();
             return;
           }
@@ -2139,7 +2201,7 @@
               if (global.api && global.api.editAction) global.api.editAction('redo');
               else document.execCommand('redo');
             } else if (isTracker()) Glyph.Tracker.redo();
-            else if (isRich()) { focusEditor(); document.execCommand('redo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
+            else if (isRich()) Glyph.RichEditor.redo();
             else Glyph.CodeEditor.redo();
             return;
           }
@@ -2294,15 +2356,19 @@
             s.addRange(range);
             Glyph.RichEditor.exec('insertText', refined);
           } else {
+            Glyph.RichEditor.snapshotBeforeMutation();
             els.rt.innerHTML = Glyph.RichEditor.plainTextToHtml(refined);
+            Glyph.RichEditor.commitHistorySnapshot(true, 'cmd');
             handleContentEdited();
           }
           Glyph.UI.toast('Refined text applied', 'success');
         },
         onInsertBelow(refined) {
+          Glyph.RichEditor.snapshotBeforeMutation();
           const div = document.createElement('div');
           div.innerHTML = '<br>' + Glyph.RichEditor.plainTextToHtml(refined);
           els.rt.appendChild(div);
+          Glyph.RichEditor.commitHistorySnapshot(true, 'cmd');
           handleContentEdited();
           Glyph.UI.toast('Refined text inserted below', 'success');
         }
@@ -2496,8 +2562,8 @@
   /* ---------- Formatting Toolbar Actions ---------- */
   function syncRichToolbarButtons(fstate) {
     if (!isRich()) {
-      [els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnUl, els.btnOl, els.btnCheck].forEach((b) =>
-        b.classList.remove('active')
+      [els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnUl, els.btnOl, els.btnCheck, els.btnColor, els.btnHighlight].forEach((b) =>
+        b && b.classList.remove('active')
       );
       return;
     }
@@ -2508,6 +2574,17 @@
     els.btnUl.classList.toggle('active', Boolean(fstate.ul));
     els.btnOl.classList.toggle('active', Boolean(fstate.ol));
     els.btnCheck.classList.toggle('active', Boolean(fstate.check));
+
+    if (typeof fstate.textColor === 'string') {
+      lastTextColor = fstate.textColor;
+      els.colorBar.style.background = fstate.textColor || 'var(--fg-editor)';
+      els.btnColor.classList.toggle('active', Boolean(fstate.textColor));
+    }
+    if (typeof fstate.highlightColor === 'string') {
+      lastHighlightColor = fstate.highlightColor;
+      els.hlBar.style.background = fstate.highlightColor || '#facc15';
+      els.btnHighlight.classList.toggle('active', Boolean(fstate.highlightColor));
+    }
   }
 
   function applyBold() {
@@ -3211,6 +3288,10 @@
     const cmds = [
       { category: 'File', label: 'New Tab', shortcut: scLabel('file.newTab'), run: () => createTab() },
       { category: 'File', label: 'New TODO Tracker Tab', keywords: 'tracker todo board table tasks', run: () => createTrackerTab() },
+      ...(S.betaTemplate ? [
+        { category: 'File', label: 'BETA Template…', keywords: 'beta template release notes git log rich text', run: openBetaTemplate },
+        { category: 'File', label: 'BETA Template Settings…', keywords: 'beta template settings colors name mapper', run: () => openBetaTemplateSettings() }
+      ] : []),
       { category: 'File', label: 'Open File(s)…', shortcut: scLabel('file.open'), run: openFilesDialog },
       { category: 'File', label: 'Save', shortcut: scLabel('file.save'), run: () => saveTab() },
       { category: 'File', label: 'Save As…', shortcut: scLabel('file.saveAs'), run: () => saveTabAs() },
@@ -3644,6 +3725,7 @@
       setLineNumbers,
       setCodeFolding,
       setShowWhitespace,
+      setBetaTemplate,
       setSpellCheck,
       setAutoSuggest,
       setAutoFindOnSelect,
@@ -3724,6 +3806,17 @@
         <span>New TODO Tracker</span>
         <span class="shortcut">TRK</span>
       </button>
+      ${S.betaTemplate ? `
+      <div class="popover-menu-split">
+        <button type="button" class="popover-menu-item popover-menu-split-main" data-brand-act="betaTemplate">
+          <span>BETA Template</span>
+          <span class="shortcut">BETA</span>
+        </button>
+        <button type="button" class="popover-menu-split-gear" data-brand-act="betaTemplateSettings" title="BETA Template Settings" aria-label="BETA Template Settings">
+          ${Glyph.Icons.settings}
+        </button>
+      </div>
+      ` : ''}
     `;
 
     const pop = Glyph.UI.openPopover(
@@ -3747,6 +3840,8 @@
           close();
           if (kind === 'open') openFilesDialog();
           else if (kind === 'newTracker') createTrackerTab();
+          else if (kind === 'betaTemplate') openBetaTemplate();
+          else if (kind === 'betaTemplateSettings') openBetaTemplateSettings();
           else if (kind === 'clear') {
             S.recentFiles = [];
             renderSidebar();
@@ -3963,17 +4058,28 @@
       syncResponsiveToolbar();
     });
 
+    // Keep Rich Text selection intact when clicking formatting / color / font / undo / redo toolbar buttons
+    if (els.toolbar) {
+      els.toolbar.addEventListener('mousedown', (e) => {
+        if (!isRich()) return;
+        const btn = e.target && e.target.closest && e.target.closest('button');
+        if (btn) {
+          e.preventDefault();
+        }
+      });
+    }
+
     els.btnOpen.addEventListener('click', openFilesDialog);
     els.btnSave.addEventListener('click', () => saveTab());
     els.btnSaveAs.addEventListener('click', () => saveTabAs());
     els.btnUndo.addEventListener('click', () => {
       if (isTracker()) Glyph.Tracker.undo();
-      else if (isRich()) { focusEditor(); document.execCommand('undo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
+      else if (isRich()) Glyph.RichEditor.undo();
       else Glyph.CodeEditor.undo();
     });
     els.btnRedo.addEventListener('click', () => {
       if (isTracker()) Glyph.Tracker.redo();
-      else if (isRich()) { focusEditor(); document.execCommand('redo'); requestAnimationFrame(() => Glyph.RichEditor.scrollCaretIntoView()); }
+      else if (isRich()) Glyph.RichEditor.redo();
       else Glyph.CodeEditor.redo();
     });
     els.selType.addEventListener('change', (e) => changeTabType(e.target.value));
@@ -4042,10 +4148,15 @@
     els.btnClearFmt.addEventListener('click', () => Glyph.RichEditor.clearFormatting());
 
     els.btnColor.addEventListener('click', () => {
+      const activeCol = isRich() ? Glyph.RichEditor.getFormatState().textColor : lastTextColor;
+      if (isRich()) {
+        lastTextColor = activeCol || '';
+        els.colorBar.style.background = activeCol || 'var(--fg-editor)';
+      }
       Glyph.UI.openColorPopover(els.btnColor, {
         title: isRich() ? 'Text Color' : isMd() ? 'Text Color (Selection or Editor)' : 'Editor Text Color',
         swatches: Glyph.UI.TEXT_SWATCHES,
-        currentColor: lastTextColor || '#8b7bff',
+        currentColor: activeCol || '',
         resetLabel: 'Default (Auto)',
         onPick: (c) => applyTextColor(c),
         onReset: () => applyTextColor('')
@@ -4053,10 +4164,15 @@
     });
 
     els.btnHighlight.addEventListener('click', () => {
+      const activeHl = isRich() ? Glyph.RichEditor.getFormatState().highlightColor : lastHighlightColor;
+      if (isRich()) {
+        lastHighlightColor = activeHl || '';
+        els.hlBar.style.background = activeHl || '#facc15';
+      }
       Glyph.UI.openColorPopover(els.btnHighlight, {
         title: 'Highlight Color',
         swatches: Glyph.UI.HIGHLIGHT_SWATCHES,
-        currentColor: lastHighlightColor,
+        currentColor: activeHl || '',
         resetLabel: 'No Highlight',
         onPick: (c) => applyHighlightColor(c),
         onReset: () => applyHighlightColor('')
@@ -4618,6 +4734,25 @@
         return;
       }
 
+      // Rich Text Undo / Redo even when focus is on toolbar/chrome (not inside modal/find/input)
+      if (!e.defaultPrevented && isRich() && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        const inAuxOrInput = Boolean(
+          e.target && e.target.closest && e.target.closest('.modal-backdrop, .find-widget, .sidebar, .popover, input, textarea')
+        );
+        if (!inAuxOrInput) {
+          const lk = e.key.toLowerCase();
+          if (lk === 'z' && !e.shiftKey) {
+            e.preventDefault();
+            Glyph.RichEditor.undo();
+            return;
+          } else if (lk === 'y' || (lk === 'z' && e.shiftKey)) {
+            e.preventDefault();
+            Glyph.RichEditor.redo();
+            return;
+          }
+        }
+      }
+
       // Tracker Undo / Redo when focus is outside a text input (e.g. after deleting/moving a row or section)
       if (isTracker() && (e.ctrlKey || e.metaKey) && !e.altKey) {
         const inTextInput = e.target && e.target.matches && e.target.matches('input:not([type="checkbox"]), textarea');
@@ -5014,6 +5149,11 @@
     setMultiWordSelect,
     setCodeFolding,
     setShowWhitespace,
+    setBetaTemplate,
+    getBetaTemplateConfig,
+    setBetaTemplateConfig,
+    openBetaTemplate,
+    openBetaTemplateSettings,
     toggleReadOnlyTab,
     openTabToSide,
     closeSplitPane,
