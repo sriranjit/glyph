@@ -228,6 +228,16 @@
         <!-- Markdown Preview Pane -->
         <div id="pv" class="hide"></div>
 
+        <!-- HTML Live Preview Pane (Sandboxed iframe) -->
+        <div id="html-pv" class="html-pv hide">
+          <div class="html-pv-bar">
+            <span class="html-pv-title" id="html-pv-title">HTML Preview</span>
+            <span class="tb-spacer"></span>
+            <button type="button" class="html-pv-btn" id="btn-html-refresh" title="Reload HTML Preview">Reload</button>
+          </div>
+          <iframe id="html-pv-frame" class="html-pv-frame" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer" title="HTML Preview"></iframe>
+        </div>
+
         <!-- Side-by-Side Second Tab Split Editor Pane -->
         <div id="split-pane" class="split-pane hide">
           <div class="split-pane-head">

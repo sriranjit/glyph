@@ -21,6 +21,7 @@
       customSyntax: state.customSyntax || {},
       customShortcuts: state.customShortcuts || {},
       view: state.view,
+      htmlView: state.htmlView || 'split',
       splitRatio: state.splitRatio,
       font: state.font,
       richFont: state.richFont,

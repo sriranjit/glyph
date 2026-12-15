@@ -22,6 +22,7 @@
     customSyntax: {},
     customShortcuts: {},
     view: 'split', // source | split | preview
+    htmlView: 'split', // source | split | preview
     splitRatio: 0.5,
     font: 'JetBrains Mono',
     richFont: 'Inter',
@@ -66,6 +67,8 @@
   // Performance timers (prevent typing lags on large documents)
   let mdRenderRaf = 0;
   let mdRenderTimer = 0;
+  let htmlRenderTimer = 0;
+  let lastHtmlRenderKey = '';
   let findRecomputeTimer = 0;
   let statsTimer = 0;
   let outlineTimer = 0;
@@ -164,6 +167,10 @@
       csvView: $('#csv-view'),
       splitHandle: $('#split-handle'),
       pv: $('#pv'),
+      htmlPv: $('#html-pv'),
+      htmlPvTitle: $('#html-pv-title'),
+      htmlPvFrame: $('#html-pv-frame'),
+      btnHtmlRefresh: $('#btn-html-refresh'),
       splitPane: $('#split-pane'),
       splitTabSelect: $('#split-tab-select'),
       splitRoBadge: $('#split-ro-badge'),
@@ -232,13 +239,26 @@
     return Boolean(t && t.type === 'md');
   }
 
+  function isHtml() {
+    const t = curTab();
+    return Boolean(t && t.type === 'html');
+  }
+
+  function isPreviewableTab(t = curTab()) {
+    return Boolean(t && (t.type === 'md' || t.type === 'html'));
+  }
+
   function isTracker() {
     const t = curTab();
     return Boolean(t && t.type === 'tracker');
   }
 
-  function currentMdView() {
-    const t = curTab();
+  function currentMdView(tab = curTab()) {
+    const t = tab;
+    if (t && t.type === 'html') {
+      if (t.view) return t.view;
+      return /\.xml$/i.test(t.name || '') ? 'source' : (S.htmlView || 'split');
+    }
     return (t && t.view) || S.view || 'split';
   }
 
@@ -364,6 +384,9 @@
     if (isMd() && els.pv && !els.pv.classList.contains('hide') && els.pv.querySelector('.md-mermaid-wrap')) {
       const t = curTab();
       if (t) Glyph.Markdown.renderToElement(t.content, els.pv);
+    } else if (isHtml() && els.htmlPv && !els.htmlPv.classList.contains('hide')) {
+      const t = curTab();
+      if (t && !(t.content || '').trim()) renderHtmlPreview(t.content, t.id, false);
     }
   }
 
@@ -1098,9 +1121,11 @@
     if (!t) return;
     const rich = t.type === 'text';
     const md = t.type === 'md';
+    const html = t.type === 'html';
+    const previewable = md || html;
     const tracker = t.type === 'tracker';
     const isCode = !rich && !tracker;
-    const view = currentMdView();
+    const view = currentMdView(t);
 
     els.selType.value = t.type;
     const langInfo = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
@@ -1147,7 +1172,8 @@
       });
     }
 
-    els.segMd.classList.toggle('hide', !md);
+    els.segMd.classList.toggle('hide', !previewable);
+    els.segMd.setAttribute('aria-label', html ? 'HTML view mode' : 'Markdown view mode');
     els.segMd.querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.view === view);
     });
@@ -1170,27 +1196,31 @@
     const splitTab = S.splitTabId ? S.tabs.find((x) => x.id === S.splitTabId && x.id !== t.id) : null;
     if (S.splitTabId && !splitTab) S.splitTabId = null;
 
-    const hideEditor = md && view === 'preview';
-    const showPreview = md && view !== 'source' && !splitTab;
-    const showMdSplit = md && view === 'split' && !splitTab;
+    const hideEditor = previewable && view === 'preview';
+    const showMdPreview = md && view !== 'source' && !splitTab;
+    const showHtmlPreview = html && view !== 'source' && !splitTab;
+    const showPreviewSplit = (showMdPreview || showHtmlPreview) && view === 'split';
     const showSideSplit = Boolean(splitTab) && !hideEditor;
 
     els.editorPane.classList.toggle('hide', hideEditor);
-    els.splitHandle.classList.toggle('hide', !(showMdSplit || showSideSplit));
-    els.pv.classList.toggle('hide', !showPreview);
+    els.splitHandle.classList.toggle('hide', !(showPreviewSplit || showSideSplit));
+    els.pv.classList.toggle('hide', !showMdPreview);
+    if (els.htmlPv) els.htmlPv.classList.toggle('hide', !showHtmlPreview);
     if (els.splitPane) {
       els.splitPane.classList.toggle('hide', !showSideSplit);
       if (showSideSplit) renderSplitPane(splitTab);
     }
 
-    if (showMdSplit || showSideSplit) {
+    if (showPreviewSplit || showSideSplit) {
       const pct = Math.max(20, Math.min(80, Math.round((S.splitRatio || 0.5) * 100)));
       els.editorPane.style.flex = `0 0 ${pct}%`;
       els.pv.style.flex = '1 1 0';
+      if (els.htmlPv) els.htmlPv.style.flex = '1 1 0';
       if (els.splitPane) els.splitPane.style.flex = '1 1 0';
     } else {
       els.editorPane.style.flex = '1 1 0';
       els.pv.style.flex = '1 1 0';
+      if (els.htmlPv) els.htmlPv.style.flex = '1 1 0';
     }
 
     els.editorWrap.classList.toggle('rich-mode', rich);
@@ -1220,8 +1250,10 @@
     if (isCode && !csvTableMode) {
       Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, true, findState.scope);
     }
-    if (md && showPreview) {
+    if (md && showMdPreview) {
       Glyph.Markdown.renderToElement(t.content, els.pv);
+    } else if (html && showHtmlPreview) {
+      renderHtmlPreview(t.content, t.id, false);
     }
     requestAnimationFrame(syncResponsiveToolbar);
   }
@@ -1360,7 +1392,7 @@
     } else if (t.type === 'tracker') {
       const inp = els.trk.querySelector('.trk-cell-input, #trk-title-input');
       if (inp) inp.focus();
-    } else if (!(t.type === 'md' && currentMdView() === 'preview')) {
+    } else if (!(isPreviewableTab(t) && currentMdView(t) === 'preview')) {
       els.ed.focus();
     }
   }
@@ -1790,6 +1822,48 @@
     }
   }
 
+  function renderHtmlPreview(content, tabId = S.activeId, force = false) {
+    if (!els.htmlPvFrame) return;
+    const raw = String(content || '');
+    const trimmed = raw.trim();
+    const themeTag = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+    const renderKey = `${tabId || ''}::${trimmed ? 'doc' : themeTag}::${raw}`;
+    if (!force && renderKey === lastHtmlRenderKey) return;
+    lastHtmlRenderKey = renderKey;
+
+    if (!trimmed) {
+      if (els.htmlPvTitle) els.htmlPvTitle.textContent = 'HTML Preview';
+      const isDark = themeTag !== 'light';
+      els.htmlPvFrame.srcdoc =
+        `<!DOCTYPE html><html><head><meta charset="utf-8"><style>` +
+        `html,body{height:100%;margin:0;display:flex;align-items:center;justify-content:center;` +
+        `font-family:system-ui,-apple-system,sans-serif;background:${isDark ? '#14171f' : '#ffffff'};` +
+        `color:${isDark ? '#8b95a7' : '#64748b'};font-size:14px;}` +
+        `</style></head><body>Write HTML on the left to see a live preview here.</body></html>`;
+      return;
+    }
+
+    const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (els.htmlPvTitle) {
+      const cleanTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+      els.htmlPvTitle.textContent = cleanTitle ? `HTML Preview — ${cleanTitle}` : 'HTML Preview';
+    }
+    els.htmlPvFrame.srcdoc = raw;
+  }
+
+  function scheduleHtmlPreview(content) {
+    if (htmlRenderTimer) { clearTimeout(htmlRenderTimer); htmlRenderTimer = 0; }
+    const len = String(content || '').length;
+    const delay = len > 40000 ? 260 : 140;
+    htmlRenderTimer = setTimeout(() => {
+      htmlRenderTimer = 0;
+      const t = curTab();
+      if (t && t.type === 'html' && currentMdView(t) !== 'source') {
+        renderHtmlPreview(t.content, t.id, false);
+      }
+    }, delay);
+  }
+
   function handleContentEdited() {
     const t = curTab();
     if (!t) return;
@@ -1806,8 +1880,10 @@
       Glyph.RichEditor.commitHistorySnapshot(false, 'typing');
     }
     const findState = Glyph.Find.getState();
-    if (t.type === 'md' && currentMdView() !== 'source') {
+    if (t.type === 'md' && currentMdView(t) !== 'source') {
       scheduleMarkdownPreview(t.content);
+    } else if (t.type === 'html' && currentMdView(t) !== 'source') {
+      scheduleHtmlPreview(t.content);
     }
     if (t.type !== 'text' && t.type !== 'tracker') {
       Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, false, findState.scope);
@@ -1860,7 +1936,7 @@
         return Glyph.Markdown.htmlToMarkdown(tab.content || '');
       }
       return (
-        '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>' +
+        '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><meta name="glyph-rich-text" content="1"><title>' +
         esc(tab.name) +
         '</title></head><body>' +
         (tab.content || '') +
@@ -1989,9 +2065,17 @@
 
       const ext = (f.name || '').split('.').pop().toLowerCase();
       const isTnef = Boolean(f.isTnef);
-      const type = isTnef ? 'text' : (f.forcedType || Glyph.Syntax.detectTypeFromName(f.name));
+      const rawContent = normalizeLf(f.content || '');
+      let type = isTnef ? 'text' : (f.forcedType || Glyph.Syntax.detectTypeFromName(f.name));
+      if (!isTnef && !f.forcedType && (ext === 'html' || ext === 'htm')) {
+        const isGlyphRichDoc =
+          /<meta\s+name=["']glyph-rich-text["']/i.test(rawContent) ||
+          (/^<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>[^<]*<\/title><\/head><body>/i.test(rawContent) &&
+            !/<(style|script|link|canvas|iframe|form|nav|header|main|footer)\b/i.test(rawContent));
+        type = isGlyphRichDoc ? 'text' : 'html';
+      }
       const eol = detectEol(f.content);
-      let content = normalizeLf(f.content || '');
+      let content = rawContent;
 
       if (type === 'text' && !isTnef) {
         if (ext === 'html' || ext === 'htm') {
@@ -3134,7 +3218,7 @@
         setWordWrap(!S.wordWrap);
         return true;
       case 'view.mdCycle':
-        if (isMd()) {
+        if (isPreviewableTab()) {
           const order = ['source', 'split', 'preview'];
           setMdView(order[(order.indexOf(currentMdView()) + 1) % order.length]);
           return true;
@@ -3854,9 +3938,9 @@
       { category: 'View', label: 'CSV Mode: Interactive Table Reading Mode', run: () => setCsvView('table') },
       { category: 'View', label: 'Toggle Spell Checker', keywords: 'spelling dictionary grammar', run: () => setSpellCheck(!(S.spellCheck !== false)) },
       { category: 'View', label: 'Toggle Auto-Suggest (Words, SQL, Terminal, Java)', keywords: 'autocomplete suggest intellisense sql java terminal words', run: () => setAutoSuggest('enabled', !(S.autoSuggest !== false)) },
-      { category: 'View', label: 'Markdown View: Source Only', run: () => setMdView('source') },
-      { category: 'View', label: 'Markdown View: Split (Source + Preview)', run: () => setMdView('split') },
-      { category: 'View', label: 'Markdown View: Preview Only', run: () => setMdView('preview') },
+      { category: 'View', label: 'Markdown / HTML View: Source Only', keywords: 'html viewer preview source', run: () => setMdView('source') },
+      { category: 'View', label: 'Markdown / HTML View: Split (Source + Preview)', keywords: 'html viewer split preview', run: () => setMdView('split') },
+      { category: 'View', label: 'Markdown / HTML View: Preview Only', keywords: 'html viewer preview render', run: () => setMdView('preview') },
       { category: 'View', label: 'Zoom In', shortcut: scLabel('view.zoomIn'), run: () => setZoom((S.zoom || 100) + 10) },
       { category: 'View', label: 'Zoom Out', shortcut: scLabel('view.zoomOut'), run: () => setZoom((S.zoom || 100) - 10) },
       { category: 'View', label: 'Reset Zoom (100%)', shortcut: scLabel('view.zoomReset'), run: () => setZoom(100) },
@@ -4195,7 +4279,8 @@
   function setMdView(v) {
     const t = curTab();
     if (!t) return;
-    S.view = v;
+    if (t.type === 'html') S.htmlView = v;
+    else S.view = v;
     t.view = v;
     applyViewLayout();
     Glyph.Storage.scheduleMeta(S);
@@ -4790,6 +4875,10 @@
     els.btnSyntaxPal.addEventListener('click', openSettings);
     els.segMd.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => setMdView(btn.dataset.view));
+    });
+    els.btnHtmlRefresh?.addEventListener('click', () => {
+      const t = curTab();
+      if (t && t.type === 'html') renderHtmlPreview(t.content, t.id, true);
     });
     if (els.segCsv) {
       els.segCsv.querySelectorAll('button').forEach((btn) => {

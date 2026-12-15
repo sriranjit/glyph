@@ -2673,6 +2673,61 @@ button {
   font-size: 14px;
 }
 
+/* HTML Live Preview Pane (#html-pv) */
+.html-pv {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-preview);
+  overflow: hidden;
+}
+.html-pv-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.html-pv-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.html-pv-btn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+}
+.html-pv-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.html-pv-frame {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #ffffff;
+}
+.split-handle.dragging ~ .html-pv .html-pv-frame {
+  pointer-events: none;
+}
+
 /* ==========================================================================
    4. Floating Find & Replace Bar (VS Code Style)
    ========================================================================== */

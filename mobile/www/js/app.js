@@ -19,6 +19,8 @@
     stickies: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3z"/><polyline points="15 3 15 9 21 9"/></svg>',
     search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
     sync: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>',
+    check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+    floatWin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><rect x="11" y="11" width="8" height="8" rx="1.5" fill="currentColor" fill-opacity="0.22"/></svg>',
     close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
   };
 
@@ -29,12 +31,17 @@
   let activeNoteId = null;
   let activeTrackerId = null;
   let noteSearch = '';
+  let noteSelectMode = false;
+  let selectedNoteIds = new Set();
   let noteMdView = 'preview'; // 'preview' | 'source' (Markdown opens in Preview by default on mobile; no Split!)
   let todoFilter = 'all'; // all | active | done
   let showArchivedByTab = { notes: false, todo: false, tracker: false, stickies: false };
   let syncPushTimer = null;
   let noteHistory = { noteId: null, undo: [], redo: [] };
   let activeScannerCleanup = null;
+  let overlayStatus = { supported: false, hasPermission: false, isRunning: false };
+  let overlayPushTimer = null;
+  let suppressOverlayPush = false;
 
   function esc(s) {
     return String(s ?? '')
@@ -375,8 +382,151 @@
     }
   }
 
+  function getOverlayPlugin() {
+    if (global.__GLYPH_MOCK_OVERLAY) return global.__GLYPH_MOCK_OVERLAY;
+    return (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.GlyphStickyOverlay) || null;
+  }
+
+  function activeStickiesPayload() {
+    return (state.stickies || []).filter((s) => !s.archived);
+  }
+
+  function pushStickiesToOverlay() {
+    if (suppressOverlayPush) return;
+    const plug = getOverlayPlugin();
+    if (!plug || typeof plug.syncStickies !== 'function') return;
+    clearTimeout(overlayPushTimer);
+    overlayPushTimer = setTimeout(() => {
+      const th = state.settings.theme === 'light' ? 'light' : 'dark';
+      plug.syncStickies({ stickies: JSON.stringify(activeStickiesPayload()), theme: th }).catch(() => {});
+    }, 120);
+  }
+
+  function mergeOverlayStickies(rawJson) {
+    if (!rawJson) return;
+    try {
+      const parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+      if (!Array.isArray(parsed)) return;
+      const archived = (state.stickies || []).filter((s) => Boolean(s.archived));
+      const cleanActive = parsed
+        .filter((s) => s && typeof s === 'object')
+        .map((s) => ({
+          id: String(s.id || GM.Storage.genId('stk')),
+          title: String(s.title ?? 'Sticky Note'),
+          content: String(s.content ?? ''),
+          color: String(s.color || STICKY_COLORS[0]),
+          updatedAt: Number(s.updatedAt) || Date.now(),
+          archived: false
+        }));
+      suppressOverlayPush = true;
+      state.stickies = [...cleanActive, ...archived];
+      GM.Storage.save(state);
+      suppressOverlayPush = false;
+      if (activeTab === 'stickies' && !activeNoteId && !activeTrackerId) {
+        renderStickiesTab();
+      }
+    } catch {}
+  }
+
+  async function refreshOverlayStatus(andPull = false) {
+    const plug = getOverlayPlugin();
+    if (!plug || typeof plug.getStatus !== 'function') {
+      overlayStatus = { supported: false, hasPermission: false, isRunning: false };
+      return overlayStatus;
+    }
+    try {
+      const st = await plug.getStatus();
+      overlayStatus = {
+        supported: st && st.supported !== false,
+        hasPermission: Boolean(st && st.hasPermission),
+        isRunning: Boolean(st && st.isRunning)
+      };
+      if (andPull && typeof plug.pullOverlayStickies === 'function') {
+        const pulled = await plug.pullOverlayStickies();
+        if (pulled && pulled.dirty && pulled.stickies) {
+          mergeOverlayStickies(pulled.stickies);
+        }
+      }
+      if (activeTab === 'stickies' && !activeNoteId && !activeTrackerId) {
+        renderStickiesTab();
+      }
+    } catch {}
+    return overlayStatus;
+  }
+
+  function openOverlayPermissionSheet() {
+    const plug = getOverlayPlugin();
+    openSheet({
+      title: 'Float Sticky Notes Over Apps',
+      bodyHtml: `
+        <div style="font-size:13.5px;color:var(--fg-secondary);line-height:1.55;margin-bottom:14px">
+          Allow <b>Display over other apps</b> for Glyph so your Sticky Notes can float as a draggable Glyph bubble on top of any app — just like Desktop Glyph.
+        </div>
+        <div style="font-size:12.5px;color:var(--fg-muted);margin-bottom:14px">
+          You can close the floating bubble anytime with <b>×</b> — it never runs in the background once closed.
+        </div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-primary" id="btn-ovl-perm-open" style="flex:1">Open Android Settings</button>
+          <button type="button" class="btn" id="btn-ovl-perm-cancel">Cancel</button>
+        </div>
+      `,
+      onBind(body, close) {
+        body.querySelector('#btn-ovl-perm-cancel').addEventListener('click', close);
+        body.querySelector('#btn-ovl-perm-open').addEventListener('click', async () => {
+          try {
+            if (plug && typeof plug.requestPermission === 'function') {
+              await plug.requestPermission();
+            }
+            close();
+            toast('Enable "Display over other apps", then tap Float Now', 'info', 3600);
+          } catch (err) {
+            toast((err && err.message) || 'Could not open permission settings', 'error');
+          }
+        });
+      }
+    });
+  }
+
+  async function toggleFloatingStickyOverlay() {
+    const plug = getOverlayPlugin();
+    if (!plug) {
+      toast('Floating overlay is available in the Android app', 'info');
+      return;
+    }
+    try {
+      const st = await refreshOverlayStatus(false);
+      if (st.isRunning) {
+        await plug.stopOverlay();
+        overlayStatus.isRunning = false;
+        renderStickiesTab();
+        toast('Floating Sticky Notes stopped', 'info');
+        return;
+      }
+      if (!st.hasPermission) {
+        openOverlayPermissionSheet();
+        return;
+      }
+      const th = state.settings.theme === 'light' ? 'light' : 'dark';
+      await plug.startOverlay({
+        stickies: JSON.stringify(activeStickiesPayload()),
+        theme: th
+      });
+      overlayStatus.isRunning = true;
+      renderStickiesTab();
+      toast('Floating Sticky Notes active over apps!', 'success');
+    } catch (err) {
+      const msg = (err && err.message) || 'Could not toggle floating sticky notes';
+      if (/permission|draw over|display over/i.test(msg)) {
+        openOverlayPermissionSheet();
+      } else {
+        toast(msg, 'error');
+      }
+    }
+  }
+
   function persist() {
     GM.Storage.save(state);
+    pushStickiesToOverlay();
   }
 
   function applyTheme() {
@@ -394,6 +544,7 @@
         sb.setBackgroundColor({ color: th === 'light' ? '#ffffff' : '#171a23' }).catch(() => {});
       } catch {}
     }
+    pushStickiesToOverlay();
   }
 
   /* ---------- Live Sync Engine Wiring ---------- */
@@ -597,7 +748,7 @@
     $('#brand-icon').classList.toggle('hide', isDetail);
     if (pill) pill.classList.toggle('hide', isDetail);
     $('#bottom-nav').classList.toggle('hide', isDetail);
-    $('#fab-add').classList.toggle('hide', isDetail || activeTab === 'todo');
+    $('#fab-add').classList.toggle('hide', isDetail || activeTab === 'todo' || (activeTab === 'notes' && noteSelectMode));
     $('#main-surface').classList.toggle('editor-mode', Boolean(activeNoteId));
 
     document.querySelectorAll('.nav-btn').forEach((b) => {
@@ -618,7 +769,24 @@
     }
   }
 
+  function exitNoteSelectMode(rerender = false) {
+    noteSelectMode = false;
+    selectedNoteIds.clear();
+    if (rerender) render();
+  }
+
+  function enterNoteSelectMode(initialId = null) {
+    noteSelectMode = true;
+    selectedNoteIds.clear();
+    if (initialId) selectedNoteIds.add(initialId);
+    render();
+  }
+
   function goBack() {
+    if (noteSelectMode && activeTab === 'notes' && !activeNoteId) {
+      exitNoteSelectMode(true);
+      return true;
+    }
     if (activeNoteId || activeTrackerId) {
       syncClient.unwatch();
       activeNoteId = null;
@@ -630,6 +798,7 @@
   }
 
   function switchTab(tab) {
+    if (noteSelectMode) exitNoteSelectMode(false);
     if (activeNoteId || activeTrackerId) {
       syncClient.unwatch();
       activeNoteId = null;
@@ -637,6 +806,66 @@
     }
     activeTab = tab;
     render();
+  }
+
+  function batchArchiveSelectedNotes(viewingArchived) {
+    const ids = [...selectedNoteIds];
+    if (!ids.length) return;
+    const snapshots = [];
+    ids.forEach((id) => {
+      const n = state.notes.find((x) => x.id === id);
+      if (n) {
+        snapshots.push({ id: n.id, prevArchived: Boolean(n.archived) });
+        n.archived = !viewingArchived;
+        n.updatedAt = Date.now();
+      }
+    });
+    if (!snapshots.length) return;
+    if (viewingArchived && state.notes.filter((n) => n.archived).length === 0) {
+      showArchivedByTab.notes = false;
+    }
+    exitNoteSelectMode(false);
+    persist();
+    render();
+    const count = snapshots.length;
+    const verb = viewingArchived ? 'Unarchived' : 'Archived';
+    toast(`${verb} ${count} note${count === 1 ? '' : 's'}`, 'info', 4400, () => {
+      snapshots.forEach((s) => {
+        const n = state.notes.find((x) => x.id === s.id);
+        if (n) n.archived = s.prevArchived;
+      });
+      persist();
+      render();
+      toast('Undone', 'success', 1600);
+    });
+  }
+
+  function batchDeleteSelectedNotes() {
+    const ids = new Set(selectedNoteIds);
+    if (!ids.size) return;
+    const removedEntries = [];
+    for (let i = state.notes.length - 1; i >= 0; i--) {
+      const n = state.notes[i];
+      if (ids.has(n.id)) {
+        if (n.syncShareCode && activeNoteId === n.id) syncClient.unwatch();
+        removedEntries.push({ item: n, idx: i });
+        state.notes.splice(i, 1);
+      }
+    }
+    if (!removedEntries.length) return;
+    removedEntries.reverse(); // ascending original indices for exact Undo restoration
+    exitNoteSelectMode(false);
+    persist();
+    render();
+    const count = removedEntries.length;
+    toast(`Deleted ${count} note${count === 1 ? '' : 's'}`, 'info', 4400, () => {
+      removedEntries.forEach(({ item, idx }) => {
+        state.notes.splice(Math.min(idx, state.notes.length), 0, item);
+      });
+      persist();
+      render();
+      toast('Restored', 'success', 1600);
+    });
   }
 
   /* ---------- TAB 1: NOTES ---------- */
@@ -649,16 +878,32 @@
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .filter((n) => !q || (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q));
 
+    // Keep selection scoped cleanly to currently visible notes
+    if (noteSelectMode) {
+      const visibleIds = new Set(list.map((n) => n.id));
+      for (const id of [...selectedNoteIds]) {
+        if (!visibleIds.has(id)) selectedNoteIds.delete(id);
+      }
+      if (!list.length) noteSelectMode = false;
+    }
+
+    const selCount = selectedNoteIds.size;
+    const allSelected = list.length > 0 && selCount === list.length;
+
     const cardsHtml = list.length
       ? `<div class="card-list">${list
           .map((n) => {
             const snippet = String(n.content || '').replace(/\n\s*\n+/g, '\n').trim().slice(0, 140) || 'Empty note…';
             const lines = String(n.content || '').split('\n').length;
             const isMd = isMarkdownNote(n);
+            const isSel = noteSelectMode && selectedNoteIds.has(n.id);
             const inner = `
-              <div class="item-card" data-open-note="${esc(n.id)}">
+              <div class="item-card${noteSelectMode ? ' is-selectable' : ''}${isSel ? ' is-selected' : ''}" data-open-note="${esc(n.id)}">
                 <div class="card-head">
-                  <div class="card-title">${esc(n.title || 'Untitled Note')}</div>
+                  <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1">
+                    ${noteSelectMode ? `<span class="note-sel-box" aria-hidden="true">${ICONS.check}</span>` : ''}
+                    <div class="card-title">${esc(n.title || 'Untitled Note')}</div>
+                  </div>
                   <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
                     ${isMd ? '<span class="badge-md">MD</span>' : ''}
                     ${n.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
@@ -671,6 +916,7 @@
                 </div>
               </div>
             `;
+            if (noteSelectMode) return inner;
             return wrapSwipeHtml(inner, { kind: 'note', id: n.id, archived: Boolean(n.archived) });
           })
           .join('')}</div>`
@@ -680,29 +926,104 @@
            <p>${q ? 'Try a different search keyword.' : viewingArchived ? 'Swipe right on any note to archive it here.' : 'Tap + to create a note or Markdown file, or scan a Desktop Glyph QR code to live sync.'}</p>
          </div>`;
 
+    const topBarHtml = noteSelectMode
+      ? `
+        <div class="select-bar" id="notes-select-bar">
+          <div class="select-bar-top">
+            <div class="select-bar-left">
+              <button type="button" class="icon-btn" id="btn-sel-cancel" aria-label="Cancel selection" style="width:32px;height:32px">${ICONS.close}</button>
+              <span class="select-count" id="notes-sel-count">${selCount} selected</span>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-sel-all">${allSelected ? 'Deselect All' : 'Select All'}</button>
+          </div>
+          <div class="select-bar-actions">
+            <button type="button" class="btn" id="btn-sel-archive"${selCount ? '' : ' disabled'}>${ICONS.archive}<span>${viewingArchived ? 'Unarchive' : 'Archive'}</span></button>
+            <button type="button" class="btn btn-danger" id="btn-sel-delete"${selCount ? '' : ' disabled'}>${ICONS.trash}<span>Delete</span></button>
+          </div>
+        </div>
+      `
+      : `
+        <div class="search-bar">
+          ${ICONS.search}
+          <input type="search" id="notes-search-inp" placeholder="Search notes…" value="${esc(noteSearch)}">
+          ${list.length ? '<button type="button" class="btn btn-sm" id="btn-notes-select">Select</button>' : ''}
+          <button type="button" class="btn btn-sm" id="btn-import-txt">Import</button>
+        </div>
+      `;
+
     $('#main-surface').innerHTML = `
-      <div class="search-bar">
-        ${ICONS.search}
-        <input type="search" id="notes-search-inp" placeholder="Search notes…" value="${esc(noteSearch)}">
-        <button type="button" class="btn btn-sm" id="btn-import-txt">Import</button>
-      </div>
+      ${topBarHtml}
       ${renderArchiveBarHtml('notes', archivedCount)}
       ${cardsHtml}
     `;
 
-    bindArchiveBar('notes', renderNotesList);
-    bindSwipeRows($('#main-surface'));
-    $('#notes-search-inp').addEventListener('input', (e) => {
+    bindArchiveBar('notes', () => {
+      if (noteSelectMode) exitNoteSelectMode(false);
+      render();
+    });
+    if (!noteSelectMode) {
+      bindSwipeRows($('#main-surface'));
+    }
+
+    $('#notes-search-inp')?.addEventListener('input', (e) => {
       noteSearch = e.target.value;
       renderNotesList();
       const inp = $('#notes-search-inp');
       if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
     });
-    $('#btn-import-txt').addEventListener('click', () => triggerImportFile('txt'));
+    $('#btn-notes-select')?.addEventListener('click', () => enterNoteSelectMode(null));
+    $('#btn-import-txt')?.addEventListener('click', () => triggerImportFile('txt'));
+
+    $('#btn-sel-cancel')?.addEventListener('click', () => exitNoteSelectMode(true));
+    $('#btn-sel-all')?.addEventListener('click', () => {
+      if (allSelected) selectedNoteIds.clear();
+      else list.forEach((n) => selectedNoteIds.add(n.id));
+      renderNotesList();
+    });
+    $('#btn-sel-archive')?.addEventListener('click', () => batchArchiveSelectedNotes(viewingArchived));
+    $('#btn-sel-delete')?.addEventListener('click', () => batchDeleteSelectedNotes());
+
     document.querySelectorAll('[data-open-note]').forEach((card) => {
+      const noteId = card.dataset.openNote;
+      let lpTimer = null;
+      let lpFired = false;
+      let lpStartX = 0;
+      let lpStartY = 0;
+
+      const cancelLp = () => {
+        if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
+      };
+
+      if (!noteSelectMode) {
+        card.addEventListener('touchstart', (e) => {
+          if (!e.touches || e.touches.length !== 1) return;
+          lpFired = false;
+          lpStartX = e.touches[0].clientX;
+          lpStartY = e.touches[0].clientY;
+          cancelLp();
+          lpTimer = setTimeout(() => {
+            lpFired = true;
+            enterNoteSelectMode(noteId);
+          }, 460);
+        }, { passive: true });
+        card.addEventListener('touchmove', (e) => {
+          if (!lpTimer || !e.touches || !e.touches.length) return;
+          if (Math.hypot(e.touches[0].clientX - lpStartX, e.touches[0].clientY - lpStartY) > 10) cancelLp();
+        }, { passive: true });
+        card.addEventListener('touchend', cancelLp);
+        card.addEventListener('touchcancel', cancelLp);
+      }
+
       card.addEventListener('click', () => {
+        if (lpFired) { lpFired = false; return; }
+        if (noteSelectMode) {
+          if (selectedNoteIds.has(noteId)) selectedNoteIds.delete(noteId);
+          else selectedNoteIds.add(noteId);
+          renderNotesList();
+          return;
+        }
         if (wasJustSwiped(card)) return;
-        openNote(card.dataset.openNote);
+        openNote(noteId);
       });
     });
   }
@@ -1331,7 +1652,29 @@
           })
           .join('')}</div>`;
 
-    $('#main-surface').innerHTML = `${renderArchiveBarHtml('stickies', archivedCount)}${bodyHtml}`;
+    const hasOverlayPlug = Boolean(getOverlayPlugin());
+    const overlayActive = Boolean(overlayStatus.isRunning);
+    const overlayBannerHtml = `
+      <div class="overlay-banner${overlayActive ? ' is-active' : ''}" id="sticky-overlay-banner">
+        <div class="overlay-banner-info">
+          <div class="overlay-banner-title">
+            ${overlayActive ? '<span class="overlay-live-dot"></span>' : ICONS.floatWin}
+            <span>${overlayActive ? 'Floating Over Apps' : 'Float Over Other Apps'}</span>
+          </div>
+          <div class="overlay-banner-sub">${
+            overlayActive
+              ? 'Draggable Glyph bubble is active on screen'
+              : hasOverlayPlug
+                ? 'Keep quick sticky notes floating above any app'
+                : 'Available in Glyph Mobile Android app'
+          }</div>
+        </div>
+        <button type="button" class="btn btn-sm ${overlayActive ? 'btn-danger' : 'btn-primary'}" id="btn-toggle-sticky-overlay">${overlayActive ? 'Stop' : 'Float Now'}</button>
+      </div>
+    `;
+
+    $('#main-surface').innerHTML = `${overlayBannerHtml}${renderArchiveBarHtml('stickies', archivedCount)}${bodyHtml}`;
+    $('#btn-toggle-sticky-overlay')?.addEventListener('click', toggleFloatingStickyOverlay);
     bindArchiveBar('stickies', renderStickiesTab);
     bindSwipeRows($('#main-surface'));
     document.querySelectorAll('[data-edit-sticky]').forEach((el) => {
@@ -1998,14 +2341,21 @@
     // Battery & Firebase Spark Free-Tier protection: drop SSE immediately when app is backgrounded!
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) syncClient.pauseForBackground();
-      else syncClient.resumeFromBackground();
+      else {
+        syncClient.resumeFromBackground();
+        refreshOverlayStatus(true);
+      }
     });
 
     if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.App) {
       const CapApp = global.Capacitor.Plugins.App;
       CapApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) syncClient.resumeFromBackground();
-        else syncClient.pauseForBackground();
+        if (isActive) {
+          syncClient.resumeFromBackground();
+          refreshOverlayStatus(true);
+        } else {
+          syncClient.pauseForBackground();
+        }
       });
       CapApp.addListener('backButton', () => {
         if ($('#qr-lightbox')) { closeLargeQrLightbox(); return; }
@@ -2014,6 +2364,22 @@
         CapApp.exitApp();
       });
     }
+
+    const overlayPlug = getOverlayPlugin();
+    if (overlayPlug && typeof overlayPlug.addListener === 'function') {
+      try {
+        overlayPlug.addListener('stickiesUpdated', (ev) => {
+          if (ev && ev.stickies) mergeOverlayStickies(ev.stickies);
+        });
+        overlayPlug.addListener('overlayStateChanged', (ev) => {
+          overlayStatus.isRunning = Boolean(ev && ev.isRunning);
+          if (activeTab === 'stickies' && !activeNoteId && !activeTrackerId) {
+            renderStickiesTab();
+          }
+        });
+      } catch {}
+    }
+    refreshOverlayStatus(true);
 
     render();
   }
@@ -2030,6 +2396,10 @@
     closeLargeQrLightbox,
     deleteItemWithUndo,
     toggleArchiveItemWithUndo,
+    enterNoteSelectMode,
+    exitNoteSelectMode,
+    toggleFloatingStickyOverlay,
+    refreshOverlayStatus,
     joinByCode,
     goBack,
     syncClient,

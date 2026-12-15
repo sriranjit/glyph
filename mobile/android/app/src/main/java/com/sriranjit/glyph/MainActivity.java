@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(GlyphUpdaterPlugin.class);
+        registerPlugin(GlyphStickyOverlayPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Request camera runtime permission cleanly only when needed on demand via WebView bridge
