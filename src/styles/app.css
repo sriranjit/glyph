@@ -8650,6 +8650,134 @@ body.zen-mode .statusbar {
   overflow-x: auto;
 }
 
+/* QR Code & Share Code side-by-side card in Live Sync modal */
+.sync-qr-row {
+  display: flex;
+  gap: 14px;
+  align-items: stretch;
+  margin-top: 8px;
+}
+.sync-qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.sync-qr-box {
+  padding: 8px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+.sync-qr-box svg {
+  display: block;
+  border-radius: 4px;
+}
+.sync-qr-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.sync-code-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.sync-code-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sync-code-actions #sync-stop-btn {
+  margin-left: auto;
+}
+@media (max-width: 520px) {
+  .sync-qr-row {
+    flex-direction: column;
+    align-items: center;
+  }
+  .sync-code-col {
+    width: 100%;
+  }
+}
+
+/* Toolbar Plain Text Live Sync button when active */
+#btn-file-sync.sync-active {
+  width: auto !important;
+  min-width: 0;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+}
+#btn-file-sync.sync-active .trk-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+#btn-file-sync.sync-active.status-live {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.13);
+  color: #10b981;
+}
+#btn-file-sync.sync-active.status-live .trk-sync-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+#btn-file-sync.sync-active.status-standby {
+  border-color: rgba(99, 102, 241, 0.42);
+  background: rgba(99, 102, 241, 0.11);
+  color: #6366f1;
+}
+#btn-file-sync.sync-active.status-standby .trk-sync-dot {
+  background: #6366f1;
+}
+#btn-file-sync.sync-active.status-syncing,
+#btn-file-sync.sync-active.status-connecting {
+  border-color: rgba(59, 130, 246, 0.46);
+  background: rgba(59, 130, 246, 0.12);
+  color: #3b82f6;
+}
+#btn-file-sync.sync-active.status-syncing .trk-sync-dot,
+#btn-file-sync.sync-active.status-connecting .trk-sync-dot {
+  background: #3b82f6;
+}
+#btn-file-sync.sync-active.status-offline,
+#btn-file-sync.sync-active.status-offline-queued {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.13);
+  color: #d97706;
+}
+#btn-file-sync.sync-active.status-offline .trk-sync-dot,
+#btn-file-sync.sync-active.status-offline-queued .trk-sync-dot {
+  background: #f59e0b;
+}
+#btn-file-sync.sync-active.status-error {
+  border-color: rgba(239, 68, 68, 0.48);
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+}
+#btn-file-sync.sync-active.status-error .trk-sync-dot {
+  background: #ef4444;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .popover,
   .modal-backdrop,

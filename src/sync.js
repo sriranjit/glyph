@@ -66,9 +66,9 @@ function normalizeDbUrl(rawUrl) {
   return `${parsed.protocol}//${parsed.host}${cleanPath}`;
 }
 
-function encodeShareCode({ dbUrl, roomId, keyB64 }) {
-  const payload = JSON.stringify({ u: dbUrl, r: roomId, k: keyB64 });
-  return SHARE_PREFIX + Buffer.from(payload, 'utf8').toString('base64url');
+function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker' }) {
+  const payload = kind === 'file' ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' } : { u: dbUrl, r: roomId, k: keyB64 };
+  return SHARE_PREFIX + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
 function decodeShareCode(rawCode) {
@@ -86,11 +86,12 @@ function decodeShareCode(rawCode) {
   const dbUrl = normalizeDbUrl(parsed && parsed.u);
   const roomId = String((parsed && parsed.r) || '').trim();
   const keyB64 = String((parsed && parsed.k) || '').trim();
+  const kind = parsed && parsed.t === 'file' ? 'file' : 'tracker';
   if (!dbUrl) throw new Error('Share Code contains an invalid database URL.');
   if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) throw new Error('Share Code contains an invalid room ID.');
   const keyBuf = Buffer.from(keyB64, 'base64url');
   if (keyBuf.length !== 32) throw new Error('Share Code contains an invalid encryption key.');
-  return { dbUrl, roomId, keyB64, keyBuf };
+  return { dbUrl, roomId, keyB64, keyBuf, kind };
 }
 
 function encryptTrackerPayload(trackerObj, keyBuf, senderId, rev) {
@@ -325,6 +326,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
                 onRemoteUpdate({
                   tabId,
                   roomId: sub.roomId,
+                  kind: sub.kind || 'tracker',
                   data: decrypted,
                   rev: node.rev,
                   updatedAt: node.updatedAt || Date.now(),
@@ -470,6 +472,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       dbUrl: decoded.dbUrl,
       roomId: decoded.roomId,
       keyBuf: decoded.keyBuf,
+      kind: decoded.kind || 'tracker',
       req: null,
       res: null,
       reconnectTimer: null,
@@ -487,25 +490,31 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     } else {
       openSseConnection(tabId, sub, roomEndpoint(decoded.dbUrl, decoded.roomId));
     }
-    return { ok: true, roomId: decoded.roomId, dbUrl: decoded.dbUrl };
+    return { ok: true, roomId: decoded.roomId, dbUrl: decoded.dbUrl, kind: sub.kind };
   }
 
-  async function createRoom({ tabId, dbUrl: rawDbUrl, trackerData }) {
+  async function createRoom({ tabId, dbUrl: rawDbUrl, kind: rawKind, trackerData, fileData, payload }) {
+    const kind = rawKind === 'file' ? 'file' : 'tracker';
+    const dataToEncrypt = payload !== undefined ? payload : kind === 'file' ? fileData : trackerData;
     const chosenUrl = String(rawDbUrl || '').trim() || DEFAULT_SHARED_DB_URL;
     const dbUrl = normalizeDbUrl(chosenUrl);
     if (!dbUrl) {
       return { ok: false, error: 'Please enter a valid Firebase Realtime Database URL.' };
     }
-    const roomId = 'trk_' + crypto.randomBytes(12).toString('base64url');
+    const prefix = kind === 'file' ? 'txt_' : 'trk_';
+    const roomId = prefix + crypto.randomBytes(12).toString('base64url');
     const keyBuf = crypto.randomBytes(32);
     const keyB64 = keyBuf.toString('base64url');
-    const shareCode = encodeShareCode({ dbUrl, roomId, keyB64 });
+    const shareCode = encodeShareCode({ dbUrl, roomId, keyB64, kind });
     const rev = nextRev();
-    const envelope = encryptTrackerPayload(trackerData, keyBuf, clientId, rev);
+    const envelope = encryptTrackerPayload(dataToEncrypt, keyBuf, clientId, rev);
     if (envelope.ct.length > MAX_CIPHERTEXT_CHARS) {
       return {
         ok: false,
-        error: 'This tracker exceeds the ~150 KB shared tracker limit. Trim long notes or split into two trackers.'
+        error:
+          kind === 'file'
+            ? 'This file exceeds the ~150 KB live-sync limit. Trim or split large files before live syncing.'
+            : 'This tracker exceeds the ~150 KB shared tracker limit. Trim long notes or split into two trackers.'
       };
     }
 
@@ -523,9 +532,9 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       subscribe(tabId, shareCode);
       const sub = subs.get(tabId);
       if (sub) sub.lastPushedRev = rev;
-      return { ok: true, shareCode, roomId, dbUrl, isDefault: dbUrl === DEFAULT_SHARED_DB_URL };
+      return { ok: true, shareCode, roomId, dbUrl, kind, isDefault: dbUrl === DEFAULT_SHARED_DB_URL };
     } catch (err) {
-      return { ok: false, error: (err && err.message) || 'Could not create shared tracker room.' };
+      return { ok: false, error: (err && err.message) || 'Could not create live shared room.' };
     }
   }
 
@@ -539,10 +548,10 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     try {
       const res = await requestJson(roomEndpoint(decoded.dbUrl, decoded.roomId), { method: 'GET' });
       if (!res.ok) {
-        return { ok: false, error: `Could not fetch shared tracker (HTTP ${res.status}).` };
+        return { ok: false, error: `Could not fetch shared room (HTTP ${res.status}).` };
       }
       if (!res.json || !res.json.ct) {
-        return { ok: false, error: 'Shared tracker room not found or empty. Double-check the Share Code.' };
+        return { ok: false, error: 'Shared room not found or empty. Double-check the Share Code.' };
       }
       const data = decryptTrackerPayload(res.json, decoded.keyBuf);
       if (tabId) {
@@ -553,10 +562,11 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         shareCode: String(shareCode).trim(),
         roomId: decoded.roomId,
         dbUrl: decoded.dbUrl,
+        kind: decoded.kind,
         data
       };
     } catch (err) {
-      return { ok: false, error: (err && err.message) || 'Could not join shared tracker.' };
+      return { ok: false, error: (err && err.message) || 'Could not join shared room.' };
     }
   }
 
@@ -578,8 +588,8 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     try {
       const envelope = encryptTrackerPayload(trackerData, decoded.keyBuf, clientId, rev);
       if (envelope.ct.length > MAX_CIPHERTEXT_CHARS) {
-        emitStatus(tabId, 'error', 'Tracker exceeds ~150 KB sync limit');
-        return { ok: false, error: 'This tracker exceeds the ~150 KB shared tracker size limit.' };
+        emitStatus(tabId, 'error', 'Exceeds ~150 KB live-sync limit');
+        return { ok: false, error: 'This item exceeds the ~150 KB live-sync size limit.' };
       }
       const res = await requestJson(roomEndpoint(decoded.dbUrl, decoded.roomId), {
         method: 'PUT',

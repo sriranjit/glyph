@@ -1,0 +1,20 @@
+{
+  "name": "glyph-mobile",
+  "version": "1.0.7",
+  "private": true,
+  "description": "Glyph Mobile — Portable Notes, Todo, Tracker, Sticky Notes & Live Sync Android App",
+  "scripts": {
+    "sync": "cap sync android",
+    "copy": "cap copy android"
+  },
+  "dependencies": {
+    "@capacitor/android": "6.2.4",
+    "@capacitor/app": "6.0.2",
+    "@capacitor/clipboard": "6.0.2",
+    "@capacitor/core": "6.2.4",
+    "@capacitor/status-bar": "6.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.2.4"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "appId": "com.sriranjit.glyph",
+  "appName": "Glyph",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0f1117"
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#171a23"
+    }
+  }
+}

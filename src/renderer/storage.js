@@ -71,7 +71,8 @@
         scrollTop: t.scrollTop || 0,
         selStart: t.selStart || 0,
         selEnd: t.selEnd || 0,
-        syncShareCode: t.syncShareCode || null
+        syncShareCode: t.syncShareCode || null,
+        syncKind: t.syncKind || null
       }))
     };
   }

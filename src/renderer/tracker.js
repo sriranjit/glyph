@@ -1484,10 +1484,17 @@
     }
   }
 
-  function openShareModal({ tab, firebaseDbUrl = '', defaultDbUrl = '', rulesJson = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
-    const isShared = Boolean(tab && tab.syncShareCode);
+  function openShareModal({ tab, modeKind = 'tracker', firebaseDbUrl = '', defaultDbUrl = '', rulesJson = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
+    const isFile = modeKind === 'file' || (tab && tab.type === 'plain');
+    const itemWord = isFile ? 'Note' : 'Tracker';
+    const itemWordLower = isFile ? 'plain text note' : 'tracker';
+    const canShare = Boolean(tab && (tab.type === 'tracker' || tab.type === 'plain'));
+    const isShared = Boolean(canShare && tab.syncShareCode);
     const hasCustomUrl = Boolean(firebaseDbUrl && firebaseDbUrl.trim() && firebaseDbUrl.trim() !== defaultDbUrl);
-    let activePane = initialMode === 'join' ? 'join' : 'share';
+    let activePane = !canShare || initialMode === 'join' ? 'join' : 'share';
+    const qrSvgHtml = isShared && Glyph.UI && typeof Glyph.UI.buildQrSvg === 'function'
+      ? Glyph.UI.buildQrSvg(tab.syncShareCode, 148)
+      : '';
 
     const rulesSnippet =
       rulesJson ||
@@ -1520,30 +1527,44 @@
       );
 
     Glyph.UI.openModal({
-      title: 'Shared Tracker — Real-Time Auto-Sync',
+      title: canShare
+        ? (isFile ? 'Live Sync — Plain Text Note' : 'Shared Tracker — Real-Time Auto-Sync')
+        : 'Live Sync — Join Shared Note or Tracker',
       cardClass: 'sync-modal-card',
       bodyHtml: `
+        ${canShare ? `
         <div class="segmented sync-mode-seg" id="sync-mode-seg">
-          <button type="button" data-sm="share" class="${activePane === 'share' ? 'active' : ''}">Share This Tracker</button>
-          <button type="button" data-sm="join" class="${activePane === 'join' ? 'active' : ''}">Join Shared Tracker</button>
+          <button type="button" data-sm="share" class="${activePane === 'share' ? 'active' : ''}">Share This ${itemWord}</button>
+          <button type="button" data-sm="join" class="${activePane === 'join' ? 'active' : ''}">Join Shared Note / Tracker</button>
         </div>
+        ` : ''}
 
-        <div id="sync-pane-share" class="${activePane === 'share' ? '' : 'hide'}">
+        <div id="sync-pane-share" class="${activePane === 'share' && canShare ? '' : 'hide'}">
           ${isShared ? `
             <div class="sync-live-banner">
               <div style="display:flex;align-items:center;gap:8px">
                 <span class="trk-sync-dot live"></span>
                 <strong>Live Sync Active (End-to-End AES-256-GCM Encrypted)</strong>
               </div>
-              <p>Changes made by you or anyone with this Share Code update automatically in real time. The cloud database only ever stores encrypted ciphertext.</p>
+              <p>Changes made on Desktop Glyph or Glyph Mobile update automatically in real time. The cloud database only ever stores encrypted ciphertext.</p>
             </div>
-            <div class="trk-modal-field">
-              <label>Share Code (send this to your friend — zero setup needed!)</label>
-              <textarea id="sync-share-code-out" class="find-input sync-code-box" rows="3" readonly>${esc(tab.syncShareCode)}</textarea>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
-              <button type="button" class="btn-primary" id="sync-copy-code">${Glyph.Icons.copy} Copy Share Code</button>
-              <button type="button" class="btn-danger" id="sync-stop-btn" style="margin-left:auto">Stop Syncing (Keep Local Copy)</button>
+            <div class="sync-qr-row">
+              ${qrSvgHtml ? `
+              <div class="sync-qr-col">
+                <div class="sync-qr-box" id="sync-qr-box">${qrSvgHtml}</div>
+                <div class="sync-qr-caption">Scan with Glyph Mobile</div>
+              </div>
+              ` : ''}
+              <div class="sync-code-col">
+                <div class="trk-modal-field" style="margin-bottom:8px">
+                  <label>Share Code (paste on Desktop or scan QR on Phone)</label>
+                  <textarea id="sync-share-code-out" class="find-input sync-code-box" rows="4" readonly>${esc(tab.syncShareCode)}</textarea>
+                </div>
+                <div class="sync-code-actions">
+                  <button type="button" class="btn-primary" id="sync-copy-code">${Glyph.Icons.copy} Copy Share Code</button>
+                  <button type="button" class="btn-danger" id="sync-stop-btn">Stop Syncing</button>
+                </div>
+              </div>
             </div>
           ` : `
             <div class="sync-ready-hero">
@@ -1552,10 +1573,10 @@
                 <span class="sync-ready-enc">AES-256-GCM End-to-End Encrypted</span>
               </div>
               <p class="sync-ready-desc">
-                Share this tracker in <b>1 click</b> using Glyph's built-in free sync server — no account or Firebase setup required for you or your friends. All data is encrypted locally before upload.
+                Share this ${itemWordLower} in <b>1 click</b> between Desktop Glyph &amp; Glyph Mobile — no account or Firebase setup required. All content is encrypted locally before upload.
               </p>
               <div class="sync-ready-actions">
-                <button type="button" class="btn-primary ai-grad-btn" id="sync-start-btn">${Glyph.Icons.shareSync} Start Live Sharing &amp; Generate Code</button>
+                <button type="button" class="btn-primary ai-grad-btn" id="sync-start-btn">${Glyph.Icons.shareSync} Start Live Sync &amp; Generate QR / Code</button>
               </div>
               <div id="sync-url-feedback" class="sync-feedback"></div>
             </div>
@@ -1588,9 +1609,9 @@
           `}
         </div>
 
-        <div id="sync-pane-join" class="${activePane === 'join' ? '' : 'hide'}">
+        <div id="sync-pane-join" class="${activePane === 'join' || !canShare ? '' : 'hide'}">
           <div class="sync-intro-box">
-            Paste a <b>GLYPH1:…</b> Share Code from a friend to open their live synced tracker. No account or setup needed!
+            Paste any <b>GLYPH1:…</b> Share Code from Desktop or Mobile to open a live synced <b>Plain Text Note</b> or <b>TODO Tracker</b>. Zero setup needed!
           </div>
           <div class="trk-modal-field">
             <label>Share Code</label>
@@ -1598,7 +1619,7 @@
             <div id="sync-join-feedback" class="sync-feedback"></div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
-            <button type="button" class="btn-primary" id="sync-join-btn">Join &amp; Open Live Tracker</button>
+            <button type="button" class="btn-primary" id="sync-join-btn">Join &amp; Open Live</button>
           </div>
         </div>
       `,
@@ -1627,8 +1648,8 @@
 
         el.querySelector('#sync-stop-btn')?.addEventListener('click', async () => {
           const ok = await Glyph.UI.confirmModal({
-            title: 'Stop Live Sync for this Tracker?',
-            message: 'Your local copy stays open in Glyph, and future edits will no longer sync with collaborators.',
+            title: `Stop Live Sync for this ${itemWord}?`,
+            message: 'Your local copy stays open in Glyph, and future edits will no longer sync with other devices.',
             confirmLabel: 'Stop Syncing',
             cancelLabel: 'Keep Live',
             danger: true
@@ -1686,15 +1707,16 @@
         startBtn?.addEventListener('click', async () => {
           const raw = (urlInp && urlInp.value.trim()) || '';
           startBtn.disabled = true;
-          urlFb.textContent = 'Encrypting tracker & creating live room…';
+          urlFb.textContent = `Encrypting ${itemWordLower} & creating live room…`;
           urlFb.className = 'sync-feedback';
           const res = typeof onStartShare === 'function' ? await onStartShare(raw) : { ok: false, error: 'Unavailable' };
           if (res && res.ok) {
             if (typeof onSaveDbUrl === 'function') onSaveDbUrl(raw && !res.isDefault ? (res.dbUrl || raw) : '');
             close();
-            // Re-open directly on the Share Code view so user can copy immediately!
+            // Re-open directly on the Share Code + QR view so user can copy or scan immediately!
             openShareModal({
               tab,
+              modeKind: isFile ? 'file' : 'tracker',
               firebaseDbUrl: raw && !res.isDefault ? (res.dbUrl || raw) : '',
               defaultDbUrl,
               rulesJson,
@@ -1704,7 +1726,7 @@
               onStopShare,
               onJoinRoom
             });
-            Glyph.UI.toast('Live Shared Tracker created! Copy & send your Share Code.', 'success');
+            Glyph.UI.toast(`Live Sync started! Copy the code or scan the QR with Glyph Mobile.`, 'success');
           } else {
             startBtn.disabled = false;
             urlFb.textContent = (res && res.error) || 'Could not start sharing.';
@@ -1724,15 +1746,18 @@
             return;
           }
           joinBtn.disabled = true;
-          joinFb.textContent = 'Connecting & decrypting shared tracker…';
+          joinFb.textContent = 'Connecting & decrypting live room…';
           joinFb.className = 'sync-feedback';
           const res = typeof onJoinRoom === 'function' ? await onJoinRoom(code) : { ok: false, error: 'Unavailable' };
           if (res && res.ok) {
             close();
-            Glyph.UI.toast('Joined Shared Tracker — live sync active!', 'success');
+            Glyph.UI.toast(
+              res.kind === 'file' ? 'Joined Live Shared Note!' : 'Joined Shared Tracker — live sync active!',
+              'success'
+            );
           } else {
             joinBtn.disabled = false;
-            joinFb.textContent = (res && res.error) || 'Could not join shared tracker.';
+            joinFb.textContent = (res && res.error) || 'Could not join shared room.';
             joinFb.className = 'sync-feedback error';
           }
         });

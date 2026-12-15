@@ -1903,11 +1903,226 @@
     });
   }
 
+  /* ---------- Offline QR Code SVG Builder & 3-Way Plain Text Merge ---------- */
+  function buildQrSvg(text, sizePx = 152) {
+    const raw = String(text || '');
+    if (!raw || typeof global.qrcode !== 'function') return '';
+    try {
+      const qr = global.qrcode(0, 'M');
+      qr.addData(raw, 'Byte');
+      qr.make();
+      const count = qr.getModuleCount();
+      const margin = 4;
+      const total = count + margin * 2;
+      let path = '';
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            path += `M${c + margin},${r + margin}h1v1h-1z`;
+          }
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges" role="img" aria-label="Share Code QR"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${path}" fill="#0f172a"/></svg>`;
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Compute line-level edit hunks transforming `baseLines` into `targetLines`.
+   * Each hunk is { bStart, bEnd, lines } replacing baseLines[bStart..bEnd) with `lines`.
+   */
+  function diffLinesToHunks(baseLines, targetLines) {
+    const bLen = baseLines.length;
+    const tLen = targetLines.length;
+    let pref = 0;
+    while (pref < bLen && pref < tLen && baseLines[pref] === targetLines[pref]) pref++;
+    let suff = 0;
+    while (
+      suff < bLen - pref &&
+      suff < tLen - pref &&
+      baseLines[bLen - 1 - suff] === targetLines[tLen - 1 - suff]
+    ) {
+      suff++;
+    }
+    const bMid = baseLines.slice(pref, bLen - suff);
+    const tMid = targetLines.slice(pref, tLen - suff);
+    if (!bMid.length && !tMid.length) return [];
+
+    const m = bMid.length;
+    const n = tMid.length;
+    // Fast bounded DP LCS for typical plain-text edits; graceful single-hunk fallback for giant diffs
+    if (m * n > 400000) {
+      return [{ bStart: pref, bEnd: bLen - suff, lines: tMid }];
+    }
+
+    const stride = n + 1;
+    const dp = new Int32Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i--) {
+      const row = i * stride;
+      const nextRow = (i + 1) * stride;
+      for (let j = n - 1; j >= 0; j--) {
+        if (bMid[i] === tMid[j]) {
+          dp[row + j] = dp[nextRow + j + 1] + 1;
+        } else {
+          const down = dp[nextRow + j];
+          const right = dp[row + j + 1];
+          dp[row + j] = down >= right ? down : right;
+        }
+      }
+    }
+
+    // Backtrack matching pairs
+    const pairs = [];
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (bMid[i] === tMid[j]) {
+        pairs.push([i, j]);
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+    pairs.push([m, n]);
+
+    const hunks = [];
+    let bi = 0;
+    let ti = 0;
+    for (const [mb, mt] of pairs) {
+      if (bi < mb || ti < mt) {
+        hunks.push({
+          bStart: pref + bi,
+          bEnd: pref + mb,
+          lines: tMid.slice(ti, mt)
+        });
+      }
+      bi = mb + 1;
+      ti = mt + 1;
+    }
+    return hunks;
+  }
+
+  /**
+   * Smart 3-way line-level merge for live plain text sync.
+   * Non-overlapping edits on different lines merge automatically without data loss.
+   * Concurrent edits to the same region preserve both sides cleanly so neither device loses work.
+   */
+  function mergeText3Way(baseText, localText, remoteText) {
+    const local = String(localText ?? '').replace(/\r\n/g, '\n');
+    const remote = String(remoteText ?? '').replace(/\r\n/g, '\n');
+    if (local === remote) return local;
+    if (baseText == null) return remote;
+    const base = String(baseText).replace(/\r\n/g, '\n');
+    if (local === base) return remote;
+    if (remote === base) return local;
+
+    const baseLines = base.split('\n');
+    const localLines = local.split('\n');
+    const remoteLines = remote.split('\n');
+
+    const hunksA = diffLinesToHunks(baseLines, localLines);
+    const hunksB = diffLinesToHunks(baseLines, remoteLines);
+
+    const out = [];
+    let cursor = 0;
+    let ia = 0;
+    let ib = 0;
+
+    const applyRange = (hunks, startIdx, endIdx, cStart, cEnd) => {
+      const res = [];
+      let pos = cStart;
+      for (let k = startIdx; k < endIdx; k++) {
+        const h = hunks[k];
+        while (pos < h.bStart) res.push(baseLines[pos++]);
+        for (const l of h.lines) res.push(l);
+        pos = h.bEnd;
+      }
+      while (pos < cEnd) res.push(baseLines[pos++]);
+      return res;
+    };
+
+    const hunksOverlap = (a, b) => {
+      if (a.bStart === a.bEnd && b.bStart === b.bEnd) return a.bStart === b.bStart;
+      return a.bStart < b.bEnd && b.bStart < a.bEnd;
+    };
+
+    while (ia < hunksA.length || ib < hunksB.length) {
+      const a = ia < hunksA.length ? hunksA[ia] : null;
+      const b = ib < hunksB.length ? hunksB[ib] : null;
+
+      if (!b || (a && !hunksOverlap(a, b) && (a.bEnd < b.bStart || (a.bEnd === b.bStart && a.bStart < b.bStart)))) {
+        while (cursor < a.bStart) out.push(baseLines[cursor++]);
+        for (const l of a.lines) out.push(l);
+        cursor = a.bEnd;
+        ia++;
+        continue;
+      }
+      if (!a || (!hunksOverlap(a, b) && (b.bEnd < a.bStart || (b.bEnd === a.bStart && b.bStart < a.bStart)))) {
+        while (cursor < b.bStart) out.push(baseLines[cursor++]);
+        for (const l of b.lines) out.push(l);
+        cursor = b.bEnd;
+        ib++;
+        continue;
+      }
+
+      // Overlapping cluster: collect all transitively overlapping hunks from A and B
+      const startIa = ia;
+      const startIb = ib;
+      let cStart = Math.min(a.bStart, b.bStart);
+      let cEnd = Math.max(a.bEnd, b.bEnd);
+      ia++;
+      ib++;
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        while (ia < hunksA.length && (hunksA[ia].bStart < cEnd || (hunksA[ia].bStart === cEnd && hunksA[ia].bEnd === cEnd))) {
+          cEnd = Math.max(cEnd, hunksA[ia].bEnd);
+          ia++;
+          expanded = true;
+        }
+        while (ib < hunksB.length && (hunksB[ib].bStart < cEnd || (hunksB[ib].bStart === cEnd && hunksB[ib].bEnd === cEnd))) {
+          cEnd = Math.max(cEnd, hunksB[ib].bEnd);
+          ib++;
+          expanded = true;
+        }
+      }
+
+      while (cursor < cStart) out.push(baseLines[cursor++]);
+      const localSlice = applyRange(hunksA, startIa, ia, cStart, cEnd);
+      const remoteSlice = applyRange(hunksB, startIb, ib, cStart, cEnd);
+
+      if (localSlice.join('\n') === remoteSlice.join('\n')) {
+        for (const l of localSlice) out.push(l);
+      } else if (!localSlice.length) {
+        for (const l of remoteSlice) out.push(l);
+      } else if (!remoteSlice.length) {
+        for (const l of localSlice) out.push(l);
+      } else {
+        // Both sides modified the same spot differently — preserve local lines + any non-duplicate remote lines
+        const seen = new Set(localSlice);
+        for (const l of localSlice) out.push(l);
+        for (const l of remoteSlice) {
+          if (!seen.has(l)) out.push(l);
+        }
+      }
+      cursor = cEnd;
+    }
+
+    while (cursor < baseLines.length) out.push(baseLines[cursor++]);
+    return out.join('\n');
+  }
+
   Glyph.UI = {
     APP_THEMES,
     CUSTOMIZABLE_THEME_COLORS,
     TEXT_SWATCHES,
     HIGHLIGHT_SWATCHES,
+    buildQrSvg,
+    mergeText3Way,
     toast,
     openPopover,
     closePopover,

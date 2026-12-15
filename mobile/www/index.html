@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1117">
+  <title>Glyph Mobile</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar" id="top-bar">
+      <div class="top-left">
+        <button type="button" class="icon-btn hide" id="btn-back" aria-label="Back"></button>
+        <div class="brand-wrap" id="brand-wrap">
+          <span class="brand-icon" id="brand-icon"></span>
+          <span class="top-title" id="top-title">Notes</span>
+        </div>
+      </div>
+      <div class="top-actions" id="top-actions">
+        <button type="button" class="icon-btn" id="btn-join-sync" title="Join Live Note or Tracker (QR / Code)" aria-label="Join Live Sync"></button>
+        <button type="button" class="icon-btn" id="btn-settings" title="Settings & Updates" aria-label="Settings"></button>
+      </div>
+    </header>
+
+    <!-- Main View Surface -->
+    <main class="main-surface" id="main-surface">
+      <!-- Dynamic view rendered here -->
+    </main>
+
+    <!-- Floating Action Button -->
+    <button type="button" class="fab" id="fab-add" aria-label="Create new item"></button>
+
+    <!-- Bottom 4-Tab Portable Navigation -->
+    <nav class="bottom-nav" id="bottom-nav" aria-label="Primary tabs">
+      <button type="button" class="nav-btn active" data-tab="notes">
+        <span class="nav-ico" id="nav-ico-notes"></span>
+        <span class="nav-lbl">Notes</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="todo">
+        <span class="nav-ico" id="nav-ico-todo"></span>
+        <span class="nav-lbl">Todo</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="tracker">
+        <span class="nav-ico" id="nav-ico-tracker"></span>
+        <span class="nav-lbl">Tracker</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="stickies">
+        <span class="nav-ico" id="nav-ico-stickies"></span>
+        <span class="nav-lbl">Stickies</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Sheet / Modal Root -->
+  <div id="modal-root"></div>
+
+  <!-- Toast Stack -->
+  <div id="toast-root" class="toast-root"></div>
+
+  <!-- Hidden file input for Import .txt / Backup JSON -->
+  <input type="file" id="hidden-file-input" class="hide" accept=".txt,.json,text/plain,application/json">
+
+  <!-- Vendored Offline QR Encoder & Decoder -->
+  <script src="vendor/qrcode.js"></script>
+  <script src="vendor/jsqr.js"></script>
+  <!-- Mobile App Modules -->
+  <script src="js/storage.js"></script>
+  <script src="js/merge.js"></script>
+  <script src="js/crypto_sync.js"></script>
+  <script src="js/updater.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

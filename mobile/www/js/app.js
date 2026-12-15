@@ -1,0 +1,1598 @@
+'use strict';
+
+(function (global) {
+  const GM = (global.GlyphMobile = global.GlyphMobile || {});
+  const $ = (s) => document.querySelector(s);
+
+  const ICONS = {
+    glyph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>',
+    back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+    plus: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+    qr: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h3M20 20h0"/></svg>',
+    settings: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>',
+    notes: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    todo: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+    tracker: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>',
+    stickies: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3z"/><polyline points="15 3 15 9 21 9"/></svg>',
+    search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+    sync: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>',
+    close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
+  };
+
+  const STICKY_COLORS = ['#7c6bff', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#ef4444'];
+
+  let state = GM.Storage.load();
+  let activeTab = 'notes'; // notes | todo | tracker | stickies
+  let activeNoteId = null;
+  let activeTrackerId = null;
+  let noteSearch = '';
+  let todoFilter = 'all'; // all | active | done
+  let syncPushTimer = null;
+  let noteHistory = { noteId: null, undo: [], redo: [] };
+  let activeScannerCleanup = null;
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatRelTime(ts) {
+    if (!ts) return '';
+    const diff = Math.max(0, Date.now() - Number(ts));
+    if (diff < 60000) return 'Just now';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  function toast(msg, kind = 'info', duration = 2400) {
+    const root = $('#toast-root');
+    if (!root) return;
+    while (root.children.length >= 2) root.firstElementChild.remove();
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = msg;
+    root.appendChild(el);
+    setTimeout(() => el.remove(), duration);
+  }
+
+  function buildQrSvg(text, sizePx = 180) {
+    if (!text || typeof global.qrcode !== 'function') return '';
+    try {
+      const qr = global.qrcode(0, 'M');
+      qr.addData(String(text), 'Byte');
+      qr.make();
+      const n = qr.getModuleCount();
+      const m = 4;
+      const tot = n + m * 2;
+      let path = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (qr.isDark(r, c)) path += `M${c + m},${r + m}h1v1h-1z`;
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${tot} ${tot}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges"><rect width="${tot}" height="${tot}" fill="#ffffff"/><path d="${path}" fill="#0f172a"/></svg>`;
+    } catch {
+      return '';
+    }
+  }
+
+  async function copyText(text) {
+    try {
+      if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.Clipboard) {
+        await global.Capacitor.Plugins.Clipboard.write({ string: String(text || '') });
+        return true;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(String(text || ''));
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = String(text || '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function persist() {
+    GM.Storage.save(state);
+  }
+
+  function applyTheme() {
+    const th = state.settings.theme || 'dark';
+    document.documentElement.dataset.theme = th;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.content = th === 'light' ? '#ffffff' : th === 'cobalt' ? '#15253d' : '#171a23';
+    }
+    if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.StatusBar) {
+      const sb = global.Capacitor.Plugins.StatusBar;
+      try {
+        sb.setStyle({ style: th === 'light' ? 'LIGHT' : 'DARK' }).catch(() => {});
+        sb.setBackgroundColor({ color: th === 'light' ? '#ffffff' : th === 'cobalt' ? '#15253d' : '#171a23' }).catch(() => {});
+      } catch {}
+    }
+  }
+
+  /* ---------- Live Sync Engine Wiring ---------- */
+  const syncClient = GM.Sync.createSyncClient({
+    onStatus({ itemId, status }) {
+      const note = state.notes.find((n) => n.id === itemId);
+      if (note) {
+        note.syncStatus = status;
+        if (activeNoteId === itemId) updateEditorSyncPill(note);
+        return;
+      }
+      const trk = state.trackers.find((t) => t.id === itemId);
+      if (trk) {
+        trk.syncStatus = status;
+        if (activeTrackerId === itemId) updateTrackerSyncPill(trk);
+      }
+    },
+    onRemoteUpdate({ itemId, kind, data }) {
+      if (kind === 'file') {
+        const note = state.notes.find((n) => n.id === itemId);
+        if (!note || !note.syncShareCode) return;
+        const remoteContent = String((data && data.content) ?? '').replace(/\r\n/g, '\n');
+        const remoteTitle = String((data && data.title) || '').trim();
+        const merged = GM.Merge.mergeText3Way(note.syncBaseContent, note.content, remoteContent);
+        note.syncBaseContent = merged;
+        if (remoteTitle && remoteTitle !== note.title) note.title = remoteTitle;
+        if (merged !== note.content) {
+          note.content = merged;
+          note.updatedAt = Date.now();
+          persist();
+          if (activeNoteId === note.id) {
+            const ta = $('#note-editor-ta');
+            const titleEl = $('#note-editor-title');
+            if (titleEl && document.activeElement !== titleEl) titleEl.value = note.title;
+            if (ta) {
+              const s = ta.selectionStart || 0;
+              const sc = ta.scrollTop;
+              ta.value = merged;
+              try { ta.setSelectionRange(Math.min(s, merged.length), Math.min(s, merged.length)); } catch {}
+              ta.scrollTop = sc;
+              updateNoteStats(merged);
+            }
+          }
+        }
+        if (merged !== remoteContent) {
+          scheduleLivePush('file', note, 250);
+        }
+        return;
+      }
+
+      const trk = state.trackers.find((t) => t.id === itemId);
+      if (!trk || !trk.syncShareCode) return;
+      const mergedData = GM.Merge.mergeTrackerRemoteData(trk.data, data);
+      const mergedStr = JSON.stringify(mergedData);
+      const remoteStr = JSON.stringify(GM.Merge.normalizeTrackerData(data, trk.data.title));
+      if (mergedStr !== JSON.stringify(trk.data)) {
+        trk.data = mergedData;
+        trk.updatedAt = Date.now();
+        persist();
+        if (activeTrackerId === trk.id) renderTrackerDetail(trk);
+      }
+      if (mergedStr !== remoteStr) {
+        scheduleLivePush('tracker', trk, 250);
+      }
+    }
+  });
+
+  function scheduleLivePush(kind, item, delayMs = 450) {
+    if (!item || !item.syncShareCode) return;
+    clearTimeout(syncPushTimer);
+    syncPushTimer = setTimeout(async () => {
+      syncPushTimer = null;
+      if (!item.syncShareCode) return;
+      if (kind === 'file') {
+        const text = String(item.content || '').replace(/\r\n/g, '\n');
+        const res = await syncClient.pushPayload(item.id, item.syncShareCode, {
+          v: 1,
+          kind: 'file',
+          title: item.title || 'Shared Note',
+          content: text,
+          updatedAt: Date.now()
+        });
+        if (res && res.ok) {
+          item.syncBaseContent = text;
+          persist();
+        }
+      } else {
+        await syncClient.pushPayload(item.id, item.syncShareCode, item.data);
+      }
+    }, delayMs);
+  }
+
+  function syncLabel(st) {
+    if (st === 'live') return 'Live';
+    if (st === 'syncing') return 'Syncing…';
+    if (st === 'connecting') return 'Connecting…';
+    if (st === 'standby') return 'Standby';
+    if (st === 'offline-queued') return 'Queued';
+    if (st === 'offline') return 'Offline';
+    if (st === 'error') return 'Error';
+    return 'Sync';
+  }
+
+  function updateEditorSyncPill(note) {
+    const btn = $('#btn-note-sync');
+    if (!btn || !note) return;
+    if (note.syncShareCode) {
+      const st = note.syncStatus || 'connecting';
+      btn.className = `sync-pill status-${st}`;
+      btn.innerHTML = `<span class="dot"></span><span>${esc(syncLabel(st))}</span>`;
+    } else {
+      btn.className = 'sync-pill';
+      btn.innerHTML = `${ICONS.sync}<span>Live Sync</span>`;
+    }
+  }
+
+  function updateTrackerSyncPill(trk) {
+    const btn = $('#btn-trk-sync');
+    if (!btn || !trk) return;
+    if (trk.syncShareCode) {
+      const st = trk.syncStatus || 'connecting';
+      btn.className = `sync-pill status-${st}`;
+      btn.innerHTML = `<span class="dot"></span><span>${esc(syncLabel(st))}</span>`;
+    } else {
+      btn.className = 'sync-pill';
+      btn.innerHTML = `${ICONS.sync}<span>Live Sync</span>`;
+    }
+  }
+
+  /* ---------- Sheet / Modal Helper ---------- */
+  function closeSheet() {
+    if (typeof activeScannerCleanup === 'function') {
+      activeScannerCleanup();
+      activeScannerCleanup = null;
+    }
+    const root = $('#modal-root');
+    if (root) root.innerHTML = '';
+  }
+
+  function openSheet({ title, bodyHtml, onBind }) {
+    closeSheet();
+    const root = $('#modal-root');
+    root.innerHTML = `
+      <div class="sheet-backdrop" id="sheet-backdrop">
+        <div class="sheet-card" role="dialog" aria-modal="true">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <div class="sheet-title">${esc(title)}</div>
+            <button type="button" class="icon-btn" id="sheet-close" aria-label="Close">${ICONS.close}</button>
+          </div>
+          <div id="sheet-body">${bodyHtml}</div>
+        </div>
+      </div>
+    `;
+    $('#sheet-close').addEventListener('click', closeSheet);
+    $('#sheet-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'sheet-backdrop') closeSheet();
+    });
+    if (typeof onBind === 'function') onBind($('#sheet-body'), closeSheet);
+  }
+
+  /* ---------- Navigation & Header Chrome ---------- */
+  function updateChrome() {
+    const isDetail = Boolean(activeNoteId || activeTrackerId);
+    $('#btn-back').classList.toggle('hide', !isDetail);
+    $('#brand-icon').classList.toggle('hide', isDetail);
+    $('#bottom-nav').classList.toggle('hide', isDetail);
+    $('#fab-add').classList.toggle('hide', isDetail || activeTab === 'todo');
+    $('#main-surface').classList.toggle('editor-mode', Boolean(activeNoteId));
+
+    document.querySelectorAll('.nav-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === activeTab);
+    });
+
+    if (activeNoteId) {
+      const note = state.notes.find((n) => n.id === activeNoteId);
+      $('#top-title').textContent = (note && note.title) || 'Note';
+    } else if (activeTrackerId) {
+      const trk = state.trackers.find((t) => t.id === activeTrackerId);
+      $('#top-title').textContent = (trk && trk.data && trk.data.title) || 'Tracker';
+    } else {
+      const labels = { notes: 'Notes', todo: 'Todo', tracker: 'Tracker', stickies: 'Stickies' };
+      $('#top-title').textContent = labels[activeTab] || 'Glyph';
+    }
+  }
+
+  function goBack() {
+    if (activeNoteId || activeTrackerId) {
+      syncClient.unwatch();
+      activeNoteId = null;
+      activeTrackerId = null;
+      render();
+      return true;
+    }
+    return false;
+  }
+
+  function switchTab(tab) {
+    if (activeNoteId || activeTrackerId) {
+      syncClient.unwatch();
+      activeNoteId = null;
+      activeTrackerId = null;
+    }
+    activeTab = tab;
+    render();
+  }
+
+  /* ---------- TAB 1: NOTES ---------- */
+  function renderNotesList() {
+    const q = noteSearch.trim().toLowerCase();
+    const list = [...state.notes]
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .filter((n) => !q || (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q));
+
+    const cardsHtml = list.length
+      ? `<div class="card-list">${list
+          .map((n) => {
+            const snippet = String(n.content || '').replace(/\n\s*\n+/g, '\n').trim().slice(0, 140) || 'Empty note…';
+            const lines = String(n.content || '').split('\n').length;
+            return `
+              <div class="item-card" data-open-note="${esc(n.id)}">
+                <div class="card-head">
+                  <div class="card-title">${esc(n.title || 'Untitled Note')}</div>
+                  ${n.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
+                </div>
+                <div class="card-snippet">${esc(snippet)}</div>
+                <div class="card-meta">
+                  <span>${lines} line${lines === 1 ? '' : 's'} · ${String(n.content || '').length} chars</span>
+                  <span>${esc(formatRelTime(n.updatedAt))}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}</div>`
+      : `<div class="empty-state">
+           <div class="empty-ico">${ICONS.notes}</div>
+           <h3>${q ? 'No matching notes' : 'No notes yet'}</h3>
+           <p>${q ? 'Try a different search keyword.' : 'Tap + to create a plain text note, or scan a Desktop Glyph QR code to live sync.'}</p>
+         </div>`;
+
+    $('#main-surface').innerHTML = `
+      <div class="search-bar">
+        ${ICONS.search}
+        <input type="search" id="notes-search-inp" placeholder="Search notes…" value="${esc(noteSearch)}">
+        <button type="button" class="btn btn-sm" id="btn-import-txt">Import .txt</button>
+      </div>
+      ${cardsHtml}
+    `;
+
+    $('#notes-search-inp').addEventListener('input', (e) => {
+      noteSearch = e.target.value;
+      renderNotesList();
+      const inp = $('#notes-search-inp');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    });
+    $('#btn-import-txt').addEventListener('click', () => triggerImportFile('txt'));
+    document.querySelectorAll('[data-open-note]').forEach((card) => {
+      card.addEventListener('click', () => openNote(card.dataset.openNote));
+    });
+  }
+
+  function updateNoteStats(text) {
+    const el = $('#note-editor-stats');
+    if (!el) return;
+    const str = String(text || '');
+    const lines = str ? str.split('\n').length : 1;
+    const words = str.trim() ? str.trim().split(/\s+/).length : 0;
+    el.textContent = `${lines} lines · ${words} words · ${str.length} chars`;
+  }
+
+  function openNote(id) {
+    const note = state.notes.find((n) => n.id === id);
+    if (!note) return;
+    activeNoteId = id;
+    activeTrackerId = null;
+    noteHistory = { noteId: id, undo: [note.content || ''], redo: [] };
+    updateChrome();
+    renderNoteEditor(note);
+    if (note.syncShareCode) {
+      syncClient.watch(note.id, note.syncShareCode);
+    } else {
+      syncClient.unwatch();
+    }
+  }
+
+  function renderNoteEditor(note) {
+    const wrapClass = state.settings.wordWrap ? '' : ' no-wrap';
+    $('#main-surface').innerHTML = `
+      <div class="editor-meta-bar">
+        <input type="text" class="editor-title-inp" id="note-editor-title" value="${esc(note.title || '')}" placeholder="Note title…">
+        <button type="button" class="sync-pill" id="btn-note-sync"></button>
+      </div>
+      <div class="editor-tools-bar">
+        <button type="button" class="editor-tool-btn" id="btn-ed-undo">Undo</button>
+        <button type="button" class="editor-tool-btn" id="btn-ed-redo">Redo</button>
+        <button type="button" class="editor-tool-btn" id="btn-ed-copy">Copy</button>
+        <button type="button" class="editor-tool-btn" id="btn-ed-export">Export .txt</button>
+        <button type="button" class="editor-tool-btn" id="btn-ed-delete" style="color:var(--danger)">Delete</button>
+      </div>
+      <textarea class="editor-textarea${wrapClass}" id="note-editor-ta" style="font-size:${Number(state.settings.fontSize) || 15}px" placeholder="Start typing…">${esc(note.content || '')}</textarea>
+      <div class="editor-status-bar">
+        <span id="note-editor-stats"></span>
+        <span>${note.syncShareCode ? 'AES-256-GCM Live Sync' : 'Saved locally'}</span>
+      </div>
+    `;
+    updateEditorSyncPill(note);
+    updateNoteStats(note.content || '');
+
+    const titleInp = $('#note-editor-title');
+    const ta = $('#note-editor-ta');
+
+    titleInp.addEventListener('input', () => {
+      note.title = titleInp.value;
+      note.updatedAt = Date.now();
+      $('#top-title').textContent = note.title || 'Note';
+      persist();
+      if (note.syncShareCode) scheduleLivePush('file', note, 450);
+    });
+
+    ta.addEventListener('input', () => {
+      note.content = ta.value;
+      note.updatedAt = Date.now();
+      if (noteHistory.undo[noteHistory.undo.length - 1] !== ta.value) {
+        noteHistory.undo.push(ta.value);
+        if (noteHistory.undo.length > 60) noteHistory.undo.shift();
+        noteHistory.redo = [];
+      }
+      updateNoteStats(ta.value);
+      persist();
+      if (note.syncShareCode) scheduleLivePush('file', note, 450);
+    });
+
+    $('#btn-ed-undo').addEventListener('click', () => {
+      if (noteHistory.undo.length <= 1) return;
+      const cur = noteHistory.undo.pop();
+      noteHistory.redo.push(cur);
+      const prev = noteHistory.undo[noteHistory.undo.length - 1];
+      ta.value = prev;
+      note.content = prev;
+      note.updatedAt = Date.now();
+      updateNoteStats(prev);
+      persist();
+      if (note.syncShareCode) scheduleLivePush('file', note, 300);
+    });
+
+    $('#btn-ed-redo').addEventListener('click', () => {
+      if (!noteHistory.redo.length) return;
+      const next = noteHistory.redo.pop();
+      noteHistory.undo.push(next);
+      ta.value = next;
+      note.content = next;
+      note.updatedAt = Date.now();
+      updateNoteStats(next);
+      persist();
+      if (note.syncShareCode) scheduleLivePush('file', note, 300);
+    });
+
+    $('#btn-ed-copy').addEventListener('click', async () => {
+      await copyText(ta.value);
+      toast('Note copied', 'success');
+    });
+
+    $('#btn-ed-export').addEventListener('click', () => {
+      const fname = (note.title || 'note').replace(/\.txt$/i, '') + '.txt';
+      downloadTextFile(fname, ta.value, 'text/plain');
+      toast(`Exported ${fname}`, 'success');
+    });
+
+    $('#btn-ed-delete').addEventListener('click', () => {
+      if (note.syncShareCode) syncClient.unwatch();
+      state.notes = state.notes.filter((n) => n.id !== note.id);
+      persist();
+      activeNoteId = null;
+      render();
+      toast('Note deleted', 'info');
+    });
+
+    $('#btn-note-sync').addEventListener('click', () => openItemSyncSheet('file', note));
+  }
+
+  /* ---------- TAB 2: TODO ---------- */
+  function renderTodoTab() {
+    const total = state.todos.length;
+    const done = state.todos.filter((t) => t.done).length;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    const visible = state.todos.filter((t) => {
+      if (todoFilter === 'active') return !t.done;
+      if (todoFilter === 'done') return t.done;
+      return true;
+    });
+
+    const listHtml = visible.length
+      ? `<div class="card-list">${visible
+          .map(
+            (t) => `
+          <div class="todo-item${t.done ? ' done' : ''}" data-todo-id="${esc(t.id)}">
+            <input type="checkbox" class="todo-check" data-todo-toggle="${esc(t.id)}"${t.done ? ' checked' : ''}>
+            <div class="todo-text">${esc(t.text)}</div>
+            <button type="button" class="prio-chip prio-${esc(t.priority || 'Medium')}" data-todo-prio="${esc(t.id)}" title="Tap to change priority">${esc(t.priority || 'Medium')}</button>
+            <button type="button" class="mini-del" data-todo-del="${esc(t.id)}" aria-label="Delete">×</button>
+          </div>`
+          )
+          .join('')}</div>`
+      : `<div class="empty-state">
+           <div class="empty-ico">${ICONS.todo}</div>
+           <h3>${todoFilter === 'done' ? 'No completed tasks yet' : 'All caught up!'}</h3>
+           <p>Add quick daily tasks above and check them off on the go.</p>
+         </div>`;
+
+    $('#main-surface').innerHTML = `
+      <form class="todo-add-row" id="todo-add-form">
+        <input type="text" id="todo-new-inp" placeholder="Add a quick task…" autocomplete="off">
+        <button type="submit" class="btn btn-primary" style="height:44px">Add</button>
+      </form>
+      <div class="progress-card">
+        <div class="progress-top">
+          <span>Daily Progress</span>
+          <span>${done} / ${total} done (${pct}%)</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+      </div>
+      <div class="filter-pills">
+        <button type="button" class="pill-btn${todoFilter === 'all' ? ' active' : ''}" data-tf="all">All (${total})</button>
+        <button type="button" class="pill-btn${todoFilter === 'active' ? ' active' : ''}" data-tf="active">Active (${total - done})</button>
+        <button type="button" class="pill-btn${todoFilter === 'done' ? ' active' : ''}" data-tf="done">Done (${done})</button>
+        ${done > 0 ? '<button type="button" class="btn btn-sm" id="btn-clear-done" style="margin-left:auto">Clear Done</button>' : ''}
+      </div>
+      ${listHtml}
+    `;
+
+    $('#todo-add-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = $('#todo-new-inp');
+      const text = (inp.value || '').trim();
+      if (!text) return;
+      state.todos.unshift({
+        id: GM.Storage.genId('todo'),
+        text,
+        done: false,
+        priority: 'Medium',
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      });
+      persist();
+      renderTodoTab();
+    });
+
+    document.querySelectorAll('[data-tf]').forEach((b) => {
+      b.addEventListener('click', () => {
+        todoFilter = b.dataset.tf;
+        renderTodoTab();
+      });
+    });
+
+    $('#btn-clear-done')?.addEventListener('click', () => {
+      state.todos = state.todos.filter((t) => !t.done);
+      persist();
+      renderTodoTab();
+      toast('Cleared completed tasks', 'info');
+    });
+
+    document.querySelectorAll('[data-todo-toggle]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const item = state.todos.find((t) => t.id === cb.dataset.todoToggle);
+        if (item) {
+          item.done = cb.checked;
+          item.updatedAt = Date.now();
+          persist();
+          renderTodoTab();
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-todo-prio]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = state.todos.find((t) => t.id === btn.dataset.todoPrio);
+        if (item) {
+          const order = ['Medium', 'High', 'Low'];
+          item.priority = order[(order.indexOf(item.priority || 'Medium') + 1) % order.length];
+          item.updatedAt = Date.now();
+          persist();
+          renderTodoTab();
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-todo-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.todos = state.todos.filter((t) => t.id !== btn.dataset.todoDel);
+        persist();
+        renderTodoTab();
+      });
+    });
+  }
+
+  /* ---------- TAB 3: TRACKER (100% Compatible with Desktop Glyph TODO Tracker) ---------- */
+  function trackerStats(data) {
+    const doneCol = (data.columns || []).find((c) => c.type === 'checkbox');
+    let total = 0, done = 0;
+    for (const s of data.sections || []) {
+      for (const r of s.rows || []) {
+        total++;
+        if (doneCol && r.cells && r.cells[doneCol.id]) done++;
+      }
+    }
+    return { sections: (data.sections || []).length, total, done, pct: total ? Math.round((done / total) * 100) : 0 };
+  }
+
+  function renderTrackerList() {
+    const list = [...state.trackers].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (!list.length) {
+      $('#main-surface').innerHTML = `
+        <div class="empty-state">
+          <div class="empty-ico">${ICONS.tracker}</div>
+          <h3>No Trackers Yet</h3>
+          <p>Create a structured TODO Tracker or scan a QR code from Desktop Glyph to edit a Live Shared Tracker in real time.</p>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="btn-trk-create-empty">+ New Tracker</button>
+            <button type="button" class="btn" id="btn-trk-join-empty">Scan / Join Shared</button>
+          </div>
+        </div>
+      `;
+      $('#btn-trk-create-empty').addEventListener('click', createNewTracker);
+      $('#btn-trk-join-empty').addEventListener('click', openJoinSyncSheet);
+      return;
+    }
+
+    $('#main-surface').innerHTML = `<div class="card-list">${list
+      .map((t) => {
+        const st = trackerStats(t.data);
+        return `
+          <div class="item-card" data-open-trk="${esc(t.id)}">
+            <div class="card-head">
+              <div class="card-title">${esc(t.data.title || 'TODO Tracker')}</div>
+              ${t.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
+            </div>
+            <div class="progress-track" style="margin:4px 0"><div class="progress-fill" style="width:${st.pct}%"></div></div>
+            <div class="card-meta">
+              <span>${st.sections} sections · ${st.done}/${st.total} done (${st.pct}%)</span>
+              <span>${esc(formatRelTime(t.updatedAt))}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('')}</div>`;
+
+    document.querySelectorAll('[data-open-trk]').forEach((el) => {
+      el.addEventListener('click', () => openTracker(el.dataset.openTrk));
+    });
+  }
+
+  function createNewTracker() {
+    const n = state.trackers.length + 1;
+    const item = {
+      id: GM.Storage.genId('trk'),
+      data: GM.Merge.createDefaultTracker(`Tracker ${n}`),
+      updatedAt: Date.now(),
+      syncShareCode: null,
+      syncStatus: ''
+    };
+    state.trackers.unshift(item);
+    persist();
+    openTracker(item.id);
+  }
+
+  function openTracker(id) {
+    const trk = state.trackers.find((t) => t.id === id);
+    if (!trk) return;
+    activeTrackerId = id;
+    activeNoteId = null;
+    updateChrome();
+    renderTrackerDetail(trk);
+    if (trk.syncShareCode) syncClient.watch(trk.id, trk.syncShareCode);
+    else syncClient.unwatch();
+  }
+
+  function renderTrackerDetail(trk) {
+    const data = trk.data;
+    const st = trackerStats(data);
+    const doneCol = data.columns.find((c) => c.type === 'checkbox');
+    const primaryTextCol = data.columns.find((c) => c.type === 'text') || data.columns.find((c) => c.type !== 'checkbox');
+    const extraCols = data.columns.filter((c) => c !== doneCol && c !== primaryTextCol);
+
+    const sectionsHtml = data.sections
+      .map((sec) => {
+        const rowsHtml = sec.rows
+          .map((row) => {
+            const isDone = Boolean(doneCol && row.cells[doneCol.id]);
+            const taskVal = primaryTextCol ? row.cells[primaryTextCol.id] || '' : '';
+            const extrasHtml = extraCols
+              .map((col) => {
+                const v = row.cells[col.id] ?? '';
+                if (col.type === 'select') {
+                  const opts = col.options && col.options.length ? col.options : ['High', 'Medium', 'Low'];
+                  return `<label class="trk-field-chip">${esc(col.name)}:
+                    <select data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}">
+                      ${opts.map((o) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+                    </select>
+                  </label>`;
+                }
+                if (col.type === 'date') {
+                  return `<label class="trk-field-chip">${esc(col.name)}:
+                    <input type="date" value="${esc(v)}" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}">
+                  </label>`;
+                }
+                return `<label class="trk-field-chip">${esc(col.name)}:
+                  <input type="${col.type === 'number' ? 'number' : 'text'}" value="${esc(v)}" placeholder="…" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}">
+                </label>`;
+              })
+              .join('');
+
+            return `
+              <div class="trk-row-card${isDone ? ' row-done' : ''}">
+                <div class="trk-row-top">
+                  ${doneCol ? `<input type="checkbox" class="todo-check" data-trk-cb="${esc(sec.id)}|${esc(row.id)}|${esc(doneCol.id)}"${isDone ? ' checked' : ''}>` : ''}
+                  ${primaryTextCol ? `<input type="text" class="trk-row-task" value="${esc(taskVal)}" placeholder="Task description…" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(primaryTextCol.id)}">` : ''}
+                  <button type="button" class="mini-del" data-trk-del-row="${esc(sec.id)}|${esc(row.id)}" aria-label="Delete item">×</button>
+                </div>
+                ${extrasHtml ? `<div class="trk-row-fields">${extrasHtml}</div>` : ''}
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="trk-section">
+            <div class="trk-sec-hdr">
+              <span class="trk-sec-dot" style="background:${esc(sec.color || '#3b82f6')}"></span>
+              <input type="text" class="trk-sec-title" value="${esc(sec.name)}" data-trk-sec-name="${esc(sec.id)}">
+              <span class="trk-sec-cnt">${sec.rows.length}</span>
+              <button type="button" class="mini-del" data-trk-del-sec="${esc(sec.id)}" aria-label="Delete section">×</button>
+            </div>
+            <div>${rowsHtml || '<div style="padding:10px 12px;font-size:12.5px;color:var(--fg-muted)">No items yet</div>'}</div>
+            <button type="button" class="trk-add-row" data-trk-add-row="${esc(sec.id)}">+ Add Item</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    $('#main-surface').innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <input type="text" class="text-input" id="trk-title-inp" value="${esc(data.title || 'TODO Tracker')}" style="flex:1;font-weight:700">
+        <button type="button" class="sync-pill" id="btn-trk-sync"></button>
+      </div>
+      <div class="progress-card">
+        <div class="progress-top">
+          <span>${st.sections} sections · ${st.total} items</span>
+          <span>${st.done} done (${st.pct}%)</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${st.pct}%"></div></div>
+      </div>
+      ${sectionsHtml}
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button type="button" class="btn" id="btn-trk-add-sec" style="flex:1">+ Add Section</button>
+        <button type="button" class="btn btn-danger" id="btn-trk-delete">Delete Tracker</button>
+      </div>
+    `;
+    updateTrackerSyncPill(trk);
+
+    const commitTrk = (rerender = false) => {
+      trk.updatedAt = Date.now();
+      persist();
+      if (trk.syncShareCode) scheduleLivePush('tracker', trk, 260);
+      if (rerender) renderTrackerDetail(trk);
+    };
+
+    $('#btn-trk-sync').addEventListener('click', () => openItemSyncSheet('tracker', trk));
+
+    $('#trk-title-inp').addEventListener('input', (e) => {
+      data.title = e.target.value;
+      data.titleUpdatedAt = Date.now();
+      $('#top-title').textContent = data.title || 'Tracker';
+      commitTrk(false);
+    });
+
+    document.querySelectorAll('[data-trk-sec-name]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const sec = data.sections.find((s) => s.id === inp.dataset.trkSecName);
+        if (sec) { sec.name = inp.value; sec.updatedAt = Date.now(); commitTrk(false); }
+      });
+    });
+
+    document.querySelectorAll('[data-trk-cb]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const [sid, rid, cid] = cb.dataset.trkCb.split('|');
+        const sec = data.sections.find((s) => s.id === sid);
+        const row = sec && sec.rows.find((r) => r.id === rid);
+        if (row) {
+          const now = Date.now();
+          row.cells[cid] = cb.checked;
+          row.cellTimes = row.cellTimes || {};
+          row.cellTimes[cid] = now;
+          row.updatedAt = now;
+          commitTrk(true);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-trk-cell]').forEach((el) => {
+      const ev = el.tagName === 'SELECT' || el.type === 'date' ? 'change' : 'input';
+      el.addEventListener(ev, () => {
+        const [sid, rid, cid] = el.dataset.trkCell.split('|');
+        const sec = data.sections.find((s) => s.id === sid);
+        const row = sec && sec.rows.find((r) => r.id === rid);
+        if (row) {
+          const now = Date.now();
+          row.cells[cid] = el.value;
+          row.cellTimes = row.cellTimes || {};
+          row.cellTimes[cid] = now;
+          row.updatedAt = now;
+          commitTrk(false);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-trk-add-row]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sec = data.sections.find((s) => s.id === btn.dataset.trkAddRow);
+        if (sec) {
+          sec.rows.push(GM.Merge.createEmptyRow(data.columns));
+          commitTrk(true);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-trk-del-row]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [sid, rid] = btn.dataset.trkDelRow.split('|');
+        const sec = data.sections.find((s) => s.id === sid);
+        if (sec) {
+          sec.rows = sec.rows.filter((r) => r.id !== rid);
+          data.deletedRows = data.deletedRows || {};
+          data.deletedRows[rid] = Date.now();
+          commitTrk(true);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-trk-del-sec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.trkDelSec;
+        data.sections = data.sections.filter((s) => s.id !== sid);
+        data.deletedSections = data.deletedSections || {};
+        data.deletedSections[sid] = Date.now();
+        commitTrk(true);
+      });
+    });
+
+    $('#btn-trk-add-sec').addEventListener('click', () => {
+      const idx = data.sections.length;
+      data.sections.push({
+        id: GM.Storage.genId('sec'),
+        name: `Section ${idx + 1}`,
+        color: GM.Merge.SECTION_COLORS[idx % GM.Merge.SECTION_COLORS.length],
+        collapsed: false,
+        updatedAt: Date.now(),
+        rows: []
+      });
+      commitTrk(true);
+    });
+
+    $('#btn-trk-delete').addEventListener('click', () => {
+      if (trk.syncShareCode) syncClient.unwatch();
+      state.trackers = state.trackers.filter((t) => t.id !== trk.id);
+      persist();
+      activeTrackerId = null;
+      render();
+      toast('Tracker deleted', 'info');
+    });
+  }
+
+  /* ---------- TAB 4: STICKY NOTES ---------- */
+  function renderStickiesTab() {
+    const list = [...state.stickies].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (!list.length) {
+      $('#main-surface').innerHTML = `
+        <div class="empty-state">
+          <div class="empty-ico">${ICONS.stickies}</div>
+          <h3>No Sticky Notes Yet</h3>
+          <p>Tap + to jot down quick reminders, snippets, or phone numbers.</p>
+        </div>
+      `;
+      return;
+    }
+
+    $('#main-surface').innerHTML = `<div class="sticky-grid">${list
+      .map(
+        (s) => `
+      <div class="sticky-card" style="--sticky-accent:${esc(s.color || '#7c6bff')}" data-edit-sticky="${esc(s.id)}">
+        <div class="sticky-title">${esc(s.title || 'Sticky Note')}</div>
+        <div class="sticky-body">${esc(s.content || 'Tap to edit…')}</div>
+        <div class="sticky-foot">
+          <span>${esc(formatRelTime(s.updatedAt))}</span>
+        </div>
+      </div>`
+      )
+      .join('')}</div>`;
+
+    document.querySelectorAll('[data-edit-sticky]').forEach((el) => {
+      el.addEventListener('click', () => openStickyEditor(el.dataset.editSticky));
+    });
+  }
+
+  function openStickyEditor(id = null) {
+    const existing = id ? state.stickies.find((s) => s.id === id) : null;
+    let chosenColor = (existing && existing.color) || STICKY_COLORS[0];
+
+    openSheet({
+      title: existing ? 'Edit Sticky Note' : 'New Sticky Note',
+      bodyHtml: `
+        <div class="field-group">
+          <label>Title</label>
+          <input type="text" class="text-input" id="stk-title" value="${esc(existing ? existing.title : '')}" placeholder="Quick title…">
+        </div>
+        <div class="field-group">
+          <label>Note</label>
+          <textarea class="text-area" id="stk-body" rows="5" style="font-family:var(--font-ui);font-size:14.5px" placeholder="Write something quick…">${esc(existing ? existing.content : '')}</textarea>
+        </div>
+        <div class="field-group">
+          <label>Accent Color</label>
+          <div class="color-dots" id="stk-colors">
+            ${STICKY_COLORS.map((c) => `<button type="button" class="color-dot-btn${c === chosenColor ? ' active' : ''}" data-sc="${c}" style="background:${c}"></button>`).join('')}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button type="button" class="btn btn-primary" id="stk-save" style="flex:1">Save Sticky</button>
+          ${existing ? '<button type="button" class="btn" id="stk-copy">Copy</button>' : ''}
+          ${existing ? '<button type="button" class="btn" id="stk-to-note">→ Note</button>' : ''}
+          ${existing ? '<button type="button" class="btn btn-danger" id="stk-del">Delete</button>' : ''}
+        </div>
+      `,
+      onBind(body, close) {
+        body.querySelectorAll('[data-sc]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            chosenColor = btn.dataset.sc;
+            body.querySelectorAll('[data-sc]').forEach((b) => b.classList.toggle('active', b === btn));
+          });
+        });
+
+        body.querySelector('#stk-save').addEventListener('click', () => {
+          const title = (body.querySelector('#stk-title').value || '').trim() || 'Sticky Note';
+          const content = body.querySelector('#stk-body').value || '';
+          if (existing) {
+            existing.title = title;
+            existing.content = content;
+            existing.color = chosenColor;
+            existing.updatedAt = Date.now();
+          } else {
+            state.stickies.unshift({
+              id: GM.Storage.genId('stk'),
+              title,
+              content,
+              color: chosenColor,
+              updatedAt: Date.now()
+            });
+          }
+          persist();
+          close();
+          renderStickiesTab();
+        });
+
+        body.querySelector('#stk-copy')?.addEventListener('click', async () => {
+          await copyText(body.querySelector('#stk-body').value || '');
+          toast('Copied sticky text', 'success');
+        });
+
+        body.querySelector('#stk-to-note')?.addEventListener('click', () => {
+          const title = (body.querySelector('#stk-title').value || '').trim() || 'Sticky Note';
+          const content = body.querySelector('#stk-body').value || '';
+          const note = {
+            id: GM.Storage.genId('note'),
+            title: title.endsWith('.txt') ? title : `${title}.txt`,
+            content,
+            updatedAt: Date.now(),
+            syncShareCode: null,
+            syncStatus: '',
+            syncBaseContent: null
+          };
+          state.notes.unshift(note);
+          persist();
+          close();
+          activeTab = 'notes';
+          openNote(note.id);
+          toast('Converted to Note', 'success');
+        });
+
+        body.querySelector('#stk-del')?.addEventListener('click', () => {
+          state.stickies = state.stickies.filter((s) => s.id !== existing.id);
+          persist();
+          close();
+          renderStickiesTab();
+          toast('Sticky deleted', 'info');
+        });
+      }
+    });
+  }
+
+  /* ---------- LIVE SYNC SHARE SHEET (QR + Share Code) ---------- */
+  function openItemSyncSheet(kind, item) {
+    const isFile = kind === 'file';
+    const isShared = Boolean(item.syncShareCode);
+    const label = isFile ? 'Note' : 'Tracker';
+    const qrHtml = isShared ? buildQrSvg(item.syncShareCode, 176) : '';
+
+    openSheet({
+      title: `Live Sync — ${label}`,
+      bodyHtml: isShared
+        ? `
+          <div style="font-size:13px;color:var(--live);font-weight:700;margin-bottom:8px">
+            ● Live Sync Active (AES-256-GCM Encrypted)
+          </div>
+          ${qrHtml ? `<div class="qr-center"><div class="qr-frame" id="mob-qr-frame">${qrHtml}</div><div style="font-size:12px;color:var(--fg-muted)">Scan from another phone or paste on Desktop Glyph</div></div>` : ''}
+          <div class="field-group">
+            <label>Share Code</label>
+            <textarea class="text-area" id="mob-share-code" rows="3" readonly>${esc(item.syncShareCode)}</textarea>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="mob-copy-code" style="flex:1">Copy Share Code</button>
+            <button type="button" class="btn btn-danger" id="mob-stop-sync">Stop Sync</button>
+          </div>
+        `
+        : `
+          <p style="margin:0 0 12px;font-size:13.5px;color:var(--fg-secondary);line-height:1.5">
+            Start 1-tap Live Sync to edit this ${label.toLowerCase()} in real time between <b>Desktop Glyph</b> and <b>Glyph Mobile</b>. Everything is encrypted locally (AES-256-GCM) before upload.
+          </p>
+          <div id="mob-sync-fb" style="font-size:12.5px;color:var(--danger);margin-bottom:8px"></div>
+          <button type="button" class="btn btn-primary" id="mob-start-sync" style="width:100%">Start Live Sync &amp; Generate QR</button>
+        `,
+      onBind(body, close) {
+        body.querySelector('#mob-copy-code')?.addEventListener('click', async () => {
+          await copyText(item.syncShareCode);
+          toast('Share Code copied!', 'success');
+        });
+
+        body.querySelector('#mob-stop-sync')?.addEventListener('click', () => {
+          syncClient.unwatch();
+          item.syncShareCode = null;
+          item.syncStatus = '';
+          if (isFile) item.syncBaseContent = null;
+          persist();
+          close();
+          if (isFile) updateEditorSyncPill(item);
+          else updateTrackerSyncPill(item);
+          toast('Stopped Live Sync — local copy kept', 'info');
+        });
+
+        body.querySelector('#mob-start-sync')?.addEventListener('click', async () => {
+          const btn = body.querySelector('#mob-start-sync');
+          const fb = body.querySelector('#mob-sync-fb');
+          btn.disabled = true;
+          btn.textContent = 'Encrypting & creating room…';
+          fb.textContent = '';
+
+          const payload = isFile
+            ? { v: 1, kind: 'file', title: item.title || 'Shared Note', content: String(item.content || '').replace(/\r\n/g, '\n'), updatedAt: Date.now() }
+            : item.data;
+
+          const res = await syncClient.createRoom({
+            itemId: item.id,
+            kind,
+            payload,
+            dbUrl: state.settings.firebaseDbUrl || ''
+          });
+          if (res && res.ok) {
+            item.syncShareCode = res.shareCode;
+            item.syncStatus = 'live';
+            if (isFile) item.syncBaseContent = payload.content;
+            persist();
+            if (isFile) updateEditorSyncPill(item);
+            else updateTrackerSyncPill(item);
+            openItemSyncSheet(kind, item);
+            toast('Live Sync active!', 'success');
+          } else {
+            btn.disabled = false;
+            btn.textContent = 'Start Live Sync & Generate QR';
+            fb.textContent = (res && res.error) || 'Could not start Live Sync.';
+          }
+        });
+      }
+    });
+  }
+
+  /* ---------- UNIFIED JOIN SHEET (Camera QR Scanner + Paste Share Code) ---------- */
+  async function joinByCode(rawCode) {
+    const code = String(rawCode || '').trim();
+    if (!code) return { ok: false, error: 'Please paste or scan a GLYPH1:… Share Code.' };
+
+    const existingNote = state.notes.find((n) => n.syncShareCode === code);
+    if (existingNote) {
+      closeSheet();
+      activeTab = 'notes';
+      openNote(existingNote.id);
+      return { ok: true, kind: 'file', alreadyOpen: true };
+    }
+    const existingTrk = state.trackers.find((t) => t.syncShareCode === code);
+    if (existingTrk) {
+      closeSheet();
+      activeTab = 'tracker';
+      openTracker(existingTrk.id);
+      return { ok: true, kind: 'tracker', alreadyOpen: true };
+    }
+
+    const res = await syncClient.joinRoom(code);
+    if (!res || !res.ok) return res || { ok: false, error: 'Could not join shared room.' };
+
+    const isFile = res.kind === 'file' || (res.data && res.data.kind === 'file');
+    if (isFile) {
+      const content = String((res.data && res.data.content) ?? '').replace(/\r\n/g, '\n');
+      const note = {
+        id: GM.Storage.genId('note'),
+        title: String((res.data && res.data.title) || 'Shared Note.txt').trim() || 'Shared Note.txt',
+        content,
+        updatedAt: Date.now(),
+        syncShareCode: res.shareCode,
+        syncStatus: 'live',
+        syncBaseContent: content
+      };
+      state.notes.unshift(note);
+      persist();
+      closeSheet();
+      activeTab = 'notes';
+      openNote(note.id);
+      toast('Joined Live Shared Note!', 'success');
+      return { ok: true, kind: 'file', item: note };
+    }
+
+    const trk = {
+      id: GM.Storage.genId('trk'),
+      data: GM.Merge.normalizeTrackerData(res.data || {}, 'Shared Tracker'),
+      updatedAt: Date.now(),
+      syncShareCode: res.shareCode,
+      syncStatus: 'live'
+    };
+    state.trackers.unshift(trk);
+    persist();
+    closeSheet();
+    activeTab = 'tracker';
+    openTracker(trk.id);
+    toast('Joined Live Shared Tracker!', 'success');
+    return { ok: true, kind: 'tracker', item: trk };
+  }
+
+  function openJoinSyncSheet() {
+    openSheet({
+      title: 'Join Live Note or Tracker',
+      bodyHtml: `
+        <div id="qr-scan-area" class="hide">
+          <div class="scanner-box">
+            <video id="qr-video" playsinline muted></video>
+            <div class="scanner-reticle"></div>
+          </div>
+          <div style="text-align:center;font-size:12px;color:var(--fg-muted);margin-bottom:10px">
+            Point camera at Desktop Glyph's QR code…
+          </div>
+        </div>
+        <button type="button" class="btn" id="btn-toggle-qr-cam" style="width:100%;margin-bottom:12px">
+          ${ICONS.qr}<span>Scan QR Code with Camera</span>
+        </button>
+        <div class="field-group">
+          <label>Or Paste GLYPH1:… Share Code</label>
+          <textarea class="text-area" id="join-code-inp" rows="3" placeholder="GLYPH1:…"></textarea>
+        </div>
+        <div id="join-fb" style="font-size:12.5px;color:var(--danger);margin-bottom:8px"></div>
+        <button type="button" class="btn btn-primary" id="btn-join-submit" style="width:100%">Join &amp; Open Live</button>
+      `,
+      onBind(body) {
+        const scanArea = body.querySelector('#qr-scan-area');
+        const video = body.querySelector('#qr-video');
+        const camBtn = body.querySelector('#btn-toggle-qr-cam');
+        const codeInp = body.querySelector('#join-code-inp');
+        const fb = body.querySelector('#join-fb');
+        const submitBtn = body.querySelector('#btn-join-submit');
+        let stream = null;
+        let rafId = 0;
+
+        const stopCam = () => {
+          if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+          if (stream) {
+            stream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+            stream = null;
+          }
+          scanArea.classList.add('hide');
+          camBtn.innerHTML = `${ICONS.qr}<span>Scan QR Code with Camera</span>`;
+        };
+        activeScannerCleanup = stopCam;
+
+        const runJoin = async (code) => {
+          submitBtn.disabled = true;
+          fb.textContent = '';
+          submitBtn.textContent = 'Connecting & decrypting…';
+          const res = await joinByCode(code);
+          if (!res || !res.ok) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Join & Open Live';
+            fb.textContent = (res && res.error) || 'Could not join shared room.';
+          }
+        };
+
+        camBtn.addEventListener('click', async () => {
+          if (stream) { stopCam(); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            fb.textContent = 'Camera unavailable — paste the GLYPH1:… Share Code below.';
+            return;
+          }
+          try {
+            fb.textContent = '';
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            video.srcObject = stream;
+            await video.play();
+            scanArea.classList.remove('hide');
+            camBtn.textContent = 'Stop Camera';
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const tick = () => {
+              if (!stream) return;
+              if (video.readyState === video.HAVE_ENOUGH_DATA && typeof global.jsQR === 'function') {
+                canvas.width = video.videoWidth || 480;
+                canvas.height = video.videoHeight || 480;
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const qr = global.jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+                if (qr && qr.data && qr.data.startsWith('GLYPH1:')) {
+                  stopCam();
+                  codeInp.value = qr.data;
+                  runJoin(qr.data);
+                  return;
+                }
+              }
+              rafId = requestAnimationFrame(tick);
+            };
+            rafId = requestAnimationFrame(tick);
+          } catch {
+            stopCam();
+            fb.textContent = 'Camera permission denied — paste the Share Code below.';
+          }
+        });
+
+        submitBtn.addEventListener('click', () => runJoin(codeInp.value));
+      }
+    });
+  }
+
+  /* ---------- SETTINGS & CHECK FOR UPDATES SHEET ---------- */
+  function openSettingsSheet() {
+    openSheet({
+      title: 'Settings & Updates',
+      bodyHtml: `
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">Theme</div>
+            <div class="setting-sub">Matches Desktop Glyph themes</div>
+          </div>
+          <div class="seg-group" id="set-theme-seg">
+            <button type="button" data-th="dark" class="${state.settings.theme === 'dark' ? 'active' : ''}">Dark</button>
+            <button type="button" data-th="light" class="${state.settings.theme === 'light' ? 'active' : ''}">Light</button>
+            <button type="button" data-th="cobalt" class="${state.settings.theme === 'cobalt' ? 'active' : ''}">Cobalt</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">Editor Font Size</div>
+            <div class="setting-sub"><span id="set-fsize-lbl">${state.settings.fontSize}px</span></div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button type="button" class="btn btn-sm" id="set-fs-dec">A-</button>
+            <button type="button" class="btn btn-sm" id="set-fs-inc">A+</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">Word Wrap</div>
+            <div class="setting-sub">Wrap long lines inside Notes editor</div>
+          </div>
+          <button type="button" class="btn btn-sm${state.settings.wordWrap ? ' btn-primary' : ''}" id="set-wrap-btn">${state.settings.wordWrap ? 'ON' : 'OFF'}</button>
+        </div>
+
+        <div class="setting-row" style="flex-direction:column;align-items:stretch">
+          <div>
+            <div class="setting-name">Custom Firebase URL (Optional)</div>
+            <div class="setting-sub">Leave empty to use Glyph's built-in free Live Sync server</div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <input type="url" class="text-input" id="set-fb-url" placeholder="Default: Glyph Built-in Cloud Sync" value="${esc(state.settings.firebaseDbUrl || '')}" style="flex:1;height:36px">
+            <button type="button" class="btn btn-sm" id="set-fb-save">Save</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">Local Backup</div>
+            <div class="setting-sub">Export or restore all Notes, Todos, Trackers &amp; Stickies</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" id="btn-export-bkp">Export</button>
+            <button type="button" class="btn btn-sm" id="btn-import-bkp">Restore</button>
+          </div>
+        </div>
+
+        <div style="margin-top:12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div>
+              <div class="setting-name">Glyph Mobile v${esc(GM.Updater.APP_VERSION)}</div>
+              <div class="setting-sub">Updates via GitHub Releases (sriranjit/glyph)</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-check-updates">Check for Updates</button>
+          </div>
+          <div id="upd-result-area"></div>
+        </div>
+      `,
+      onBind(body) {
+        body.querySelectorAll('#set-theme-seg button').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.settings.theme = btn.dataset.th;
+            persist();
+            applyTheme();
+            body.querySelectorAll('#set-theme-seg button').forEach((b) => b.classList.toggle('active', b === btn));
+          });
+        });
+
+        const updateFs = (delta) => {
+          state.settings.fontSize = Math.max(12, Math.min(22, (Number(state.settings.fontSize) || 15) + delta));
+          persist();
+          body.querySelector('#set-fsize-lbl').textContent = `${state.settings.fontSize}px`;
+          const ta = $('#note-editor-ta');
+          if (ta) ta.style.fontSize = `${state.settings.fontSize}px`;
+        };
+        body.querySelector('#set-fs-dec').addEventListener('click', () => updateFs(-1));
+        body.querySelector('#set-fs-inc').addEventListener('click', () => updateFs(1));
+
+        const wrapBtn = body.querySelector('#set-wrap-btn');
+        wrapBtn.addEventListener('click', () => {
+          state.settings.wordWrap = !state.settings.wordWrap;
+          persist();
+          wrapBtn.textContent = state.settings.wordWrap ? 'ON' : 'OFF';
+          wrapBtn.classList.toggle('btn-primary', state.settings.wordWrap);
+          const ta = $('#note-editor-ta');
+          if (ta) ta.classList.toggle('no-wrap', !state.settings.wordWrap);
+        });
+
+        body.querySelector('#set-fb-save').addEventListener('click', () => {
+          const val = (body.querySelector('#set-fb-url').value || '').trim();
+          state.settings.firebaseDbUrl = val;
+          persist();
+          toast(val ? 'Saved custom Firebase URL' : 'Using Glyph built-in sync server', 'success');
+        });
+
+        body.querySelector('#btn-export-bkp').addEventListener('click', () => {
+          downloadTextFile(`glyph-mobile-backup-${new Date().toISOString().slice(0, 10)}.json`, GM.Storage.exportBackupJson(state), 'application/json');
+          toast('Backup exported!', 'success');
+        });
+        body.querySelector('#btn-import-bkp').addEventListener('click', () => triggerImportFile('json'));
+
+        const chkBtn = body.querySelector('#btn-check-updates');
+        const updArea = body.querySelector('#upd-result-area');
+        chkBtn.addEventListener('click', async () => {
+          chkBtn.disabled = true;
+          updArea.innerHTML = '<div class="update-card" style="font-size:13px;color:var(--fg-secondary)">Checking GitHub Releases…</div>';
+          const res = await GM.Updater.checkForUpdates();
+          chkBtn.disabled = false;
+          if (!res.ok) {
+            updArea.innerHTML = `<div class="update-card" style="color:var(--danger);font-size:13px">${esc(res.error)}</div>`;
+            return;
+          }
+          if (!res.hasUpdate) {
+            updArea.innerHTML = `<div class="update-card" style="color:var(--live);font-size:13px;font-weight:600">✓ You're up to date (v${esc(res.currentVersion)})</div>`;
+            return;
+          }
+          updArea.innerHTML = `
+            <div class="update-card">
+              <div style="font-weight:700;color:var(--accent);font-size:14px">Update Available: v${esc(res.latestVersion)}</div>
+              <div style="font-size:12px;color:var(--fg-muted);margin-top:2px">
+                ${res.apkAsset ? `${esc(res.apkAsset.name)} (${esc(GM.Updater.formatBytes(res.apkAsset.size))})` : 'APK release asset pending'}
+              </div>
+              ${res.releaseNotes ? `<div class="update-notes">${esc(res.releaseNotes)}</div>` : ''}
+              <div id="upd-prog-wrap" class="hide" style="margin:8px 0">
+                <div class="progress-track"><div class="progress-fill" id="upd-prog-fill" style="width:0%"></div></div>
+                <div id="upd-prog-lbl" style="font-size:11.5px;color:var(--fg-muted);margin-top:4px">Downloading…</div>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:8px">
+                ${res.apkAsset ? '<button type="button" class="btn btn-primary btn-sm" id="btn-install-apk" style="flex:1">Download &amp; Install APK</button>' : ''}
+                <a class="btn btn-sm" href="${esc(res.releaseUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Release Page ↗</a>
+              </div>
+            </div>
+          `;
+          updArea.querySelector('#btn-install-apk')?.addEventListener('click', async () => {
+            const instBtn = updArea.querySelector('#btn-install-apk');
+            const pWrap = updArea.querySelector('#upd-prog-wrap');
+            const pFill = updArea.querySelector('#upd-prog-fill');
+            const pLbl = updArea.querySelector('#upd-prog-lbl');
+            instBtn.disabled = true;
+            pWrap.classList.remove('hide');
+            const instRes = await GM.Updater.downloadAndInstallApk(res.apkAsset, (pct) => {
+              pFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+              pLbl.textContent = `Downloading update… ${pct}%`;
+            });
+            if (!instRes || !instRes.ok) {
+              instBtn.disabled = false;
+              toast((instRes && instRes.error) || 'Update failed', 'error');
+            } else {
+              pFill.style.width = '100%';
+              pLbl.textContent = instRes.native ? 'Opening Android installer…' : 'APK download started!';
+              toast(instRes.native ? 'Launching Android update installer…' : 'APK download started!', 'success');
+            }
+          });
+        });
+      }
+    });
+  }
+
+  /* ---------- File Helpers ---------- */
+  let importMode = 'txt';
+  function triggerImportFile(mode) {
+    importMode = mode;
+    const inp = $('#hidden-file-input');
+    inp.accept = mode === 'json' ? '.json,application/json' : '.txt,text/plain';
+    inp.value = '';
+    inp.click();
+  }
+
+  function downloadTextFile(fileName, content, mime) {
+    const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /* ---------- Main Render ---------- */
+  function render() {
+    updateChrome();
+    if (activeNoteId) {
+      const note = state.notes.find((n) => n.id === activeNoteId);
+      if (note) { renderNoteEditor(note); return; }
+      activeNoteId = null;
+      updateChrome();
+    }
+    if (activeTrackerId) {
+      const trk = state.trackers.find((t) => t.id === activeTrackerId);
+      if (trk) { renderTrackerDetail(trk); return; }
+      activeTrackerId = null;
+      updateChrome();
+    }
+    if (activeTab === 'notes') renderNotesList();
+    else if (activeTab === 'todo') renderTodoTab();
+    else if (activeTab === 'tracker') renderTrackerList();
+    else if (activeTab === 'stickies') renderStickiesTab();
+  }
+
+  function handleFabClick() {
+    if (activeTab === 'notes') {
+      const note = {
+        id: GM.Storage.genId('note'),
+        title: `Note ${state.notes.length + 1}.txt`,
+        content: '',
+        updatedAt: Date.now(),
+        syncShareCode: null,
+        syncStatus: '',
+        syncBaseContent: null
+      };
+      state.notes.unshift(note);
+      persist();
+      openNote(note.id);
+    } else if (activeTab === 'tracker') {
+      createNewTracker();
+    } else if (activeTab === 'stickies') {
+      openStickyEditor(null);
+    }
+  }
+
+  /* ---------- Boot ---------- */
+  function boot() {
+    $('#brand-icon').innerHTML = ICONS.glyph;
+    $('#btn-back').innerHTML = ICONS.back;
+    $('#btn-join-sync').innerHTML = ICONS.qr;
+    $('#btn-settings').innerHTML = ICONS.settings;
+    $('#fab-add').innerHTML = ICONS.plus;
+    $('#nav-ico-notes').innerHTML = ICONS.notes;
+    $('#nav-ico-todo').innerHTML = ICONS.todo;
+    $('#nav-ico-tracker').innerHTML = ICONS.tracker;
+    $('#nav-ico-stickies').innerHTML = ICONS.stickies;
+
+    applyTheme();
+
+    $('#btn-back').addEventListener('click', goBack);
+    $('#btn-join-sync').addEventListener('click', openJoinSyncSheet);
+    $('#btn-settings').addEventListener('click', openSettingsSheet);
+    $('#fab-add').addEventListener('click', handleFabClick);
+
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    $('#hidden-file-input').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result || '');
+        if (importMode === 'json') {
+          try {
+            state = GM.Storage.parseBackupJson(text);
+            persist();
+            applyTheme();
+            closeSheet();
+            render();
+            toast('Backup restored!', 'success');
+          } catch (err) {
+            toast((err && err.message) || 'Invalid backup file', 'error');
+          }
+        } else {
+          const note = {
+            id: GM.Storage.genId('note'),
+            title: file.name || 'Imported.txt',
+            content: text.replace(/\r\n/g, '\n'),
+            updatedAt: Date.now(),
+            syncShareCode: null,
+            syncStatus: '',
+            syncBaseContent: null
+          };
+          state.notes.unshift(note);
+          persist();
+          openNote(note.id);
+          toast(`Imported ${note.title}`, 'success');
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // Battery & Firebase Spark Free-Tier protection: drop SSE immediately when app is backgrounded!
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) syncClient.pauseForBackground();
+      else syncClient.resumeFromBackground();
+    });
+
+    if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.App) {
+      const CapApp = global.Capacitor.Plugins.App;
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) syncClient.resumeFromBackground();
+        else syncClient.pauseForBackground();
+      });
+      CapApp.addListener('backButton', () => {
+        if ($('#sheet-backdrop')) { closeSheet(); return; }
+        if (goBack()) return;
+        CapApp.exitApp();
+      });
+    }
+
+    render();
+  }
+
+  GM.App = {
+    getState: () => state,
+    switchTab,
+    openNote,
+    openTracker,
+    openStickyEditor,
+    openJoinSyncSheet,
+    openSettingsSheet,
+    joinByCode,
+    goBack,
+    syncClient,
+    render
+  };
+
+  document.addEventListener('DOMContentLoaded', boot);
+})(window);

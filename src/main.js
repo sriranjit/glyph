@@ -2352,8 +2352,9 @@ ipcMain.handle('sync:setActiveTab', (_e, opts) => {
 
 ipcMain.handle('sync:push', async (_e, opts) => {
   initScheduleAndSyncSystems();
-  const { tabId, shareCode, trackerData } = opts || {};
-  return syncManager.pushTrackerData(tabId, shareCode, trackerData);
+  const { tabId, shareCode, trackerData, fileData, payload } = opts || {};
+  const body = payload !== undefined ? payload : fileData !== undefined ? fileData : trackerData;
+  return syncManager.pushTrackerData(tabId, shareCode, body);
 });
 
 ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
