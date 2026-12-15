@@ -2008,7 +2008,7 @@ ipcMain.handle('image:savePasted', async (_e, opts) => {
 /* ---------- Floating Always-on-Top Sticky Notes Window ---------- */
 let stickyWindow = null;
 let stickyMode = 'card';
-let stickyCardBounds = { width: 348, height: 410 };
+let stickyCardBounds = { width: 376, height: 438 };
 let stickyThemeSnapshot = null;
 // Generous 128x128 transparent canvas around the 54px orb so Gaussian blur fades smoothly to 0 alpha without square window clipping
 const STICKY_ORB_SIZE = 128;
@@ -2087,8 +2087,8 @@ function createOrShowStickyWindow(opts) {
   stickyMode = requestedMode || (data.mode === 'orb' ? 'orb' : 'card');
   const savedBounds = data.cardBounds || {};
   stickyCardBounds = {
-    width: Math.max(276, Math.min(Number(savedBounds.width) || 348, 680)),
-    height: Math.max(280, Math.min(Number(savedBounds.height) || 410, 820))
+    width: Math.max(304, Math.min(Number(savedBounds.width) || 376, 700)),
+    height: Math.max(308, Math.min(Number(savedBounds.height) || 438, 840))
   };
 
   const primary = screen.getPrimaryDisplay().workArea;
@@ -2107,10 +2107,10 @@ function createOrShowStickyWindow(opts) {
     y: clamped.y,
     width: clamped.width,
     height: clamped.height,
-    minWidth: stickyMode === 'orb' ? STICKY_ORB_SIZE : 276,
-    minHeight: stickyMode === 'orb' ? STICKY_ORB_SIZE : 280,
-    maxWidth: 680,
-    maxHeight: 820,
+    minWidth: stickyMode === 'orb' ? STICKY_ORB_SIZE : 304,
+    minHeight: stickyMode === 'orb' ? STICKY_ORB_SIZE : 308,
+    maxWidth: 700,
+    maxHeight: 840,
     show: false,
     frame: false,
     transparent: true,
@@ -2194,26 +2194,26 @@ function applyStickyWindowMode(nextMode) {
   const curBounds = stickyWindow.getBounds();
   if (stickyMode === 'card') {
     stickyCardBounds = {
-      width: Math.max(276, Math.min(curBounds.width, 680)),
-      height: Math.max(280, Math.min(curBounds.height, 820))
+      width: Math.max(304, Math.min(curBounds.width, 700)),
+      height: Math.max(308, Math.min(curBounds.height, 840))
     };
   }
   stickyMode = target;
 
   if (target === 'orb') {
     // Anchor orb to top-right corner of the card (accounting for transparent blur bleed) so collapsing feels natural
-    const orbX = curBounds.x + curBounds.width - STICKY_ORB_SIZE + 22;
-    const orbY = curBounds.y - 22;
+    const orbX = curBounds.x + curBounds.width - STICKY_ORB_SIZE + 12;
+    const orbY = curBounds.y - 12;
     const next = clampWindowToWorkArea(orbX, orbY, STICKY_ORB_SIZE, STICKY_ORB_SIZE);
     stickyWindow.setResizable(false);
     stickyWindow.setMinimumSize(STICKY_ORB_SIZE, STICKY_ORB_SIZE);
     stickyWindow.setBounds(next, false);
   } else {
     // Expand leftward from the orb's right edge so it stays pinned where user placed it
-    const cardX = curBounds.x + curBounds.width - stickyCardBounds.width - 22;
-    const cardY = curBounds.y + 22;
+    const cardX = curBounds.x + curBounds.width - stickyCardBounds.width - 12;
+    const cardY = curBounds.y + 12;
     const next = clampWindowToWorkArea(cardX, cardY, stickyCardBounds.width, stickyCardBounds.height);
-    stickyWindow.setMinimumSize(276, 280);
+    stickyWindow.setMinimumSize(304, 308);
     stickyWindow.setResizable(true);
     stickyWindow.setBounds(next, false);
   }

@@ -4417,7 +4417,7 @@
     els.rt.addEventListener('dblclick', (e) => maybeAutoFindSelectedWord(e));
 
     els.pv.addEventListener('click', async (e) => {
-      const copyBtn = e.target.closest('.md-copy-btn');
+      const copyBtn = e.target.closest('.md-copy-btn[data-copy-code]');
       if (copyBtn) {
         const code = decodeURIComponent(copyBtn.dataset.copyCode || '');
         try {

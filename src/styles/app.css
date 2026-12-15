@@ -5607,16 +5607,35 @@ body.zen-mode .statusbar {
   opacity: 1;
 }
 
-/* Markdown Mermaid Diagram Cards & Zoom Modal */
+/* Markdown Mermaid Diagram Cards & Live Browser-Grade Interactive Zoom/Pan Viewer */
+:root[data-app-theme="ubuntu-cobalt"] #pv h1,
+:root[data-app-theme="ubuntu-cobalt"] #pv h2,
+:root[data-app-theme="ubuntu-cobalt"] #pv h3,
+:root[data-app-theme="ubuntu-cobalt"] #pv h4,
+:root[data-app-theme="ubuntu-cobalt"] #pv h5,
+:root[data-app-theme="ubuntu-cobalt"] #pv h6 {
+  color: #ffffff;
+  border-color: #0e4a80;
+}
+:root[data-app-theme="ubuntu-cobalt"] #pv .md-copy-btn {
+  background: #002749;
+  border-color: #165e9e;
+  color: #dbeafe;
+}
+:root[data-app-theme="ubuntu-cobalt"] #pv .md-copy-btn:hover {
+  background: #0c3b66;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
 .md-mermaid-wrap {
   margin: 14px 0;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--code-bg);
+  background: #161b26;
   overflow: hidden;
 }
 :root[data-theme="light"]:not([data-app-theme="ubuntu-cobalt"]) .md-mermaid-wrap {
-  background: var(--bg-editor);
+  background: #ffffff;
 }
 :root[data-app-theme="ubuntu-cobalt"] .md-mermaid-wrap {
   border-color: #0d3d6b;
@@ -5632,26 +5651,60 @@ body.zen-mode .statusbar {
   align-items: center;
   gap: 5px;
 }
-.md-mermaid-stage {
-  padding: 18px 16px;
-  overflow-x: auto;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 90px;
+.md-mmd-pct {
+  min-width: 34px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
 }
-.md-mermaid-stage svg {
+:root[data-app-theme="ubuntu-cobalt"] .md-mmd-pct {
+  color: #93c5fd;
+}
+.md-mermaid-stage {
+  padding: 20px 18px;
+  overflow: auto;
+  display: flex;
+  min-height: 96px;
+  max-height: 74vh;
+  cursor: grab;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.md-mermaid-stage.panning,
+.mermaid-zoom-body.panning {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.md-mermaid-canvas {
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.md-mermaid-stage svg,
+.mermaid-zoom-canvas svg {
   display: block;
-  margin: 0 auto;
-  max-width: 100%;
   height: auto;
   overflow: visible;
 }
-.md-mermaid-stage p {
-  margin: 0;
+/* Strictly isolate Mermaid <foreignObject> labels from #pv Markdown document typography! */
+.md-mermaid-stage p,
+.mermaid-zoom-canvas p {
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1.35 !important;
   color: inherit;
 }
+.md-mermaid-stage .edgeLabel rect,
+.mermaid-zoom-canvas .edgeLabel rect {
+  rx: 4px;
+  ry: 4px;
+}
 .md-mermaid-loading {
+  margin: auto;
   font-size: 12px;
   color: var(--fg-muted);
 }
@@ -5666,14 +5719,15 @@ body.zen-mode .statusbar {
   font-size: 12px;
 }
 .mermaid-zoom-backdrop {
-  padding-top: 4vh !important;
-  padding-bottom: 4vh !important;
+  padding-top: 3vh !important;
+  padding-bottom: 3vh !important;
   align-items: center !important;
 }
 .mermaid-zoom-card {
-  width: min(980px, 94vw) !important;
-  max-width: 94vw !important;
-  max-height: 90vh !important;
+  width: min(1140px, 95vw) !important;
+  max-width: 95vw !important;
+  height: 88vh !important;
+  max-height: 92vh !important;
   display: flex;
   flex-direction: column;
 }
@@ -5709,9 +5763,22 @@ body.zen-mode .statusbar {
   flex: 1;
   min-height: 320px;
   overflow: auto;
-  padding: 24px;
+  padding: 28px;
   display: flex;
-  background: var(--bg-editor);
+  cursor: grab;
+  background: #161b26;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+:root[data-theme="light"]:not([data-app-theme="ubuntu-cobalt"]) .mermaid-zoom-body {
+  background: #ffffff;
+  background-image: radial-gradient(rgba(100, 116, 139, 0.16) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+:root[data-app-theme="ubuntu-cobalt"] .mermaid-zoom-body {
+  background: #002240;
+  background-image: radial-gradient(rgba(125, 211, 252, 0.13) 1px, transparent 1px);
+  background-size: 18px 18px;
 }
 .mermaid-zoom-canvas {
   margin: auto;
@@ -5719,12 +5786,6 @@ body.zen-mode .statusbar {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-}
-.mermaid-zoom-canvas svg {
-  display: block;
-  max-width: none;
-  height: auto;
-  overflow: visible;
 }
 
 /* Micro-Utilities Modals (Epoch, JWT, Prefix/Suffix, Filter Lines) */

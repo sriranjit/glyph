@@ -67,6 +67,57 @@
     return mermaidLoadPromise;
   }
 
+  function parseSvgNaturalSize(svgEl) {
+    if (!svgEl) return { w: 560, h: 320 };
+    const vb = svgEl.getAttribute('viewBox');
+    if (vb) {
+      const parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        return { w: Math.ceil(parts[2]), h: Math.ceil(parts[3]) };
+      }
+    }
+    const mw = parseFloat(svgEl.style && svgEl.style.maxWidth);
+    const aw = parseFloat(svgEl.getAttribute('width'));
+    const ah = parseFloat(svgEl.getAttribute('height'));
+    return {
+      w: Math.ceil((!Number.isNaN(mw) && mw > 20 ? mw : (!Number.isNaN(aw) && aw > 20 ? aw : 560))),
+      h: Math.ceil(!Number.isNaN(ah) && ah > 20 ? ah : 320)
+    };
+  }
+
+  function enableDragPan(scrollEl) {
+    if (!scrollEl) return;
+    let dragging = false;
+    let sx = 0, sy = 0, sl = 0, st = 0;
+    scrollEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || e.target.closest('button, a')) return;
+      if (scrollEl.scrollWidth <= scrollEl.clientWidth + 2 && scrollEl.scrollHeight <= scrollEl.clientHeight + 2) return;
+      dragging = true;
+      sx = e.clientX;
+      sy = e.clientY;
+      sl = scrollEl.scrollLeft;
+      st = scrollEl.scrollTop;
+      scrollEl.classList.add('panning');
+      e.preventDefault();
+    });
+    const onMove = (e) => {
+      if (!dragging) return;
+      scrollEl.scrollLeft = sl - (e.clientX - sx);
+      scrollEl.scrollTop = st - (e.clientY - sy);
+    };
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      scrollEl.classList.remove('panning');
+    };
+    global.addEventListener('mousemove', onMove);
+    global.addEventListener('mouseup', onUp);
+    return () => {
+      global.removeEventListener('mousemove', onMove);
+      global.removeEventListener('mouseup', onUp);
+    };
+  }
+
   function openMermaidZoomModal(svgHtml) {
     const existing = document.getElementById('mermaid-zoom-backdrop');
     if (existing) existing.remove();
@@ -81,16 +132,20 @@
             <button type="button" class="btn-secondary util-mini-btn" id="mzm-out" title="Zoom Out (−)">−</button>
             <span class="mermaid-zoom-pct" id="mzm-pct">100%</span>
             <button type="button" class="btn-secondary util-mini-btn" id="mzm-in" title="Zoom In (+)">+</button>
-            <button type="button" class="btn-secondary util-mini-btn" id="mzm-reset" title="Reset Zoom">Reset</button>
+            <button type="button" class="btn-secondary util-mini-btn" id="mzm-fit" title="Fit to View">Fit</button>
+            <button type="button" class="btn-secondary util-mini-btn" id="mzm-reset" title="Reset to 100% Native Scale">100%</button>
+            <button type="button" class="btn-secondary util-mini-btn" id="mzm-copy-svg" title="Copy SVG Markup">Copy SVG</button>
             <button type="button" class="icon-btn" id="mzm-close" title="Close (Esc)">${(Glyph.Icons && Glyph.Icons.closeLg) || '✕'}</button>
           </div>
         </div>
-        <div class="mermaid-zoom-body" id="mzm-body">
+        <div class="mermaid-zoom-body" id="mzm-body" title="Drag to pan · Ctrl+Scroll to zoom">
           <div class="mermaid-zoom-canvas" id="mzm-canvas">${svgHtml}</div>
         </div>
       </div>
     `;
+    let cleanupPan = null;
     const close = () => {
+      if (cleanupPan) cleanupPan();
       document.removeEventListener('keydown', onKey);
       bd.remove();
     };
@@ -102,39 +157,51 @@
     document.addEventListener('keydown', onKey);
     document.body.appendChild(bd);
 
-    // Ensure zoomed SVG has explicit crisp natural size & interactive zoom controls
     const svgEl = bd.querySelector('#mzm-canvas svg');
     const pctEl = bd.querySelector('#mzm-pct');
     const bodyEl = bd.querySelector('#mzm-body');
+    cleanupPan = enableDragPan(bodyEl);
+
+    const nat = parseSvgNaturalSize(svgEl);
     let zoomPct = 100;
-    let baseW = 640;
 
     if (svgEl) {
-      svgEl.style.maxWidth = 'none';
       svgEl.removeAttribute('height');
-      const vb = svgEl.getAttribute('viewBox');
-      if (vb) {
-        const parts = vb.trim().split(/[\s,]+/).map(Number);
-        if (parts.length === 4 && parts[2] > 0) {
-          baseW = Math.max(320, Math.round(parts[2]));
-        }
-      }
-      const fitW = Math.max(360, Math.min(Math.round((bodyEl.clientWidth || 860) - 48), Math.max(baseW, 680)));
-      baseW = fitW;
-      svgEl.style.width = baseW + 'px';
+      svgEl.style.maxWidth = 'none';
+      svgEl.style.minWidth = '0';
+      svgEl.style.display = 'block';
       svgEl.style.height = 'auto';
     }
 
     const applyZoom = (next) => {
-      zoomPct = Math.max(40, Math.min(350, Math.round(next)));
+      zoomPct = Math.max(30, Math.min(400, Math.round(next)));
       if (pctEl) pctEl.textContent = zoomPct + '%';
       if (svgEl) {
-        svgEl.style.width = Math.round((baseW * zoomPct) / 100) + 'px';
+        svgEl.style.width = Math.round((nat.w * zoomPct) / 100) + 'px';
       }
     };
+
+    const fitToViewport = () => {
+      if (!svgEl || !bodyEl) return;
+      const availW = Math.max(320, (bodyEl.clientWidth || 880) - 56);
+      const availH = Math.max(260, (bodyEl.clientHeight || 540) - 56);
+      const scaleW = availW / Math.max(1, nat.w);
+      const scaleH = availH / Math.max(1, nat.h);
+      const best = Math.min(scaleW, scaleH, 1.35);
+      applyZoom(Math.max(40, Math.round(best * 100)));
+    };
+
+    // Start cleanly fitted to viewport (up to 1.35x natural size so small & huge diagrams both look razor-sharp!)
+    fitToViewport();
+
     bd.querySelector('#mzm-out')?.addEventListener('click', () => applyZoom(zoomPct - 20));
     bd.querySelector('#mzm-in')?.addEventListener('click', () => applyZoom(zoomPct + 20));
+    bd.querySelector('#mzm-fit')?.addEventListener('click', fitToViewport);
     bd.querySelector('#mzm-reset')?.addEventListener('click', () => applyZoom(100));
+    bd.querySelector('#mzm-copy-svg')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(svgHtml);
+      if (Glyph.UI && Glyph.UI.toast) Glyph.UI.toast('SVG copied to clipboard', 'success');
+    });
     bodyEl?.addEventListener(
       'wheel',
       (e) => {
@@ -152,74 +219,77 @@
     const isCobalt = appTheme === 'ubuntu-cobalt';
     const isDark = document.documentElement.dataset.theme === 'dark' || isCobalt;
     if (isDark) {
+      // Exact canvas match so edge labels float seamlessly over arrows like GitHub Dark / Mermaid Live!
+      const canvasBg = isCobalt ? '#002240' : '#161b26';
       return {
         darkMode: true,
         background: 'transparent',
         fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif",
         fontSize: '14px',
-        primaryColor: isCobalt ? '#0c3b66' : '#253047',
+        primaryColor: isCobalt ? '#0c3b66' : '#1f293d',
         primaryTextColor: '#f1f5f9',
-        primaryBorderColor: isCobalt ? '#38bdf8' : '#8b7bff',
-        secondaryColor: isCobalt ? '#092c4d' : '#1e293b',
+        primaryBorderColor: isCobalt ? '#38bdf8' : '#7c8aff',
+        secondaryColor: isCobalt ? '#092e52' : '#1b2436',
         secondaryTextColor: '#e2e8f0',
         secondaryBorderColor: isCobalt ? '#60a5fa' : '#64748b',
-        tertiaryColor: isCobalt ? '#072440' : '#1a2234',
+        tertiaryColor: isCobalt ? '#072440' : '#192030',
         tertiaryTextColor: '#e2e8f0',
         tertiaryBorderColor: isCobalt ? '#1d6aa5' : '#475569',
-        lineColor: isCobalt ? '#7dd3fc' : '#a5b4fc',
+        lineColor: isCobalt ? '#7dd3fc' : '#94a3b8',
         textColor: '#f1f5f9',
-        mainBkg: isCobalt ? '#0c3b66' : '#253047',
-        nodeBorder: isCobalt ? '#38bdf8' : '#8b7bff',
-        clusterBkg: isCobalt ? '#05223d' : '#161e2e',
-        clusterBorder: isCobalt ? '#1d6aa5' : '#475569',
-        edgeLabelBackground: isCobalt ? '#002749' : '#171c29',
-        actorBkg: isCobalt ? '#0c3b66' : '#253047',
-        actorBorder: isCobalt ? '#38bdf8' : '#8b7bff',
+        mainBkg: isCobalt ? '#0c3b66' : '#1f293d',
+        nodeBorder: isCobalt ? '#38bdf8' : '#7c8aff',
+        clusterBkg: isCobalt ? '#05223d' : '#131823',
+        clusterBorder: isCobalt ? '#1d6aa5' : '#3b4760',
+        edgeLabelBackground: canvasBg,
+        actorBkg: isCobalt ? '#0c3b66' : '#1f293d',
+        actorBorder: isCobalt ? '#38bdf8' : '#7c8aff',
         actorTextColor: '#f1f5f9',
-        actorLineColor: isCobalt ? '#7dd3fc' : '#94a3b8',
-        signalColor: isCobalt ? '#7dd3fc' : '#c4b5fd',
+        actorLineColor: isCobalt ? '#5eb8e8' : '#64748b',
+        signalColor: isCobalt ? '#7dd3fc' : '#cbd5e1',
         signalTextColor: '#f1f5f9',
-        labelBoxBkgColor: isCobalt ? '#092c4d' : '#1e293b',
-        labelBoxBorderColor: isCobalt ? '#38bdf8' : '#8b7bff',
+        labelBoxBkgColor: isCobalt ? '#092e52' : '#1f293d',
+        labelBoxBorderColor: isCobalt ? '#38bdf8' : '#7c8aff',
         labelTextColor: '#f1f5f9',
-        noteBkgColor: isCobalt ? '#123e68' : '#2d2a4a',
+        noteBkgColor: isCobalt ? '#123e68' : '#2a2748',
         noteTextColor: '#f8fafc',
         noteBorderColor: isCobalt ? '#38bdf8' : '#a78bfa'
       };
     }
+    // Crisp GitHub / Mermaid Live light theme
     return {
       darkMode: false,
       background: 'transparent',
       fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif",
       fontSize: '14px',
       primaryColor: '#eef2ff',
-      primaryTextColor: '#181c28',
-      primaryBorderColor: '#5b4ee6',
-      secondaryColor: '#f1f5f9',
-      secondaryTextColor: '#1e293b',
-      secondaryBorderColor: '#64748b',
-      tertiaryColor: '#f8fafc',
-      tertiaryTextColor: '#1e293b',
-      tertiaryBorderColor: '#94a3b8',
-      lineColor: '#334155',
-      textColor: '#181c28',
+      primaryTextColor: '#1f2328',
+      primaryBorderColor: '#6366f1',
+      secondaryColor: '#f6f8fa',
+      secondaryTextColor: '#1f2328',
+      secondaryBorderColor: '#8c959f',
+      tertiaryColor: '#ffffff',
+      tertiaryTextColor: '#1f2328',
+      tertiaryBorderColor: '#d0d7de',
+      lineColor: '#57606a',
+      textColor: '#1f2328',
       mainBkg: '#eef2ff',
-      nodeBorder: '#5b4ee6',
-      clusterBkg: '#f8fafc',
-      clusterBorder: '#94a3b8',
+      nodeBorder: '#6366f1',
+      clusterBkg: '#f6f8fa',
+      clusterBorder: '#d0d7de',
       edgeLabelBackground: '#ffffff',
       actorBkg: '#eef2ff',
-      actorBorder: '#5b4ee6',
-      actorTextColor: '#181c28',
-      actorLineColor: '#475569',
-      signalColor: '#334155',
-      signalTextColor: '#181c28',
-      labelBoxBkgColor: '#f1f5f9',
-      labelBoxBorderColor: '#5b4ee6',
-      labelTextColor: '#181c28',
-      noteBkgColor: '#fef9c3',
-      noteTextColor: '#1e293b',
-      noteBorderColor: '#ca8a04'
+      actorBorder: '#6366f1',
+      actorTextColor: '#1f2328',
+      actorLineColor: '#8c959f',
+      signalColor: '#24292f',
+      signalTextColor: '#1f2328',
+      labelBoxBkgColor: '#f6f8fa',
+      labelBoxBorderColor: '#6366f1',
+      labelTextColor: '#1f2328',
+      noteBkgColor: '#fff8c5',
+      noteTextColor: '#1f2328',
+      noteBorderColor: '#d4a72c'
     };
   }
 
@@ -239,14 +309,15 @@
     try {
       m.initialize({
         startOnLoad: false,
-        securityLevel: 'strict',
+        securityLevel: 'antiscript',
         theme: 'base',
         themeVariables: buildMermaidThemeVars(),
-        flowchart: { htmlLabels: false, useMaxWidth: true, curve: 'basis' },
-        sequence: { useMaxWidth: true },
+        htmlLabels: true,
+        flowchart: { htmlLabels: true, useMaxWidth: true, curve: 'basis', padding: 14, nodeSpacing: 46, rankSpacing: 48 },
+        sequence: { useMaxWidth: true, mirrorActors: true, messageMargin: 34 },
         gantt: { useMaxWidth: true },
         er: { useMaxWidth: true },
-        class: { htmlLabels: false },
+        class: { htmlLabels: true },
         fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif"
       });
     } catch {}
@@ -264,25 +335,58 @@
         const out = await m.render(id, src);
         const svg = typeof out === 'string' ? out : (out && out.svg) || '';
         if (!stage.isConnected) continue;
-        stage.innerHTML = svg;
+        stage.innerHTML = `<div class="md-mermaid-canvas">${svg}</div>`;
         const svgEl = stage.querySelector('svg');
-        if (svgEl) {
+        const nat = parseSvgNaturalSize(svgEl);
+        let inlineZoom = 100;
+        let isFit = true;
+
+        const applyInlineScale = () => {
+          if (!svgEl) return;
+          svgEl.removeAttribute('height');
           svgEl.style.display = 'block';
-          svgEl.style.maxWidth = '100%';
           svgEl.style.height = 'auto';
-          const vb = svgEl.getAttribute('viewBox');
-          if (vb && (!svgEl.getAttribute('width') || svgEl.getAttribute('width') === '100%')) {
-            const parts = vb.trim().split(/[\s,]+/).map(Number);
-            if (parts.length === 4 && parts[2] > 0) {
-              svgEl.style.minWidth = Math.min(Math.round(parts[2]), 520) + 'px';
-            }
+          if (isFit) {
+            // Exact 1:1 natural scale capped to container width (NEVER upscales small diagrams into giant billboard text!)
+            svgEl.style.width = nat.w + 'px';
+            svgEl.style.maxWidth = '100%';
+          } else {
+            svgEl.style.maxWidth = 'none';
+            svgEl.style.width = Math.round((nat.w * inlineZoom) / 100) + 'px';
           }
-        }
+        };
+        applyInlineScale();
+        enableDragPan(stage);
         stage.classList.add('rendered');
+
         const wrap = stage.closest('.md-mermaid-wrap');
-        const zoomBtn = wrap && wrap.querySelector('.md-mermaid-zoom');
-        if (zoomBtn) {
-          zoomBtn.onclick = () => openMermaidZoomModal(svg);
+        if (wrap) {
+          const pctLabel = wrap.querySelector('.md-mmd-pct');
+          const syncPct = () => {
+            if (pctLabel) pctLabel.textContent = isFit ? 'Fit' : `${inlineZoom}%`;
+          };
+          wrap.querySelector('.md-mmd-out')?.addEventListener('click', () => {
+            isFit = false;
+            inlineZoom = Math.max(40, inlineZoom - 20);
+            applyInlineScale();
+            syncPct();
+          });
+          wrap.querySelector('.md-mmd-in')?.addEventListener('click', () => {
+            isFit = false;
+            inlineZoom = Math.min(300, inlineZoom + 20);
+            applyInlineScale();
+            syncPct();
+          });
+          wrap.querySelector('.md-mmd-fit')?.addEventListener('click', () => {
+            isFit = true;
+            inlineZoom = 100;
+            applyInlineScale();
+            syncPct();
+          });
+          const zoomBtn = wrap.querySelector('.md-mermaid-zoom');
+          if (zoomBtn) {
+            zoomBtn.onclick = () => openMermaidZoomModal(svg);
+          }
         }
       } catch (err) {
         if (!stage.isConnected) continue;
@@ -313,7 +417,11 @@
                 `<div class="md-code-header">` +
                   `<span>mermaid diagram</span>` +
                   `<div class="md-mermaid-actions">` +
-                    `<button type="button" class="md-copy-btn md-mermaid-zoom">Zoom</button>` +
+                    `<button type="button" class="md-copy-btn md-mmd-out" title="Zoom Out">−</button>` +
+                    `<span class="md-mmd-pct">Fit</span>` +
+                    `<button type="button" class="md-copy-btn md-mmd-in" title="Zoom In">+</button>` +
+                    `<button type="button" class="md-copy-btn md-mmd-fit" title="Fit to Width">Fit</button>` +
+                    `<button type="button" class="md-copy-btn md-mermaid-zoom" title="Open Fullscreen Viewer">Expand</button>` +
                     `<button type="button" class="md-copy-btn" data-copy-code="${encoded}">Copy</button>` +
                   `</div>` +
                 `</div>` +
