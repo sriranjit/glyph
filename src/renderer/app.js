@@ -41,6 +41,7 @@
     showWhitespace: false,
     betaTemplate: false,
     betaTemplateConfig: null,
+    firebaseDbUrl: '',
     splitTabId: null,
     csvView: 'source', // source | table
     autoCheckUpdates: true,
@@ -83,6 +84,7 @@
       btnTabsRight: $('#btn-tabs-right'),
       btnAddTab: $('#btn-add-tab'),
       btnUpdatePill: $('#btn-update-pill'),
+      btnSchedule: $('#btn-schedule'),
       btnStickyNotes: $('#btn-sticky-notes'),
       btnTabsList: $('#btn-tabs-list'),
       btnCmdPalette: $('#btn-cmd-palette'),
@@ -562,6 +564,10 @@
     }
 
     S.tabs.splice(idx, 1);
+    if (tab.syncShareCode && global.api && global.api.sync && global.api.sync.unsubscribe) {
+      global.api.sync.unsubscribe({ tabId: tab.id }).catch(() => {});
+    }
+    clearSyncPushTimer(tab.id);
     Glyph.Storage.deleteDraft(tab.id);
     Glyph.CodeEditor.clearTabHistory(tab.id);
     Glyph.Tracker.clearTabHistory(tab.id);
@@ -681,20 +687,25 @@
     const lockHtml = t.readOnly ? `<span class="tab-lock-icon" title="Read-Only Locked">${Glyph.Icons.lock}</span>` : '';
     if (t.pinned) {
       const initials = getPinnedInitials(t.name);
-      const tip = `${t.name} (${lang.label})${t.readOnly ? ' [Read-Only]' : ''}${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin or close`;
+      const tip = `${t.name} (${lang.label})${t.readOnly ? ' [Read-Only]' : ''}${t.syncShareCode ? ' [Live Shared]' : ''}${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin or close`;
+      const dotHtml = t.syncShareCode
+        ? '<span class="tab-live-dot" title="Live Shared Tracker (Real-Time Sync)"></span>'
+        : `<span class="tab-lang-dot" style="--badge-color:${lang.badgeColor}"></span>`;
       return `
         <div class="tab pinned${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(tip)}">
           <span class="tab-pin-icon">${Glyph.Icons.pin}</span>
-          ${lockHtml}
-          <span class="tab-lang-dot" style="--badge-color:${lang.badgeColor}"></span>
+          ${lockHtml}${dotHtml}
           <span class="tab-initials">${esc(initials)}</span>
           ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
         </div>
       `;
     }
+    const badgeHtml = t.syncShareCode
+      ? '<span class="tab-badge tab-badge-live" title="Live Shared Tracker (Real-Time Sync)">LIVE</span>'
+      : `<span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>`;
     return `
-      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc((t.path || t.name) + (t.readOnly ? ' [Read-Only]' : ''))}">
-        <span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>
+      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc((t.path || t.name) + (t.readOnly ? ' [Read-Only]' : '') + (t.syncShareCode ? ' [Live Shared]' : ''))}">
+        ${badgeHtml}
         ${lockHtml}
         <span class="tab-title">${esc(t.name)}</span>
         <span class="tab-end">
@@ -1329,6 +1340,146 @@
     }
   }
 
+  /* ---------- Shared Tracker Real-Time Sync Pipeline (Firebase RTDB Spark + AES-256-GCM) ---------- */
+  const syncPushTimers = new Map(); // tabId -> timeoutId
+
+  function clearSyncPushTimer(tabId) {
+    const tmr = syncPushTimers.get(tabId);
+    if (tmr) {
+      clearTimeout(tmr);
+      syncPushTimers.delete(tabId);
+    }
+  }
+
+  function scheduleSyncPush(tab, delayMs = 220) {
+    if (!tab || tab.type !== 'tracker' || !tab.syncShareCode) return;
+    if (!global.api || !global.api.sync || !global.api.sync.push) return;
+    clearSyncPushTimer(tab.id);
+    Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'syncing', shareCode: tab.syncShareCode });
+    const tmr = setTimeout(async () => {
+      syncPushTimers.delete(tab.id);
+      if (!tab.syncShareCode) return;
+      try {
+        const parsed = Glyph.Tracker.parseOrCreate(tab.content, tab.name);
+        await global.api.sync.push({
+          tabId: tab.id,
+          shareCode: tab.syncShareCode,
+          trackerData: parsed
+        });
+      } catch {}
+    }, delayMs);
+    syncPushTimers.set(tab.id, tmr);
+  }
+
+  async function startSharingTab(tab, dbUrl) {
+    if (!tab || tab.type !== 'tracker') return { ok: false, error: 'Open a Tracker tab to share it.' };
+    if (!global.api || !global.api.sync || !global.api.sync.createRoom) {
+      return { ok: false, error: 'Shared Tracker sync requires the Glyph desktop app.' };
+    }
+    const parsed = Glyph.Tracker.parseOrCreate(tab.content, tab.name);
+    const res = await global.api.sync.createRoom({ tabId: tab.id, dbUrl, trackerData: parsed });
+    if (res && res.ok) {
+      tab.syncShareCode = res.shareCode;
+      S.firebaseDbUrl = res.dbUrl || dbUrl;
+      Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'live', shareCode: res.shareCode });
+      renderTabs();
+      Glyph.Storage.scheduleMeta(S);
+    }
+    return res;
+  }
+
+  async function stopSharingTab(tab) {
+    if (!tab) return;
+    clearSyncPushTimer(tab.id);
+    if (global.api && global.api.sync && global.api.sync.unsubscribe) {
+      await global.api.sync.unsubscribe({ tabId: tab.id }).catch(() => {});
+    }
+    tab.syncShareCode = null;
+    Glyph.Tracker.setSyncState(tab.id, { isShared: false });
+    renderTabs();
+    Glyph.Storage.scheduleMeta(S);
+    Glyph.UI.toast('Stopped live sync — local copy kept', 'info');
+  }
+
+  async function joinSharedTrackerByCode(shareCode) {
+    if (!global.api || !global.api.sync || !global.api.sync.joinRoom) {
+      return { ok: false, error: 'Shared Tracker sync requires the Glyph desktop app.' };
+    }
+    const cleanCode = String(shareCode || '').trim();
+    // If already open in a tab, just switch to it!
+    const existing = S.tabs.find((x) => x.syncShareCode === cleanCode);
+    if (existing) {
+      switchTab(existing.id);
+      return { ok: true, tab: existing, alreadyOpen: true };
+    }
+
+    const newTabId = genId();
+    const res = await global.api.sync.joinRoom({ tabId: newTabId, shareCode: cleanCode });
+    if (!res || !res.ok) return res || { ok: false, error: 'Could not join shared tracker.' };
+
+    const normalized = Glyph.Tracker.parseOrCreate(JSON.stringify(res.data || {}), 'Shared Tracker');
+    const json = Glyph.Tracker.serialize(normalized);
+    const tab = createTab({
+      id: newTabId,
+      name: normalized.title || 'Shared Tracker',
+      type: 'tracker',
+      content: json,
+      saved: false,
+      syncShareCode: res.shareCode
+    });
+    Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'live', shareCode: res.shareCode });
+    renderTabs();
+    Glyph.Storage.scheduleMeta(S);
+    return { ok: true, tab, roomId: res.roomId };
+  }
+
+  function openSharedTrackerModal(initialMode = 'share') {
+    const t = curTab();
+    const targetTab = t && t.type === 'tracker' ? t : null;
+    const mode = !targetTab ? 'join' : initialMode;
+    Glyph.Tracker.openShareModal({
+      tab: targetTab,
+      firebaseDbUrl: S.firebaseDbUrl || '',
+      initialMode: mode,
+      onSaveDbUrl(url) {
+        S.firebaseDbUrl = url;
+        Glyph.Storage.scheduleMeta(S);
+      },
+      onStartShare: (dbUrl) => startSharingTab(targetTab, dbUrl),
+      onStopShare: () => stopSharingTab(targetTab),
+      onJoinRoom: (code) => joinSharedTrackerByCode(code)
+    });
+  }
+
+  function handleIncomingRemoteSync(payload) {
+    if (!payload || !payload.tabId || !payload.data) return;
+    const tab = S.tabs.find((x) => x.id === payload.tabId && x.type === 'tracker');
+    if (!tab || !tab.syncShareCode) return;
+
+    const localObj = Glyph.Tracker.parseOrCreate(tab.content, tab.name);
+    const mergedObj = Glyph.Tracker.mergeRemoteData(localObj, payload.data);
+    const mergedJson = Glyph.Tracker.serialize(mergedObj);
+    const remoteNormJson = Glyph.Tracker.serialize(Glyph.Tracker.parseOrCreate(JSON.stringify(payload.data), tab.name));
+
+    if (mergedJson !== tab.content) {
+      tab.content = mergedJson;
+      if (mergedObj.title && mergedObj.title !== tab.name) {
+        tab.name = mergedObj.title;
+        renderTabs();
+      }
+      if (tab.id === S.activeId) {
+        Glyph.Tracker.applyRemoteUpdateToActive(tab.id, mergedObj);
+        updateStatsNow();
+      }
+      Glyph.Storage.scheduleDraft(tab, S);
+    }
+
+    // If our smart row/cell-level merge preserved local concurrent edits that weren't in remote, push merged result!
+    if (mergedJson !== remoteNormJson) {
+      scheduleSyncPush(tab, 180);
+    }
+  }
+
   function handleTrackerEdited(nextJson) {
     const t = curTab();
     if (!t || t.type !== 'tracker') return;
@@ -1340,6 +1491,9 @@
     }
     scheduleStatsUpdate();
     Glyph.Storage.scheduleDraft(t, S);
+    if (t.syncShareCode) {
+      scheduleSyncPush(t, 220);
+    }
     if (S.sidebarOpen && S.sidebarTab === 'outline') {
       clearTimeout(outlineTimer);
       outlineTimer = setTimeout(renderSidebar, 280);
@@ -2514,8 +2668,16 @@
   /* ---------- GitHub Releases Software Update Checker ---------- */
   function handleUpdateBadge(res) {
     if (!els.btnUpdatePill) return;
-    if (res && res.ok && res.hasUpdate && res.latestVersion) {
-      els.btnUpdatePill.innerHTML = `${Glyph.Icons.update}<span>Update v${esc(res.latestVersion)}</span>`;
+    if (res && res.ok && res.hasUpdate && res.isHotPatch && res.patchNumber) {
+      els.btnUpdatePill.innerHTML = `${Glyph.Icons.update}<span>Patch ${res.patchNumber}</span>`;
+      els.btnUpdatePill.title = `Glyph v${res.currentVersion} (Patch ${res.patchNumber}) is available — instant update`;
+      els.btnUpdatePill.classList.remove('hide');
+    } else if (res && res.ok && res.hasUpdate && res.latestVersion) {
+      const label = res.isSameVersionBuild && res.patchNumber
+        ? `Update v${res.latestVersion} P${res.patchNumber}`
+        : `Update v${res.latestVersion}`;
+      els.btnUpdatePill.innerHTML = `${Glyph.Icons.update}<span>${esc(label)}</span>`;
+      els.btnUpdatePill.title = 'A new version of Glyph is available';
       els.btnUpdatePill.classList.remove('hide');
     } else {
       els.btnUpdatePill.classList.add('hide');
@@ -2803,6 +2965,9 @@
         return true;
       case 'tools.stickyNotes':
         openStickyNotes();
+        return true;
+      case 'tools.schedule':
+        openScheduleEvents();
         return true;
       case 'format.bold':
         if (isMd() || isRich()) { applyBold(); return true; }
@@ -3266,12 +3431,18 @@
     reader.readAsDataURL(file);
   }
 
-  /* ---------- Floating Always-on-Top Sticky Notes Launcher ---------- */
+  /* ---------- Floating Always-on-Top Sticky Notes & Schedule Launcher ---------- */
   function openStickyNotes(mode = 'card') {
     if (global.api && global.api.sticky && typeof global.api.sticky.open === 'function') {
       global.api.sticky.open({ mode });
     } else {
       Glyph.UI.toast('Floating Sticky Notes runs in the Glyph desktop app', 'info');
+    }
+  }
+
+  function openScheduleEvents(opts = {}) {
+    if (Glyph.Schedule && typeof Glyph.Schedule.openModal === 'function') {
+      Glyph.Schedule.openModal(opts);
     }
   }
 
@@ -3288,6 +3459,8 @@
     const cmds = [
       { category: 'File', label: 'New Tab', shortcut: scLabel('file.newTab'), run: () => createTab() },
       { category: 'File', label: 'New TODO Tracker Tab', keywords: 'tracker todo board table tasks', run: () => createTrackerTab() },
+      { category: 'Tools', label: 'Share / Join Shared Tracker (Real-Time Sync)…', keywords: 'shared tracker sync firebase realtime collaborate room code', run: () => openSharedTrackerModal(isTracker() ? 'share' : 'join') },
+      { category: 'Tools', label: 'Schedule Events, Calendar & Reminders…', shortcut: scLabel('tools.schedule'), keywords: 'calendar schedule reminder event alarm notification tray', run: () => openScheduleEvents() },
       ...(S.betaTemplate ? [
         { category: 'File', label: 'BETA Template…', keywords: 'beta template release notes git log rich text', run: openBetaTemplate },
         { category: 'File', label: 'BETA Template Settings…', keywords: 'beta template settings colors name mapper', run: () => openBetaTemplateSettings() }
@@ -3817,6 +3990,14 @@
         </button>
       </div>
       ` : ''}
+      <button type="button" class="popover-menu-item" data-brand-act="joinTracker">
+        <span>Join Shared Tracker…</span>
+        <span class="shortcut">SYNC</span>
+      </button>
+      <button type="button" class="popover-menu-item" data-brand-act="schedule">
+        <span>Schedule Events &amp; Calendar…</span>
+        <span class="shortcut">${esc(scLabel('tools.schedule'))}</span>
+      </button>
     `;
 
     const pop = Glyph.UI.openPopover(
@@ -3840,6 +4021,8 @@
           close();
           if (kind === 'open') openFilesDialog();
           else if (kind === 'newTracker') createTrackerTab();
+          else if (kind === 'joinTracker') openSharedTrackerModal('join');
+          else if (kind === 'schedule') openScheduleEvents();
           else if (kind === 'betaTemplate') openBetaTemplate();
           else if (kind === 'betaTemplateSettings') openBetaTemplateSettings();
           else if (kind === 'clear') {
@@ -3906,6 +4089,7 @@
 
     els.btnRecentBrand.addEventListener('click', openRecentFilesDropdown);
     els.btnUpdatePill.addEventListener('click', openUpdateChecker);
+    els.btnSchedule?.addEventListener('click', () => openScheduleEvents());
     els.btnStickyNotes?.addEventListener('click', () => openStickyNotes('card'));
     els.btnAddTab.addEventListener('click', () => createTab());
     els.btnCmdPalette.addEventListener('click', openPalette);
@@ -4274,9 +4458,11 @@
             <button type="button" class="popover-menu-item" data-m="searchAll"><span>Search Across All Tabs…</span><span class="shortcut">${esc(scLabel('edit.searchAll'))}</span></button>
             <button type="button" class="popover-menu-item" data-m="splitSide"><span>${S.splitTabId ? 'Close Side-by-Side Split' : 'Split Edit Side-by-Side'}</span></button>
             <button type="button" class="popover-menu-item" data-m="stickyNotes"><span>Floating Sticky Notes</span><span class="shortcut">${esc(scLabel('tools.stickyNotes'))}</span></button>
+            <button type="button" class="popover-menu-item" data-m="schedule"><span>Schedule Events &amp; Calendar…</span><span class="shortcut">${esc(scLabel('tools.schedule'))}</span></button>
             <button type="button" class="popover-menu-item" data-m="toggleRo"><span>${t && t.readOnly ? 'Unlock Read-Only Tab' : 'Lock Tab as Read-Only'}</span></button>
             <div class="popover-divider"></div>
             <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
+            <button type="button" class="popover-menu-item" data-m="joinTracker"><span>Shared Tracker (Live Sync)…</span><span class="shortcut">SYNC</span></button>
             <button type="button" class="popover-menu-item" data-m="diffCheck"><span>Diff Checker…</span><span class="shortcut">${esc(scLabel('tools.diff'))}</span></button>
           </div>
         </div>
@@ -4393,8 +4579,10 @@
           if (m === 'searchAll') openSearchAllTabs();
           else if (m === 'splitSide') S.splitTabId ? closeSplitPane() : openTabToSide();
           else if (m === 'stickyNotes') openStickyNotes('card');
+          else if (m === 'schedule') openScheduleEvents();
           else if (m === 'toggleRo') toggleReadOnlyTab(S.activeId);
           else if (m === 'newTracker') createTrackerTab();
+          else if (m === 'joinTracker') openSharedTrackerModal(isTracker() ? 'share' : 'join');
           else if (m === 'diffCheck') openDiffChecker();
           else if (m === 'filterLines') openFilterLinesAction();
           else if (m === 'bmToggle') toggleBookmarkAction();
@@ -4863,6 +5051,7 @@
     if (els.btnTabsRight) els.btnTabsRight.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
     if (els.btnTbOverflow) els.btnTbOverflow.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg><span>Tools</span>';
     els.btnAddTab.innerHTML = Glyph.Icons.plus;
+    if (els.btnSchedule) els.btnSchedule.innerHTML = Glyph.Icons.calendar;
     if (els.btnStickyNotes) els.btnStickyNotes.innerHTML = Glyph.Icons.sticky;
     els.btnTabsList.innerHTML = Glyph.Icons.listTabs;
     els.btnSidebar.innerHTML = Glyph.Icons.sidebar;
@@ -4952,7 +5141,8 @@
     });
 
     Glyph.Tracker.init(els.trk, {
-      onEdit: handleTrackerEdited
+      onEdit: handleTrackerEdited,
+      onOpenShare: () => openSharedTrackerModal('share')
     });
 
     if (Glyph.CsvView && els.csvView) {
@@ -5073,6 +5263,7 @@
           scrollTop: t.scrollTop || 0,
           selStart: t.selStart || 0,
           selEnd: t.selEnd || 0,
+          syncShareCode: t.syncShareCode || null,
           externallyModified: Boolean(t.externallyModified),
           fileMissing: Boolean(t.fileMissing)
         }));
@@ -5112,6 +5303,34 @@
 
     applyThemeAndPalette();
     renderAll();
+
+    // Initialize Schedule Events & Live Shared Tracker subscriptions
+    if (Glyph.Schedule && typeof Glyph.Schedule.init === 'function') {
+      Glyph.Schedule.init(els.btnSchedule);
+    }
+    if (global.api && global.api.sync) {
+      global.api.sync.onRemoteUpdate((payload) => handleIncomingRemoteSync(payload));
+      global.api.sync.onStatus((st) => {
+        if (st && st.tabId) {
+          const tab = S.tabs.find((x) => x.id === st.tabId);
+          if (tab && tab.syncShareCode) {
+            Glyph.Tracker.setSyncState(st.tabId, {
+              isShared: true,
+              status: st.status,
+              detail: st.detail || '',
+              shareCode: tab.syncShareCode
+            });
+          }
+        }
+      });
+      // Re-subscribe any restored shared tracker tabs so offline edits sync right away!
+      for (const tab of S.tabs) {
+        if (tab.type === 'tracker' && tab.syncShareCode) {
+          Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'connecting', shareCode: tab.syncShareCode });
+          global.api.sync.subscribe({ tabId: tab.id, shareCode: tab.syncShareCode }).catch(() => {});
+        }
+      }
+    }
 
     // Pull any files passed on cold-start launch (double-click from Files / CLI) AFTER session restore
     if (global.api && typeof global.api.takePendingFiles === 'function') {
@@ -5161,6 +5380,11 @@
     openSearchAllTabs,
     setCsvView,
     openStickyNotes,
+    openScheduleEvents,
+    openSharedTrackerModal,
+    startSharingTab,
+    stopSharingTab,
+    joinSharedTrackerByCode,
     toggleBookmarkAction,
     nextBookmarkAction,
     prevBookmarkAction,

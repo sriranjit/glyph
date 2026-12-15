@@ -49,6 +49,7 @@
     { id: 'ai.summarize',        category: 'AI',     label: 'AI Summarize Document',      defaultCombo: 'Ctrl+Shift+M' },
     { id: 'tools.diff',          category: 'Tools',  label: 'Diff Checker (Side-by-Side)',defaultCombo: 'Ctrl+Alt+D' },
     { id: 'tools.stickyNotes',   category: 'Tools',  label: 'Floating Sticky Notes',      defaultCombo: 'Ctrl+Alt+S' },
+    { id: 'tools.schedule',      category: 'Tools',  label: 'Schedule Events & Calendar', defaultCombo: 'Ctrl+Alt+E' },
 
     { id: 'format.bold',         category: 'Format', label: 'Bold (Rich & Markdown)',     defaultCombo: 'Ctrl+B' },
     { id: 'format.italic',       category: 'Format', label: 'Italic (Rich & Markdown)',   defaultCombo: 'Ctrl+I' },

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor, screen, clipboard, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor, screen, clipboard, safeStorage, Tray, Menu, Notification, nativeImage } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -8,6 +8,9 @@ const { spawn } = require('child_process');
 const { fileURLToPath, pathToFileURL } = require('url');
 const PKG = require('../package.json');
 const tnef = require('./tnef');
+const { createHotPatchManager } = require('./hotpatch');
+const { createScheduleManager } = require('./schedule_main');
+const { createSyncManager } = require('./sync');
 
 /* ---------- Crash-safe atomic session storage ---------- */
 const SESSION_DIR = () => path.join(app.getPath('userData'), 'glyph-session');
@@ -440,11 +443,240 @@ function extractCliFiles(argv, baseDir) {
   return files;
 }
 
-/* ---------- Window management ---------- */
+/* ---------- Window management, Hot Patch, System Tray, Schedule & Sync ---------- */
 let mainWindow = null;
 let pendingOpenFiles = [];
 let rendererReady = false;
 let isForceClosing = false;
+let isQuitting = false;
+let tray = null;
+let trayActive = false;
+let hasShownTrayHint = false;
+let hotPatchManager = null;
+let scheduleManager = null;
+let syncManager = null;
+let pendingOpenScheduleEvent = null;
+
+function getAppVersion() {
+  const v = app.isPackaged ? app.getVersion() : '';
+  return (v && /^\d+\.\d+\.\d+/.test(v) ? v : '') || String((PKG && PKG.version) || app.getVersion() || '1.0.0');
+}
+
+function initHotPatchSystem() {
+  if (hotPatchManager) return hotPatchManager;
+  hotPatchManager = createHotPatchManager({
+    userDataDir: app.getPath('userData'),
+    appVersion: getAppVersion(),
+    bundledSrcDir: __dirname,
+    logFn: logCrashDiagnostics
+  });
+  hotPatchManager.init();
+  return hotPatchManager;
+}
+
+function resolveRendererHtml(relName) {
+  if (hotPatchManager) {
+    return hotPatchManager.resolveRendererFile(relName);
+  }
+  return path.join(__dirname, relName);
+}
+
+function showOrCreateMainWindow(opts = {}) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow({ startHidden: false });
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  if (opts.openSchedule) {
+    const payload = opts.schedulePayload || {};
+    if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('schedule:open-ui', payload);
+    } else {
+      pendingOpenScheduleEvent = payload;
+    }
+  }
+}
+
+function shouldKeepRunningInTray() {
+  if (process.env.GLYPH_NO_TRAY === '1') return false;
+  if (!scheduleManager) return false;
+  const snap = scheduleManager.getSnapshot();
+  const keepPref = snap && snap.prefs ? snap.prefs.keepInTray !== false : true;
+  if (!keepPref) return false;
+  if (process.env.GLYPH_FORCE_TRAY_BEHAVIOR === '1') return true;
+  return trayActive;
+}
+
+function updateTrayMenuAndTooltip() {
+  if (!tray || tray.isDestroyed()) return;
+  try {
+    const nextOcc = scheduleManager ? scheduleManager.getNextUpcomingOccurrence(Date.now()) : null;
+    const nextLabel = nextOcc
+      ? `Next: ${nextOcc.event.title.slice(0, 32)} (${nextOcc.date} ${nextOcc.event.time})`
+      : 'No upcoming scheduled events';
+    tray.setToolTip(nextOcc ? `Glyph — ${nextLabel}` : 'Glyph — Running in background for reminders');
+
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'Open Glyph',
+        click: () => showOrCreateMainWindow()
+      },
+      {
+        label: 'Schedule Events & Reminders…',
+        click: () => showOrCreateMainWindow({ openSchedule: true })
+      },
+      {
+        label: 'Floating Sticky Notes',
+        click: () => createOrShowStickyWindow({ mode: 'card' })
+      },
+      { type: 'separator' },
+      {
+        label: nextLabel,
+        enabled: false
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Glyph',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ]);
+    tray.setContextMenu(menu);
+  } catch {}
+}
+
+function initSystemTray() {
+  if (process.env.GLYPH_NO_TRAY === '1') return;
+  if (tray && !tray.isDestroyed()) return;
+  // On Linux, Chromium's StatusIconLinux/AppIndicator requires an active desktop display & session bus;
+  // skip cleanly in headless / non-GUI environments to prevent native segfaults!
+  if (process.platform === 'linux') {
+    const isHeadless = process.argv.some((a) => /headless/i.test(String(a || '')));
+    const hasGuiSession = Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+    if (isHeadless || !hasGuiSession) {
+      tray = null;
+      trayActive = false;
+      return;
+    }
+  }
+  try {
+    const iconCandidates = [
+      path.join(__dirname, '..', 'build', 'icon.png'),
+      path.join(__dirname, '..', 'build', 'icon.ico')
+    ];
+    let img = null;
+    for (const p of iconCandidates) {
+      if (fs.existsSync(p)) {
+        img = nativeImage.createFromPath(p);
+        if (img && !img.isEmpty()) break;
+      }
+    }
+    if (!img || img.isEmpty()) {
+      img = nativeImage.createEmpty();
+    } else if (process.platform !== 'win32') {
+      img = img.resize({ width: 22, height: 22 });
+    }
+    tray = new Tray(img);
+    trayActive = true;
+    tray.on('click', () => showOrCreateMainWindow());
+    tray.on('double-click', () => showOrCreateMainWindow());
+    updateTrayMenuAndTooltip();
+  } catch (err) {
+    tray = null;
+    trayActive = false;
+    logCrashDiagnostics(`Tray init skipped: ${(err && err.message) || err}`);
+  }
+}
+
+function emitNativeScheduleNotification(item) {
+  const evt = item && item.event;
+  if (!evt) return;
+  const prefs = scheduleManager ? scheduleManager.getSnapshot().prefs : { soundEnabled: true };
+
+  // 1. Native OS Notification (fires even when mainWindow is hidden/closed in tray!)
+  try {
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+      const leadText = item.isSnooze
+        ? 'Snoozed reminder'
+        : item.leadMin > 0
+          ? `Starts in ${item.leadMin} min (${evt.time})`
+          : `Scheduled for ${evt.time}`;
+      const bodyParts = [leadText];
+      if (evt.notes && evt.notes.trim()) bodyParts.push(evt.notes.trim().slice(0, 140));
+
+      const notif = new Notification({
+        title: `Glyph Reminder: ${evt.title}`,
+        body: bodyParts.join(' — '),
+        icon: fs.existsSync(iconPath) ? iconPath : undefined,
+        silent: prefs.soundEnabled === false,
+        urgency: 'critical'
+      });
+      notif.on('click', () => {
+        showOrCreateMainWindow({
+          openSchedule: true,
+          schedulePayload: { focusEventId: evt.id, date: item.occurrenceDate || evt.date }
+        });
+      });
+      notif.show();
+    }
+  } catch (err) {
+    logCrashDiagnostics(`Schedule notification error: ${(err && err.message) || err}`);
+  }
+
+  // 2. Also notify renderer so in-app interactive toast card (with Snooze / Mark Done) displays
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('schedule:reminder', item);
+    }
+  } catch {}
+  updateTrayMenuAndTooltip();
+}
+
+function initScheduleAndSyncSystems() {
+  if (!scheduleManager) {
+    scheduleManager = createScheduleManager({
+      userDataDir: app.getPath('userData'),
+      app,
+      onFireReminder: emitNativeScheduleNotification,
+      onStoreChanged: () => {
+        updateTrayMenuAndTooltip();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          try {
+            mainWindow.webContents.send('schedule:updated', {
+              ...scheduleManager.getSnapshot(),
+              trayActive
+            });
+          } catch {}
+        }
+      }
+    });
+    scheduleManager.start(10000);
+  }
+
+  if (!syncManager) {
+    syncManager = createSyncManager({
+      onRemoteUpdate(payload) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          try {
+            mainWindow.webContents.send('sync:remoteUpdate', payload);
+          } catch {}
+        }
+      },
+      onStatus(payload) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          try {
+            mainWindow.webContents.send('sync:status', payload);
+          } catch {}
+        }
+      }
+    });
+  }
+}
 
 function getWindowBoundsSnapshot() {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
@@ -477,7 +709,9 @@ function sendFilesToRenderer(filePaths) {
   }
 }
 
-function createWindow() {
+function createWindow(opts = {}) {
+  const isHeadlessOzone = process.argv.some((a) => /ozone-platform=headless/i.test(String(a || '')));
+  const startHidden = Boolean(opts && opts.startHidden) || isHeadlessOzone;
   const ws = getSavedWindowState();
   const winIconIco = path.join(__dirname, '..', 'build', 'icon.ico');
   const winIconPng = path.join(__dirname, '..', 'build', 'icon.png');
@@ -496,7 +730,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      spellcheck: true
+      spellcheck: true,
+      ...(isHeadlessOzone ? { offscreen: true } : {})
     }
   };
   if (typeof ws.x === 'number' && typeof ws.y === 'number') {
@@ -508,8 +743,9 @@ function createWindow() {
   }
 
   rendererReady = false;
+  isForceClosing = false;
   mainWindow = new BrowserWindow(winOpts);
-  if (ws.maximized) mainWindow.maximize();
+  if (ws.maximized && !startHidden) mainWindow.maximize();
 
   // Initialize Chromium's built-in Hunspell spell checker
   try {
@@ -537,10 +773,28 @@ function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
+    if (!startHidden && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+    }
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  const entryHtml = resolveRendererHtml('index.html');
+  mainWindow.loadFile(entryHtml);
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (hotPatchManager) hotPatchManager.markBootSucceeded();
+  });
+
+  // Crash-guard: if a hot-patched index.html fails to load, auto-rollback to bundled app.asar cleanly!
+  mainWindow.webContents.on('did-fail-load', (_e, errorCode, errorDesc) => {
+    if (hotPatchManager && hotPatchManager.getInfo().isPatched) {
+      logCrashDiagnostics(`Patched renderer did-fail-load (${errorCode}: ${errorDesc}) — rolling back`);
+      hotPatchManager.rollback('did-fail-load');
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadFile(path.join(__dirname, 'index.html')).catch(() => {});
+      }
+    }
+  });
 
   mainWindow.webContents.on('did-start-loading', () => {
     rendererReady = false;
@@ -552,7 +806,7 @@ function createWindow() {
     if (mainWindow && !mainWindow.isDestroyed() && !isForceClosing) {
       setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.loadFile(path.join(__dirname, 'index.html')).catch(() => {});
+          mainWindow.loadFile(resolveRendererHtml('index.html')).catch(() => {});
         }
       }, 300);
     }
@@ -572,10 +826,38 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  // Persist session cleanly before closing window (Notepad-style hot exit: never blocks user with save prompts)
+  // Persist session cleanly on close; hide to System Tray when background reminders are active!
   mainWindow.on('close', (e) => {
     if (isForceClosing) return;
     if (!mainWindow || mainWindow.isDestroyed()) return;
+
+    if (!isQuitting && shouldKeepRunningInTray()) {
+      e.preventDefault();
+      // Flush session immediately so drafts are persisted even while minimized to tray
+      try {
+        mainWindow.webContents.send('app:request-flush', getWindowBoundsSnapshot());
+      } catch {}
+      mainWindow.hide();
+      updateTrayMenuAndTooltip();
+      if (!hasShownTrayHint && scheduleManager && scheduleManager.hasActiveUpcomingEvents()) {
+        hasShownTrayHint = true;
+        try {
+          if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+            const iconPath2 = path.join(__dirname, '..', 'build', 'icon.png');
+            const hint = new Notification({
+              title: 'Glyph is running in the background',
+              body: 'Scheduled event reminders will still notify you on time. Use the system tray icon to reopen or quit.',
+              icon: fs.existsSync(iconPath2) ? iconPath2 : undefined,
+              silent: true
+            });
+            hint.on('click', () => showOrCreateMainWindow());
+            hint.show();
+          }
+        } catch {}
+      }
+      return;
+    }
+
     e.preventDefault();
     isForceClosing = true;
 
@@ -612,6 +894,15 @@ function createWindow() {
 /* ---------- IPC Handlers ---------- */
 ipcMain.handle('app:takePendingFiles', async () => {
   rendererReady = true;
+  if (pendingOpenScheduleEvent && mainWindow && !mainWindow.isDestroyed()) {
+    const payload = pendingOpenScheduleEvent;
+    pendingOpenScheduleEvent = null;
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('schedule:open-ui', payload);
+      }
+    }, 120);
+  }
   if (!pendingOpenFiles.length) return [];
   const files = pendingOpenFiles.splice(0);
   return readPendingFileList(files);
@@ -1686,10 +1977,26 @@ function sendUpdateProgress(payload) {
   }
 }
 
+function isAllowedUpdateDownloadUrl(url) {
+  if (typeof url !== 'string' || !url) return false;
+  if (/^https:\/\//i.test(url)) return true;
+  if (process.env.GLYPH_GITHUB_API_BASE && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(url)) {
+    return true;
+  }
+  return false;
+}
+
 ipcMain.handle('app:getInfo', () => {
   const repoInfo = getConfiguredUpdateRepo();
+  const patchInfo = hotPatchManager
+    ? hotPatchManager.getInfo()
+    : { patchNumber: 0, pendingPatchNumber: 0, installedAt: '', notes: '', isPatched: false };
   return {
-    version: app.getVersion(),
+    version: getAppVersion(),
+    patchNumber: patchInfo.patchNumber,
+    pendingPatchNumber: patchInfo.pendingPatchNumber,
+    patchInstalledAt: patchInfo.installedAt,
+    isPatched: patchInfo.isPatched,
     platform: process.platform,
     installType: detectInstallType(),
     updateRepo: repoInfo,
@@ -1698,7 +2005,9 @@ ipcMain.handle('app:getInfo', () => {
 });
 
 ipcMain.handle('update:check', async (_e, override) => {
-  const currentVersion = app.getVersion();
+  const currentVersion = getAppVersion();
+  const patchInfo = hotPatchManager ? hotPatchManager.getInfo() : { patchNumber: 0, pendingPatchNumber: 0 };
+  const installedPatch = Math.max(Number(patchInfo.patchNumber) || 0, Number(patchInfo.pendingPatchNumber) || 0);
   const installType = detectInstallType();
   const { owner, repo } = getConfiguredUpdateRepo(override);
 
@@ -1707,13 +2016,15 @@ ipcMain.handle('update:check', async (_e, override) => {
       ok: true,
       configured: false,
       currentVersion,
+      installedPatch,
       installType,
       error: 'GitHub release repository is not configured yet. Set owner/repo in Settings or package.json.'
     };
   }
 
   try {
-    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`;
+    const githubApiBase = (process.env.GLYPH_GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
+    const apiUrl = `${githubApiBase}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`;
     const res = await fetch(apiUrl, {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -1726,6 +2037,7 @@ ipcMain.handle('update:check', async (_e, override) => {
         configured: true,
         hasUpdate: false,
         currentVersion,
+        installedPatch,
         latestVersion: currentVersion,
         installType,
         releaseUrl: `https://github.com/${owner}/${repo}/releases`,
@@ -1737,14 +2049,95 @@ ipcMain.handle('update:check', async (_e, override) => {
     }
     const data = await res.json();
     const latestVersion = String(data.tag_name || data.name || currentVersion).replace(/^v/i, '');
-    const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
+    const cmp = compareSemver(latestVersion, currentVersion);
     const picked = pickReleaseAsset(data.assets, installType);
+    const assetPayload = picked
+      ? {
+          name: picked.name,
+          size: picked.size || 0,
+          downloadUrl: picked.browser_download_url
+        }
+      : null;
 
+    // Same-version Option A Hot Patch / Same-Version Build Detection
+    if (cmp === 0 && Array.isArray(data.assets)) {
+      const manifestAsset = data.assets.find((a) => a && a.name === 'patch-manifest.json');
+      if (manifestAsset && isAllowedUpdateDownloadUrl(manifestAsset.browser_download_url)) {
+        try {
+          const mRes = await fetch(manifestAsset.browser_download_url, {
+            redirect: 'follow',
+            headers: { 'User-Agent': `Glyph/${currentVersion}` }
+          });
+          if (mRes.ok) {
+            const manifest = await mRes.json();
+            const remotePatch = Number(manifest && manifest.patch) || 0;
+            const targetVer = String((manifest && manifest.version) || latestVersion).replace(/^v/i, '');
+            if (targetVer === currentVersion && remotePatch > installedPatch) {
+              const requiresFull = Boolean(manifest.requiresFullInstaller);
+              const bundleName = String(manifest.bundleName || 'patch-bundle.json');
+              const bundleAsset = data.assets.find((a) => a && a.name === bundleName);
+              const patchDownloadUrl =
+                (bundleAsset && bundleAsset.browser_download_url) ||
+                (isAllowedUpdateDownloadUrl(manifest.bundleUrl) ? manifest.bundleUrl : '');
+
+              if (!requiresFull && patchDownloadUrl) {
+                return {
+                  ok: true,
+                  configured: true,
+                  hasUpdate: true,
+                  isHotPatch: true,
+                  currentVersion,
+                  latestVersion,
+                  installedPatch,
+                  patchNumber: remotePatch,
+                  patchNotes: String(manifest.notes || ''),
+                  patchSize: Number(manifest.bundleSize) || (bundleAsset && bundleAsset.size) || 0,
+                  patchSha256: String(manifest.bundleSha256 || ''),
+                  patchDownloadUrl,
+                  releaseName: `Glyph v${currentVersion} (Patch ${remotePatch})`,
+                  releaseNotes: String(manifest.notes || data.body || ''),
+                  publishedAt: manifest.releasedAt || data.published_at || '',
+                  releaseUrl: data.html_url || `https://github.com/${owner}/${repo}/releases`,
+                  installType,
+                  aptRepoUrl: `https://${owner}.github.io/${repo}`,
+                  asset: assetPayload
+                };
+              }
+              // Same-version full installer fallback (e.g. when main.js or native binaries changed)
+              return {
+                ok: true,
+                configured: true,
+                hasUpdate: true,
+                isHotPatch: false,
+                isSameVersionBuild: true,
+                currentVersion,
+                latestVersion,
+                installedPatch,
+                patchNumber: remotePatch,
+                releaseName: `Glyph v${currentVersion} (Patch ${remotePatch} — Full Update)`,
+                releaseNotes: String(manifest.notes || data.body || ''),
+                publishedAt: manifest.releasedAt || data.published_at || '',
+                releaseUrl: data.html_url || `https://github.com/${owner}/${repo}/releases`,
+                installType,
+                aptRepoUrl: `https://${owner}.github.io/${repo}`,
+                asset: assetPayload
+              };
+            }
+          }
+        } catch {
+          // Non-fatal: fall through to up-to-date status if patch-manifest cannot be fetched
+        }
+      }
+    }
+
+    const hasUpdate = cmp > 0;
     return {
       ok: true,
       configured: true,
       hasUpdate,
+      isHotPatch: false,
       currentVersion,
+      installedPatch,
       latestVersion,
       releaseName: data.name || `Glyph v${latestVersion}`,
       releaseNotes: data.body || '',
@@ -1752,23 +2145,208 @@ ipcMain.handle('update:check', async (_e, override) => {
       releaseUrl: data.html_url || `https://github.com/${owner}/${repo}/releases`,
       installType,
       aptRepoUrl: `https://${owner}.github.io/${repo}`,
-      asset: picked
-        ? {
-            name: picked.name,
-            size: picked.size || 0,
-            downloadUrl: picked.browser_download_url
-          }
-        : null
+      asset: assetPayload
     };
   } catch (err) {
     return {
       ok: false,
       configured: true,
       currentVersion,
+      installedPatch,
       installType,
       error: (err && err.message) || 'Could not check for updates'
     };
   }
+});
+
+ipcMain.handle('update:installPatch', async (_e, opts) => {
+  const { downloadUrl, expectedSha256, patchNumber } = opts || {};
+  if (!isAllowedUpdateDownloadUrl(downloadUrl)) {
+    return { ok: false, error: 'Invalid patch download URL' };
+  }
+  const mgr = initHotPatchSystem();
+  try {
+    sendUpdateProgress({
+      phase: 'downloading',
+      percent: 5,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: `Downloading Patch ${patchNumber || ''}…`
+    });
+    const res = await fetch(downloadUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': `Glyph/${app.getVersion()}` }
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Patch download failed (HTTP ${res.status})`);
+    }
+    const totalBytes = Number(res.headers.get('content-length') || 0);
+    const chunks = [];
+    let downloadedBytes = 0;
+    for await (const chunk of res.body) {
+      const buf = Buffer.from(chunk);
+      chunks.push(buf);
+      downloadedBytes += buf.length;
+      const pct = totalBytes > 0 ? Math.min(85, Math.round((downloadedBytes / totalBytes) * 85)) : 45;
+      sendUpdateProgress({
+        phase: 'downloading',
+        percent: pct,
+        downloadedBytes,
+        totalBytes,
+        message: `Downloading Patch ${patchNumber || ''}…`
+      });
+    }
+    const fullBuf = Buffer.concat(chunks);
+    sendUpdateProgress({
+      phase: 'installing',
+      percent: 90,
+      downloadedBytes,
+      totalBytes: totalBytes || downloadedBytes,
+      message: 'Verifying SHA-256 & applying hot patch…'
+    });
+    const result = mgr.installBundleBuffer(fullBuf, {
+      expectedSha256: String(expectedSha256 || ''),
+      expectedPatch: Number(patchNumber) || 0
+    });
+    if (!result.ok) {
+      sendUpdateProgress({ phase: 'error', percent: 0, message: result.error });
+      return result;
+    }
+    sendUpdateProgress({
+      phase: 'done',
+      percent: 100,
+      downloadedBytes,
+      totalBytes: totalBytes || downloadedBytes,
+      message: `Patch ${result.patchNumber} applied! Ready to restart.`
+    });
+    return { ...result, readyToRestart: true };
+  } catch (err) {
+    const msg = (err && err.message) || 'Patch installation failed';
+    sendUpdateProgress({ phase: 'error', percent: 0, message: msg });
+    return { ok: false, error: msg };
+  }
+});
+
+ipcMain.handle('update:rollbackPatch', () => {
+  const mgr = initHotPatchSystem();
+  return mgr.rollback('user-requested');
+});
+
+ipcMain.handle('app:relaunch', () => {
+  isQuitting = true;
+  if (syncManager) syncManager.disposeAll();
+  if (scheduleManager) scheduleManager.stop();
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 150);
+  return { ok: true };
+});
+
+ipcMain.handle('app:quitFull', () => {
+  isQuitting = true;
+  app.quit();
+  return { ok: true };
+});
+
+/* ---------- Schedule Events & Background Notification IPC ---------- */
+ipcMain.handle('schedule:getAll', () => {
+  initScheduleAndSyncSystems();
+  return {
+    ok: true,
+    ...scheduleManager.getSnapshot(),
+    trayActive,
+    notificationSupported: Boolean(Notification && typeof Notification.isSupported === 'function' && Notification.isSupported())
+  };
+});
+
+ipcMain.handle('schedule:saveEvent', (_e, evt) => {
+  initScheduleAndSyncSystems();
+  return { ...scheduleManager.saveEvent(evt), trayActive };
+});
+
+ipcMain.handle('schedule:deleteEvent', (_e, id) => {
+  initScheduleAndSyncSystems();
+  return { ...scheduleManager.deleteEvent(id), trayActive };
+});
+
+ipcMain.handle('schedule:snoozeEvent', (_e, opts) => {
+  initScheduleAndSyncSystems();
+  const { id, minutes } = opts || {};
+  return { ...scheduleManager.snoozeEvent(id, minutes), trayActive };
+});
+
+ipcMain.handle('schedule:markDone', (_e, opts) => {
+  initScheduleAndSyncSystems();
+  const { id, done, occurrenceDate } = opts || {};
+  return { ...scheduleManager.markDone(id, done, occurrenceDate), trayActive };
+});
+
+ipcMain.handle('schedule:setPrefs', (_e, partial) => {
+  initScheduleAndSyncSystems();
+  return { ...scheduleManager.setPrefs(partial), trayActive };
+});
+
+ipcMain.handle('schedule:checkNow', (_e, nowMs) => {
+  initScheduleAndSyncSystems();
+  const fired = scheduleManager.checkDueReminders(typeof nowMs === 'number' ? nowMs : Date.now());
+  return { ok: true, firedCount: fired.length, fired };
+});
+
+ipcMain.handle('schedule:testNotification', () => {
+  initScheduleAndSyncSystems();
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  emitNativeScheduleNotification({
+    event: {
+      id: '__test__',
+      title: 'Test Scheduled Reminder',
+      date: today,
+      time: `${hh}:${mm}`,
+      color: '#6366f1',
+      notes: 'Notifications are working! Reminders will fire even when Glyph is closed to the tray.'
+    },
+    occurrenceDate: today,
+    isSnooze: false,
+    leadMin: 0,
+    firedAt: Date.now()
+  });
+  return { ok: true };
+});
+
+/* ---------- Shared Tracker Real-Time Sync IPC (Firebase RTDB Spark + AES-256-GCM) ---------- */
+ipcMain.handle('sync:testDbUrl', async (_e, opts) => {
+  initScheduleAndSyncSystems();
+  return syncManager.testDbUrl(opts && opts.dbUrl);
+});
+
+ipcMain.handle('sync:createRoom', async (_e, opts) => {
+  initScheduleAndSyncSystems();
+  return syncManager.createRoom(opts || {});
+});
+
+ipcMain.handle('sync:joinRoom', async (_e, opts) => {
+  initScheduleAndSyncSystems();
+  return syncManager.joinRoom(opts || {});
+});
+
+ipcMain.handle('sync:subscribe', (_e, opts) => {
+  initScheduleAndSyncSystems();
+  const { tabId, shareCode } = opts || {};
+  return syncManager.subscribe(tabId, shareCode);
+});
+
+ipcMain.handle('sync:unsubscribe', (_e, opts) => {
+  initScheduleAndSyncSystems();
+  return syncManager.unsubscribe(opts && opts.tabId);
+});
+
+ipcMain.handle('sync:push', async (_e, opts) => {
+  initScheduleAndSyncSystems();
+  const { tabId, shareCode, trackerData } = opts || {};
+  return syncManager.pushTrackerData(tabId, shareCode, trackerData);
 });
 
 ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
@@ -1826,7 +2404,9 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
         return { ok: false, error: `dpkg installation exited with code ${exitCode}` };
       }
       sendUpdateProgress({ phase: 'done', percent: 100, message: 'Update installed! Restarting Glyph…' });
+      isQuitting = true;
       setTimeout(() => {
+        if (syncManager) syncManager.disposeAll();
         app.relaunch();
         app.exit(0);
       }, 650);
@@ -1845,7 +2425,9 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
         try { fs.unlinkSync(tmpFile); } catch {}
       }
       sendUpdateProgress({ phase: 'done', percent: 100, message: 'AppImage updated! Restarting Glyph…' });
+      isQuitting = true;
       setTimeout(() => {
+        if (syncManager) syncManager.disposeAll();
         app.relaunch({ execPath: target });
         app.exit(0);
       }, 650);
@@ -1905,11 +2487,13 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
         // Flush session before exiting so zero unsaved drafts are lost
         try {
           if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('app:requestFlush');
+            mainWindow.webContents.send('app:request-flush', getWindowBoundsSnapshot());
           }
         } catch {}
 
+        isQuitting = true;
         setTimeout(() => {
+          if (syncManager) syncManager.disposeAll();
           try {
             const child = spawn('cmd.exe', ['/d', '/s', '/c', `"${batPath}"`], {
               detached: true,
@@ -2162,7 +2746,7 @@ function createOrShowStickyWindow(opts) {
     } catch {}
   });
 
-  stickyWindow.loadFile(path.join(__dirname, 'sticky.html'));
+  stickyWindow.loadFile(resolveRendererHtml('sticky.html'));
 
   stickyWindow.on('resized', () => {
     if (!stickyWindow || stickyWindow.isDestroyed() || stickyMode !== 'card') return;
@@ -2398,9 +2982,13 @@ process.on('unhandledRejection', (reason) => {
 
 /* ---------- App lifecycle & Single-Instance Lock ---------- */
 app.setName('Glyph');
+if (process.platform === 'win32') {
+  try { app.setAppUserModelId('com.glyph.editor'); } catch {}
+}
 const INITIAL_LAUNCH_CWD = (() => {
   try { return process.cwd(); } catch { return ''; }
 })();
+const STARTED_IN_BACKGROUND = process.argv.includes('--background');
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox');
@@ -2422,25 +3010,37 @@ if (!gotLock) {
   pendingOpenFiles = extractCliFiles(process.argv, INITIAL_LAUNCH_CWD);
 
   app.on('second-instance', (_event, argv, workingDirectory) => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showOrCreateMainWindow();
     const files = extractCliFiles(argv, workingDirectory);
     if (files.length) sendFilesToRenderer(files);
   });
 
   app.on('open-file', (event, filePath) => {
     event.preventDefault();
+    showOrCreateMainWindow();
     sendFilesToRenderer([filePath]);
   });
 
-  app.whenReady().then(() => {
-    createWindow();
+  app.on('before-quit', () => {
+    isQuitting = true;
+    if (syncManager) syncManager.disposeAll();
+    if (scheduleManager) scheduleManager.stop();
+    if (tray && !tray.isDestroyed()) {
+      try { tray.destroy(); } catch {}
+      tray = null;
+    }
+  });
 
-    // Flush drafts immediately when OS signals shutdown or suspend
+  app.whenReady().then(() => {
+    initHotPatchSystem();
+    initScheduleAndSyncSystems();
+    initSystemTray();
+    createWindow({ startHidden: STARTED_IN_BACKGROUND && trayActive });
+
+    // Flush drafts immediately when OS signals shutdown or suspend; catch up reminders on wake!
     try {
       powerMonitor.on('shutdown', () => {
+        isQuitting = true;
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('app:request-flush', getWindowBoundsSnapshot());
         }
@@ -2450,16 +3050,21 @@ if (!gotLock) {
           mainWindow.webContents.send('app:request-flush', getWindowBoundsSnapshot());
         }
       });
+      powerMonitor.on('resume', () => {
+        if (scheduleManager) scheduleManager.checkDueReminders(Date.now());
+      });
     } catch {
       // powerMonitor may not be supported in minimal headless environments
     }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      showOrCreateMainWindow();
     });
   });
 
   app.on('window-all-closed', () => {
-    app.quit();
+    if (isQuitting || !shouldKeepRunningInTray()) {
+      app.quit();
+    }
   });
 }

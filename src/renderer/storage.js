@@ -40,6 +40,7 @@
       showWhitespace: Boolean(state.showWhitespace),
       betaTemplate: Boolean(state.betaTemplate),
       betaTemplateConfig: state.betaTemplateConfig || null,
+      firebaseDbUrl: state.firebaseDbUrl || '',
       autoCheckUpdates: state.autoCheckUpdates !== false,
       updateRepoOverride: state.updateRepoOverride || null,
       autoClose: state.autoClose,
@@ -68,7 +69,8 @@
         view: t.view || null,
         scrollTop: t.scrollTop || 0,
         selStart: t.selStart || 0,
-        selEnd: t.selEnd || 0
+        selEnd: t.selEnd || 0,
+        syncShareCode: t.syncShareCode || null
       }))
     };
   }
@@ -152,6 +154,7 @@
         scrollTop: t.scrollTop || 0,
         selStart: t.selStart || 0,
         selEnd: t.selEnd || 0,
+        syncShareCode: t.syncShareCode || null,
         content: t.content || ''
       }));
       localStorage.setItem(LS_KEY, JSON.stringify(snap));

@@ -62,14 +62,65 @@ contextBridge.exposeInMainWorld('api', {
     }
   },
 
-  // App Info & GitHub Releases Auto-Updater
+  // App Info, GitHub Releases Auto-Updater & Same-Version Hot Patches
   getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
   checkForUpdates: (override) => ipcRenderer.invoke('update:check', override),
   downloadAndInstallUpdate: (opts) => ipcRenderer.invoke('update:downloadAndInstall', opts),
+  installPatchUpdate: (opts) => ipcRenderer.invoke('update:installPatch', opts),
+  rollbackPatchUpdate: () => ipcRenderer.invoke('update:rollbackPatch'),
+  relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
+  quitAppFull: () => ipcRenderer.invoke('app:quitFull'),
   onUpdateProgress: (cb) => {
     const listener = (_e, data) => cb(data);
     ipcRenderer.on('update:progress', listener);
     return () => ipcRenderer.removeListener('update:progress', listener);
+  },
+
+  // Schedule Events & Background OS Notifications
+  schedule: {
+    getAll: () => ipcRenderer.invoke('schedule:getAll'),
+    saveEvent: (evt) => ipcRenderer.invoke('schedule:saveEvent', evt),
+    deleteEvent: (id) => ipcRenderer.invoke('schedule:deleteEvent', id),
+    snoozeEvent: (opts) => ipcRenderer.invoke('schedule:snoozeEvent', opts),
+    markDone: (opts) => ipcRenderer.invoke('schedule:markDone', opts),
+    setPrefs: (partial) => ipcRenderer.invoke('schedule:setPrefs', partial),
+    checkNow: (nowMs) => ipcRenderer.invoke('schedule:checkNow', nowMs),
+    testNotification: () => ipcRenderer.invoke('schedule:testNotification'),
+    onReminder: (cb) => {
+      const listener = (_e, item) => cb(item);
+      ipcRenderer.on('schedule:reminder', listener);
+      return () => ipcRenderer.removeListener('schedule:reminder', listener);
+    },
+    onUpdated: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('schedule:updated', listener);
+      return () => ipcRenderer.removeListener('schedule:updated', listener);
+    },
+    onOpenUi: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('schedule:open-ui', listener);
+      return () => ipcRenderer.removeListener('schedule:open-ui', listener);
+    }
+  },
+
+  // Shared Tracker Real-Time Auto-Sync (Firebase RTDB Spark + AES-256-GCM)
+  sync: {
+    testDbUrl: (opts) => ipcRenderer.invoke('sync:testDbUrl', opts),
+    createRoom: (opts) => ipcRenderer.invoke('sync:createRoom', opts),
+    joinRoom: (opts) => ipcRenderer.invoke('sync:joinRoom', opts),
+    subscribe: (opts) => ipcRenderer.invoke('sync:subscribe', opts),
+    unsubscribe: (opts) => ipcRenderer.invoke('sync:unsubscribe', opts),
+    push: (opts) => ipcRenderer.invoke('sync:push', opts),
+    onRemoteUpdate: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('sync:remoteUpdate', listener);
+      return () => ipcRenderer.removeListener('sync:remoteUpdate', listener);
+    },
+    onStatus: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('sync:status', listener);
+      return () => ipcRenderer.removeListener('sync:status', listener);
+    }
   },
 
   // Crash-safe session persistence

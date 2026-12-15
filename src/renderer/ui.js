@@ -1599,20 +1599,28 @@
 
     let unsubProgress = null;
 
+    const versionBadge = appInfo.patchNumber > 0
+      ? `Glyph v${esc(appInfo.version)} <span class="upd-patch-tag">Patch ${appInfo.patchNumber}</span>`
+      : `Glyph v${esc(appInfo.version)}`;
+    const pendingDesc = appInfo.pendingPatchNumber > 0
+      ? ` · Patch ${appInfo.pendingPatchNumber} installed (restart to apply)`
+      : '';
+
     openModal({
-      title: 'Check for Updates (GitHub Releases)',
+      title: 'Check for Updates (GitHub Releases & Patches)',
       cardClass: 'palette-card',
       bodyHtml: `
         <div class="upd-version-row">
           <div style="flex:1">
-            <div class="setting-label">Glyph v${esc(appInfo.version)}</div>
-            <div class="setting-desc">Package type: ${esc(installLabels[appInfo.installType] || appInfo.installType)}</div>
+            <div class="setting-label" id="upd-cur-version">${versionBadge}</div>
+            <div class="setting-desc">Package type: ${esc(installLabels[appInfo.installType] || appInfo.installType)}${esc(pendingDesc)}</div>
           </div>
+          ${appInfo.isPatched ? `<button type="button" class="btn-secondary" id="upd-rollback-btn" style="height:28px;font-size:11.5px" title="Remove installed hot patch and restore base v${esc(appInfo.version)}">Reset Patch</button>` : ''}
           <button type="button" class="btn-secondary" id="upd-recheck-btn" style="height:28px;font-size:12px">Check Now</button>
         </div>
 
         <div id="upd-status-area">
-          <div class="sb-empty" style="padding:14px">Checking GitHub Releases…</div>
+          <div class="sb-empty" style="padding:14px">Checking GitHub Releases &amp; Patches…</div>
         </div>
 
         <div class="upd-progress-wrap hide" id="upd-progress-wrap">
@@ -1639,6 +1647,7 @@
       onBind(el, close) {
         const statusArea = el.querySelector('#upd-status-area');
         const recheckBtn = el.querySelector('#upd-recheck-btn');
+        const rollbackBtn = el.querySelector('#upd-rollback-btn');
         const progWrap = el.querySelector('#upd-progress-wrap');
         const progMsg = el.querySelector('#upd-progress-msg');
         const progPct = el.querySelector('#upd-progress-pct');
@@ -1649,6 +1658,20 @@
         const aptBox = el.querySelector('#upd-apt-box');
 
         el.querySelector('[data-modal-done]').addEventListener('click', close);
+
+        rollbackBtn?.addEventListener('click', async () => {
+          if (!global.api || !global.api.rollbackPatchUpdate) return;
+          const ok = await confirmModal({
+            title: 'Reset to Base Version?',
+            message: `This removes the installed hot patch and restores base Glyph v${appInfo.version} on next restart.`,
+            confirmLabel: 'Reset & Restart',
+            cancelLabel: 'Cancel',
+            danger: true
+          });
+          if (!ok) return;
+          await global.api.rollbackPatchUpdate();
+          if (global.api.relaunchApp) await global.api.relaunchApp();
+        });
 
         const renderAptSnippet = (owner, repo) => {
           if (!owner || !repo) {
@@ -1690,7 +1713,7 @@
           renderAptSnippet(owner, repo);
           recheckBtn.disabled = true;
           progWrap.classList.add('hide');
-          statusArea.innerHTML = '<div class="sb-empty" style="padding:14px">Checking GitHub Releases…</div>';
+          statusArea.innerHTML = '<div class="sb-empty" style="padding:14px">Checking GitHub Releases &amp; Patches…</div>';
 
           if (!global.api || !global.api.checkForUpdates) {
             recheckBtn.disabled = false;
@@ -1713,17 +1736,82 @@
           }
 
           if (!res.hasUpdate) {
+            const patchSuffix = res.installedPatch > 0 ? ` · Patch ${res.installedPatch}` : '';
             statusArea.innerHTML = `
               <div class="upd-version-row" style="border-color:rgba(22,163,74,0.35);background:var(--success-soft)">
                 <div style="flex:1">
-                  <div class="setting-label" style="color:var(--success)">You're up to date! (v${esc(res.currentVersion)})</div>
-                  <div class="setting-desc">${esc(res.note || `Latest published release is v${res.latestVersion}.`)}</div>
+                  <div class="setting-label" style="color:var(--success)">You're up to date! (v${esc(res.currentVersion)}${esc(patchSuffix)})</div>
+                  <div class="setting-desc">${esc(res.note || `Latest published release is v${res.latestVersion}${patchSuffix}.`)}</div>
                 </div>
                 ${res.releaseUrl ? `<button type="button" class="btn-secondary" id="upd-open-rel" style="height:28px;font-size:12px">Releases ↗</button>` : ''}
               </div>
             `;
             statusArea.querySelector('#upd-open-rel')?.addEventListener('click', () => {
               if (global.api && global.api.openExternal) global.api.openExternal(res.releaseUrl);
+            });
+            return;
+          }
+
+          // Option A: Same-Version Instant Hot Patch!
+          if (res.isHotPatch && res.patchDownloadUrl) {
+            const notesElId = 'upd-notes-box';
+            const sizeText = res.patchSize ? formatBytes(res.patchSize) : 'Lightweight';
+            statusArea.innerHTML = `
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div class="upd-version-row" style="border-color:rgba(16,185,129,0.45);background:var(--success-soft)">
+                  <div style="flex:1">
+                    <div class="setting-label" style="color:var(--success)">
+                      Same-Version Patch Available: v${esc(res.currentVersion)} (Patch ${res.patchNumber})
+                    </div>
+                    <div class="setting-desc">Instant hot patch (${esc(sizeText)}) · SHA-256 verified · No reinstall or admin password needed</div>
+                  </div>
+                </div>
+                ${res.releaseNotes ? `<div class="upd-notes" id="${notesElId}"></div>` : ''}
+                <div style="display:flex;gap:8px;justify-content:flex-end">
+                  ${res.releaseUrl ? `<button type="button" class="btn-secondary" id="upd-open-rel">Release Page ↗</button>` : ''}
+                  <button type="button" class="btn-primary ai-grad-btn" id="upd-patch-btn">Install Patch ${res.patchNumber} (${esc(sizeText)})</button>
+                </div>
+              </div>
+            `;
+
+            if (res.releaseNotes) {
+              const notesBox = statusArea.querySelector('#' + notesElId);
+              if (notesBox) Glyph.Markdown.renderToElement(res.releaseNotes, notesBox);
+            }
+            statusArea.querySelector('#upd-open-rel')?.addEventListener('click', () => {
+              if (global.api && global.api.openExternal) global.api.openExternal(res.releaseUrl);
+            });
+
+            const patchBtn = statusArea.querySelector('#upd-patch-btn');
+            patchBtn?.addEventListener('click', async () => {
+              patchBtn.disabled = true;
+              recheckBtn.disabled = true;
+              const instRes = await global.api.installPatchUpdate({
+                downloadUrl: res.patchDownloadUrl,
+                expectedSha256: res.patchSha256,
+                patchNumber: res.patchNumber
+              });
+              if (!instRes || !instRes.ok) {
+                patchBtn.disabled = false;
+                recheckBtn.disabled = false;
+                toast((instRes && instRes.error) || 'Patch installation failed', 'error');
+                return;
+              }
+              recheckBtn.disabled = false;
+              if (typeof onResult === 'function') onResult({ ok: true, hasUpdate: false });
+              statusArea.innerHTML = `
+                <div class="upd-version-row" style="border-color:rgba(22,163,74,0.45);background:var(--success-soft)">
+                  <div style="flex:1">
+                    <div class="setting-label" style="color:var(--success)">Patch ${instRes.patchNumber} Installed Successfully!</div>
+                    <div class="setting-desc">Restart Glyph to activate v${esc(res.currentVersion)} (Patch ${instRes.patchNumber}). All open tabs are preserved.</div>
+                  </div>
+                  <button type="button" class="btn-primary" id="upd-restart-now-btn" style="height:30px">Restart Now</button>
+                </div>
+              `;
+              statusArea.querySelector('#upd-restart-now-btn')?.addEventListener('click', () => {
+                if (global.api && global.api.relaunchApp) global.api.relaunchApp();
+              });
+              toast(`Patch ${instRes.patchNumber} ready — restart Glyph to apply`, 'success');
             });
             return;
           }
@@ -1738,12 +1826,15 @@
                 : res.installType === 'win-exe'
                   ? 'Download & Update Glyph (.exe)'
                   : 'Download Update';
+          const headingText = res.isSameVersionBuild
+            ? `Same-Version Update Available: v${esc(res.latestVersion)} (Patch ${res.patchNumber})`
+            : `New Version Available: v${esc(res.latestVersion)}`;
 
           statusArea.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:10px">
               <div class="upd-version-row" style="border-color:rgba(139,123,255,0.4);background:var(--accent-soft)">
                 <div style="flex:1">
-                  <div class="setting-label" style="color:var(--accent)">New Version Available: v${esc(res.latestVersion)}</div>
+                  <div class="setting-label" style="color:var(--accent)">${headingText}</div>
                   <div class="setting-desc">${esc(res.releaseName || '')}${asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
                 </div>
               </div>

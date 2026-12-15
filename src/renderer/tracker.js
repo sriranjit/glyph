@@ -15,13 +15,17 @@
 
   let rootEl = null;
   let onEditCb = null;
+  let onOpenShareCb = null;
   let activeTabId = '__trk__';
   let currentData = null;
   let filterQuery = '';
   let draggingRow = null; // { secId, rowId }
 
-  // Per-tab Undo/Redo JSON snapshot stacks
+  // Per-tab Undo/Redo JSON snapshot stacks & live sync UI state
   const tabStacks = new Map(); // tabId -> { undo: string[], redo: string[], lastJson: string }
+  const tabSyncUi = new Map(); // tabId -> { isShared, status, detail, shareCode }
+
+  const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
   const esc = (s) => Glyph.Syntax.escHtml(s);
   const escAttr = (s) =>
@@ -36,26 +40,31 @@
   }
 
   function createEmptyRow(columns) {
+    const now = Date.now();
     const cells = {};
+    const cellTimes = {};
     for (const col of columns) {
       if (col.type === 'checkbox') cells[col.id] = false;
       else if (col.type === 'select') cells[col.id] = (col.options && col.options[0]) || '';
       else cells[col.id] = '';
+      cellTimes[col.id] = now;
     }
-    return { id: uid('row'), cells };
+    return { id: uid('row'), cells, cellTimes, updatedAt: now, movedAt: now };
   }
 
   function createDefaultData(title = 'TODO Tracker') {
+    const now = Date.now();
     const columns = [
-      { id: 'col_done', name: 'Done', type: 'checkbox' },
-      { id: 'col_task', name: 'Task', type: 'text' },
-      { id: 'col_priority', name: 'Priority', type: 'select', options: ['Medium', 'High', 'Low'] },
-      { id: 'col_due', name: 'Due Date', type: 'date' },
-      { id: 'col_notes', name: 'Notes', type: 'text' }
+      { id: 'col_done', name: 'Done', type: 'checkbox', updatedAt: now },
+      { id: 'col_task', name: 'Task', type: 'text', updatedAt: now },
+      { id: 'col_priority', name: 'Priority', type: 'select', options: ['Medium', 'High', 'Low'], updatedAt: now },
+      { id: 'col_due', name: 'Due Date', type: 'date', updatedAt: now },
+      { id: 'col_notes', name: 'Notes', type: 'text', updatedAt: now }
     ];
     return {
       version: 1,
       title,
+      titleUpdatedAt: now,
       columns,
       sections: [
         {
@@ -63,6 +72,7 @@
           name: 'In Progress',
           color: '#3b82f6',
           collapsed: false,
+          updatedAt: now,
           rows: [createEmptyRow(columns)]
         },
         {
@@ -70,6 +80,7 @@
           name: 'Queue',
           color: '#f59e0b',
           collapsed: false,
+          updatedAt: now,
           rows: [createEmptyRow(columns)]
         },
         {
@@ -77,22 +88,39 @@
           name: 'Completed',
           color: '#10b981',
           collapsed: false,
+          updatedAt: now,
           rows: []
         }
-      ]
+      ],
+      deletedRows: {},
+      deletedSections: {},
+      deletedColumns: {}
     };
+  }
+
+  function pruneTombstones(map) {
+    const out = {};
+    if (!map || typeof map !== 'object') return out;
+    const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+    for (const [k, ts] of Object.entries(map)) {
+      const n = Number(ts) || 0;
+      if (n > cutoff) out[k] = n;
+    }
+    return out;
   }
 
   function normalizeData(raw, fallbackTitle = 'TODO Tracker') {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.columns) || !Array.isArray(raw.sections)) {
       return createDefaultData(fallbackTitle);
     }
+    const baseTs = Number(raw.titleUpdatedAt) || 0;
     const columns = raw.columns.length
       ? raw.columns.map((c) => ({
           id: c.id || uid('col'),
           name: String(c.name || 'Field'),
           type: FIELD_TYPES.some((f) => f.value === c.type) ? c.type : 'text',
-          options: Array.isArray(c.options) ? c.options.map(String) : undefined
+          options: Array.isArray(c.options) ? c.options.map(String) : undefined,
+          updatedAt: Number(c.updatedAt) || baseTs
         }))
       : createDefaultData(fallbackTitle).columns;
 
@@ -101,10 +129,14 @@
       name: String(s.name || `Section ${idx + 1}`),
       color: s.color || SECTION_COLORS[idx % SECTION_COLORS.length],
       collapsed: Boolean(s.collapsed),
+      updatedAt: Number(s.updatedAt) || baseTs,
       rows: Array.isArray(s.rows)
         ? s.rows.map((r) => ({
             id: r.id || uid('row'),
-            cells: r.cells && typeof r.cells === 'object' ? { ...r.cells } : {}
+            cells: r.cells && typeof r.cells === 'object' ? { ...r.cells } : {},
+            cellTimes: r.cellTimes && typeof r.cellTimes === 'object' ? { ...r.cellTimes } : {},
+            updatedAt: Number(r.updatedAt) || baseTs,
+            movedAt: Number(r.movedAt) || Number(r.updatedAt) || baseTs
           }))
         : []
     }));
@@ -112,8 +144,172 @@
     return {
       version: 1,
       title: String(raw.title || fallbackTitle),
+      titleUpdatedAt: Number(raw.titleUpdatedAt) || baseTs,
       columns,
-      sections
+      sections,
+      deletedRows: pruneTombstones(raw.deletedRows),
+      deletedSections: pruneTombstones(raw.deletedSections),
+      deletedColumns: pruneTombstones(raw.deletedColumns)
+    };
+  }
+
+  /**
+   * Smart Row & Cell-Level Last-Write-Wins Merge for Real-Time Shared Trackers.
+   * Preserves concurrent edits by different users across different rows AND even different cells of the same row!
+   */
+  function mergeRemoteData(localRaw, remoteRaw) {
+    const local = normalizeData(localRaw);
+    const remote = normalizeData(remoteRaw);
+
+    const mergeMapMax = (a, b) => {
+      const out = { ...a };
+      for (const [k, v] of Object.entries(b || {})) {
+        out[k] = Math.max(Number(out[k]) || 0, Number(v) || 0);
+      }
+      return pruneTombstones(out);
+    };
+
+    const deletedRows = mergeMapMax(local.deletedRows, remote.deletedRows);
+    const deletedSections = mergeMapMax(local.deletedSections, remote.deletedSections);
+    const deletedColumns = mergeMapMax(local.deletedColumns, remote.deletedColumns);
+
+    // 1. Title
+    const useRemoteTitle = (remote.titleUpdatedAt || 0) >= (local.titleUpdatedAt || 0);
+    const title = useRemoteTitle ? remote.title : local.title;
+    const titleUpdatedAt = Math.max(local.titleUpdatedAt || 0, remote.titleUpdatedAt || 0);
+
+    // 2. Columns
+    const localColMap = new Map(local.columns.map((c) => [c.id, c]));
+    const remoteColMap = new Map(remote.columns.map((c) => [c.id, c]));
+    const colOrder = [];
+    const seenCols = new Set();
+    for (const c of [...remote.columns, ...local.columns]) {
+      if (seenCols.has(c.id)) continue;
+      seenCols.add(c.id);
+      const lc = localColMap.get(c.id);
+      const rc = remoteColMap.get(c.id);
+      const maxTs = Math.max((lc && lc.updatedAt) || 0, (rc && rc.updatedAt) || 0);
+      if ((deletedColumns[c.id] || 0) > maxTs) continue;
+      const win = rc && (!lc || (rc.updatedAt || 0) >= (lc.updatedAt || 0)) ? rc : lc;
+      colOrder.push({ ...win, options: Array.isArray(win.options) ? [...win.options] : undefined });
+    }
+    const columns = colOrder.length ? colOrder : remote.columns;
+
+    // 3. Sections (keep local collapsed UX state so peers don't expand/collapse each other's view)
+    const localSecMap = new Map(local.sections.map((s) => [s.id, s]));
+    const remoteSecMap = new Map(remote.sections.map((s) => [s.id, s]));
+    const mergedSections = [];
+    const mergedSecById = new Map();
+    const seenSecs = new Set();
+
+    for (const s of [...remote.sections, ...local.sections]) {
+      if (seenSecs.has(s.id)) continue;
+      seenSecs.add(s.id);
+      const ls = localSecMap.get(s.id);
+      const rs = remoteSecMap.get(s.id);
+      const maxTs = Math.max((ls && ls.updatedAt) || 0, (rs && rs.updatedAt) || 0);
+      if ((deletedSections[s.id] || 0) > maxTs) continue;
+      const win = rs && (!ls || (rs.updatedAt || 0) >= (ls.updatedAt || 0)) ? rs : ls;
+      const secObj = {
+        id: win.id,
+        name: win.name,
+        color: win.color,
+        collapsed: ls ? Boolean(ls.collapsed) : Boolean(win.collapsed),
+        updatedAt: maxTs,
+        rows: []
+      };
+      mergedSections.push(secObj);
+      mergedSecById.set(secObj.id, secObj);
+    }
+
+    // 4. Rows & per-cell timestamps
+    const localRowInfo = new Map(); // rowId -> { row, secId, idx }
+    local.sections.forEach((s) => {
+      s.rows.forEach((r, idx) => localRowInfo.set(r.id, { row: r, secId: s.id, idx }));
+    });
+    const remoteRowInfo = new Map();
+    remote.sections.forEach((s) => {
+      s.rows.forEach((r, idx) => remoteRowInfo.set(r.id, { row: r, secId: s.id, idx }));
+    });
+
+    const allRowIds = [];
+    const seenRows = new Set();
+    // Preserve remote ordering first, then any newly created local rows
+    remote.sections.forEach((s) => s.rows.forEach((r) => { if (!seenRows.has(r.id)) { seenRows.add(r.id); allRowIds.push(r.id); } }));
+    local.sections.forEach((s) => s.rows.forEach((r) => { if (!seenRows.has(r.id)) { seenRows.add(r.id); allRowIds.push(r.id); } }));
+
+    for (const rowId of allRowIds) {
+      const li = localRowInfo.get(rowId);
+      const ri = remoteRowInfo.get(rowId);
+      const lr = li && li.row;
+      const rr = ri && ri.row;
+      const rowMaxTs = Math.max((lr && lr.updatedAt) || 0, (rr && rr.updatedAt) || 0);
+      if ((deletedRows[rowId] || 0) > rowMaxTs) continue;
+
+      let mergedRow;
+      let targetSecId;
+      if (lr && rr) {
+        const mergedCells = {};
+        const mergedCellTimes = {};
+        const colIds = new Set([
+          ...columns.map((c) => c.id),
+          ...Object.keys(lr.cells || {}),
+          ...Object.keys(rr.cells || {})
+        ]);
+        for (const cid of colIds) {
+          const lts = (lr.cellTimes && lr.cellTimes[cid]) || lr.updatedAt || 0;
+          const rts = (rr.cellTimes && rr.cellTimes[cid]) || rr.updatedAt || 0;
+          if (rts >= lts) {
+            mergedCells[cid] = rr.cells ? rr.cells[cid] : '';
+            mergedCellTimes[cid] = rts;
+          } else {
+            mergedCells[cid] = lr.cells ? lr.cells[cid] : '';
+            mergedCellTimes[cid] = lts;
+          }
+        }
+        const lMove = lr.movedAt || lr.updatedAt || 0;
+        const rMove = rr.movedAt || rr.updatedAt || 0;
+        targetSecId = rMove >= lMove ? ri.secId : li.secId;
+        mergedRow = {
+          id: rowId,
+          cells: mergedCells,
+          cellTimes: mergedCellTimes,
+          updatedAt: Math.max(lr.updatedAt || 0, rr.updatedAt || 0),
+          movedAt: Math.max(lMove, rMove)
+        };
+      } else if (rr) {
+        targetSecId = ri.secId;
+        mergedRow = {
+          id: rowId,
+          cells: { ...(rr.cells || {}) },
+          cellTimes: { ...(rr.cellTimes || {}) },
+          updatedAt: rr.updatedAt || 0,
+          movedAt: rr.movedAt || rr.updatedAt || 0
+        };
+      } else {
+        targetSecId = li.secId;
+        mergedRow = {
+          id: rowId,
+          cells: { ...(lr.cells || {}) },
+          cellTimes: { ...(lr.cellTimes || {}) },
+          updatedAt: lr.updatedAt || 0,
+          movedAt: lr.movedAt || lr.updatedAt || 0
+        };
+      }
+
+      const dstSec = mergedSecById.get(targetSecId) || mergedSections[0];
+      if (dstSec) dstSec.rows.push(mergedRow);
+    }
+
+    return {
+      version: 1,
+      title,
+      titleUpdatedAt,
+      columns,
+      sections: mergedSections,
+      deletedRows,
+      deletedSections,
+      deletedColumns
     };
   }
 
@@ -418,10 +614,12 @@
           if (isEdit) {
             existingCol.name = name;
             existingCol.type = type;
+            existingCol.updatedAt = Date.now();
             if (options) existingCol.options = options;
             else delete existingCol.options;
           } else {
-            const newCol = { id: uid('col'), name, type };
+            const now = Date.now();
+            const newCol = { id: uid('col'), name, type, updatedAt: now };
             if (options) newCol.options = options;
             currentData.columns.push(newCol);
             // Populate default cell value for existing rows
@@ -430,6 +628,9 @@
                 if (type === 'checkbox') row.cells[newCol.id] = false;
                 else if (type === 'select') row.cells[newCol.id] = options[0] || '';
                 else row.cells[newCol.id] = '';
+                row.cellTimes = row.cellTimes || {};
+                row.cellTimes[newCol.id] = now;
+                row.updatedAt = now;
               }
             }
           }
@@ -461,9 +662,15 @@
           el.querySelector('#trk-col-del')?.addEventListener('click', () => {
             if (currentData.columns.length <= 1) return;
             const colId = existingCol.id;
+            const now = Date.now();
+            currentData.deletedColumns = currentData.deletedColumns || {};
+            currentData.deletedColumns[colId] = now;
             currentData.columns.splice(colIdx, 1);
             for (const sec of currentData.sections) {
-              for (const row of sec.rows) delete row.cells[colId];
+              for (const row of sec.rows) {
+                delete row.cells[colId];
+                if (row.cellTimes) delete row.cellTimes[colId];
+              }
             }
             close();
             commitChange(true, true);
@@ -516,6 +723,7 @@
             name,
             color: pickedColor,
             collapsed: false,
+            updatedAt: Date.now(),
             rows: [createEmptyRow(currentData.columns)]
           });
           close();
@@ -673,6 +881,30 @@
       })
       .join('');
 
+    const syncInfo = tabSyncUi.get(activeTabId) || { isShared: false, status: '' };
+    const syncBtnHtml = syncInfo.isShared
+      ? (() => {
+          const st = syncInfo.status || 'connecting';
+          const lbl =
+            st === 'live'
+              ? 'Live Sync'
+              : st === 'syncing'
+                ? 'Syncing…'
+                : st === 'offline-queued'
+                  ? 'Offline (queued)'
+                  : st === 'offline'
+                    ? 'Offline'
+                    : st === 'error'
+                      ? 'Sync Error'
+                      : 'Connecting…';
+          return `<button type="button" class="trk-sync-pill status-${escAttr(st)}" id="trk-sync-btn" data-trk-act="share" title="${escAttr(syncInfo.detail || 'Real-time encrypted Shared Tracker — click to view Share Code or disconnect')}">
+            <span class="trk-sync-dot"></span><span>${esc(lbl)}</span>
+          </button>`;
+        })()
+      : `<button type="button" class="btn-secondary trk-top-btn trk-share-btn" id="trk-sync-btn" data-trk-act="share" title="Share this tracker for real-time auto-sync or join a friend's shared tracker">
+          ${Glyph.Icons.shareSync}<span>Share / Sync</span>
+        </button>`;
+
     rootEl.innerHTML = `
       <div class="trk-inner">
         <div class="trk-topbar">
@@ -682,6 +914,7 @@
           </div>
           <div class="trk-topbar-controls">
             <input type="text" class="trk-filter-input" id="trk-filter-input" value="${escAttr(filterQuery)}" placeholder="Filter tasks…">
+            ${syncBtnHtml}
             <button type="button" class="btn-secondary trk-top-btn" data-trk-act="addSection">+ Section</button>
             <button type="button" class="btn-secondary trk-top-btn" data-trk-act="addCol">+ Field</button>
             <button type="button" class="btn-secondary trk-top-btn" data-trk-act="toggleAll">${allCollapsed ? 'Expand All' : 'Collapse All'}</button>
@@ -731,6 +964,7 @@
   function init(containerEl, callbacks) {
     rootEl = containerEl;
     onEditCb = callbacks && callbacks.onEdit;
+    onOpenShareCb = callbacks && callbacks.onOpenShare;
 
     // Input & Change delegation
     rootEl.addEventListener('input', (e) => {
@@ -748,6 +982,7 @@
       }
       if (e.target.id === 'trk-title-input') {
         currentData.title = e.target.value;
+        currentData.titleUpdatedAt = Date.now();
         commitChange(false, false);
         return;
       }
@@ -755,6 +990,7 @@
         const sec = findSection(e.target.dataset.secId);
         if (sec) {
           sec.name = e.target.value;
+          sec.updatedAt = Date.now();
           commitChange(false, false);
         }
         return;
@@ -763,7 +999,12 @@
         const sec = findSection(e.target.dataset.secId);
         const row = findRow(sec, e.target.dataset.rowId);
         if (row) {
-          row.cells[e.target.dataset.colId] = e.target.value;
+          const now = Date.now();
+          const colId = e.target.dataset.colId;
+          row.cells[colId] = e.target.value;
+          row.cellTimes = row.cellTimes || {};
+          row.cellTimes[colId] = now;
+          row.updatedAt = now;
           if (e.target.tagName === 'SELECT') {
             e.target.className = `trk-cell-input trk-select-pill ${selectToneClass(e.target.value)}`;
             commitChange(false, true);
@@ -794,10 +1035,15 @@
         const sec = findSection(e.target.dataset.secId);
         const row = findRow(sec, e.target.dataset.rowId);
         if (row) {
-          row.cells[e.target.dataset.colId] = Boolean(e.target.checked);
+          const now = Date.now();
+          const colId = e.target.dataset.colId;
+          row.cells[colId] = Boolean(e.target.checked);
+          row.cellTimes = row.cellTimes || {};
+          row.cellTimes[colId] = now;
+          row.updatedAt = now;
           const doneCol = currentData.columns.find((c) => c.type === 'checkbox');
           const tr = e.target.closest('tr.trk-row');
-          if (tr && doneCol && doneCol.id === e.target.dataset.colId) {
+          if (tr && doneCol && doneCol.id === colId) {
             tr.classList.toggle('trk-row-done', Boolean(e.target.checked));
           }
           commitChange(false, true);
@@ -882,7 +1128,9 @@
       const topBtn = e.target.closest('[data-trk-act]');
       if (topBtn) {
         const act = topBtn.dataset.trkAct;
-        if (act === 'addSection') openAddSectionModal();
+        if (act === 'share') {
+          if (typeof onOpenShareCb === 'function') onOpenShareCb();
+        } else if (act === 'addSection') openAddSectionModal();
         else if (act === 'addCol') openColumnModal(null, -1);
         else if (act === 'toggleAll') {
           const anyExpanded = currentData.sections.some((s) => !s.collapsed);
@@ -906,6 +1154,7 @@
         } else if (act === 'color') {
           const curIdx = SECTION_COLORS.indexOf(sec.color);
           sec.color = SECTION_COLORS[(curIdx + 1) % SECTION_COLORS.length];
+          sec.updatedAt = Date.now();
           commitChange(true, true);
         } else if (act === 'addRow') {
           addRowToSection(secId, true);
@@ -926,6 +1175,11 @@
             });
             if (!ok) return;
           }
+          const now = Date.now();
+          currentData.deletedSections = currentData.deletedSections || {};
+          currentData.deletedSections[sec.id] = now;
+          currentData.deletedRows = currentData.deletedRows || {};
+          for (const r of sec.rows) currentData.deletedRows[r.id] = now;
           currentData.sections.splice(sIdx, 1);
           commitChange(true, true);
         }
@@ -941,11 +1195,18 @@
         if (rIdx < 0) return;
 
         if (act === 'del') {
-          sec.rows.splice(rIdx, 1);
+          const [removed] = sec.rows.splice(rIdx, 1);
+          if (removed) {
+            currentData.deletedRows = currentData.deletedRows || {};
+            currentData.deletedRows[removed.id] = Date.now();
+          }
           commitChange(true, true);
         } else if (act === 'dup') {
           const orig = sec.rows[rIdx];
-          sec.rows.splice(rIdx + 1, 0, { id: uid('row'), cells: { ...orig.cells } });
+          const now = Date.now();
+          const cellTimes = {};
+          for (const k of Object.keys(orig.cells || {})) cellTimes[k] = now;
+          sec.rows.splice(rIdx + 1, 0, { id: uid('row'), cells: { ...orig.cells }, cellTimes, updatedAt: now, movedAt: now });
           commitChange(true, true);
         } else if (act === 'move') {
           const others = currentData.sections.filter((s) => s.id !== sec.id);
@@ -975,6 +1236,9 @@
               const dst = findSection(target.dataset.moveTo);
               if (!dst) return;
               const [moved] = sec.rows.splice(rIdx, 1);
+              const now = Date.now();
+              moved.movedAt = now;
+              moved.updatedAt = now;
               dst.collapsed = false;
               dst.rows.push(moved);
               commitChange(true, true);
@@ -1033,6 +1297,9 @@
       const fromIdx = srcSec.rows.findIndex((r) => r.id === draggingRow.rowId);
       if (fromIdx < 0) return;
       const [moved] = srcSec.rows.splice(fromIdx, 1);
+      const now = Date.now();
+      moved.movedAt = now;
+      moved.updatedAt = now;
 
       if (tr && tr.classList.contains('trk-row') && tr.dataset.rowId !== draggingRow.rowId) {
         const toIdx = dstSec.rows.findIndex((r) => r.id === tr.dataset.rowId);
@@ -1077,11 +1344,311 @@
     if (secEl) secEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  function setSyncState(tabId, info) {
+    if (!tabId) return;
+    if (!info || !info.isShared) {
+      tabSyncUi.delete(tabId);
+    } else {
+      const prev = tabSyncUi.get(tabId) || {};
+      tabSyncUi.set(tabId, { ...prev, ...info, isShared: true });
+    }
+    if (tabId === activeTabId && rootEl && currentData) {
+      const existingBtn = rootEl.querySelector('#trk-sync-btn');
+      if (existingBtn) {
+        const syncInfo = tabSyncUi.get(activeTabId) || { isShared: false };
+        if (syncInfo.isShared) {
+          const st = syncInfo.status || 'connecting';
+          const lbl =
+            st === 'live'
+              ? 'Live Sync'
+              : st === 'syncing'
+                ? 'Syncing…'
+                : st === 'offline-queued'
+                  ? 'Offline (queued)'
+                  : st === 'offline'
+                    ? 'Offline'
+                    : st === 'error'
+                      ? 'Sync Error'
+                      : 'Connecting…';
+          existingBtn.className = `trk-sync-pill status-${st}`;
+          existingBtn.innerHTML = `<span class="trk-sync-dot"></span><span>${esc(lbl)}</span>`;
+          existingBtn.title = syncInfo.detail || 'Real-time encrypted Shared Tracker — click to manage';
+        } else {
+          existingBtn.className = 'btn-secondary trk-top-btn trk-share-btn';
+          existingBtn.innerHTML = `${Glyph.Icons.shareSync}<span>Share / Sync</span>`;
+          existingBtn.title = "Share this tracker for real-time auto-sync or join a friend's shared tracker";
+        }
+      }
+    }
+  }
+
+  function applyRemoteUpdateToActive(tabId, mergedObj) {
+    if (tabId !== activeTabId || !rootEl) return;
+    // Capture currently focused input & caret so typing isn't interrupted during remote peer edits
+    const ae = document.activeElement;
+    let focusSnap = null;
+    if (ae && rootEl.contains(ae)) {
+      if (ae.classList.contains('trk-cell-input')) {
+        focusSnap = {
+          kind: 'cell',
+          rowId: ae.dataset.rowId,
+          colId: ae.dataset.colId,
+          selStart: typeof ae.selectionStart === 'number' ? ae.selectionStart : null,
+          selEnd: typeof ae.selectionEnd === 'number' ? ae.selectionEnd : null
+        };
+      } else if (ae.id === 'trk-title-input') {
+        focusSnap = { kind: 'title', selStart: ae.selectionStart, selEnd: ae.selectionEnd };
+      } else if (ae.classList.contains('trk-sec-name')) {
+        focusSnap = { kind: 'sec', secId: ae.dataset.secId, selStart: ae.selectionStart, selEnd: ae.selectionEnd };
+      }
+    }
+
+    currentData = normalizeData(mergedObj);
+    const json = serialize(currentData);
+    const st = tabStacks.get(activeTabId);
+    if (st) st.lastJson = json;
+    render();
+
+    if (focusSnap) {
+      let target = null;
+      if (focusSnap.kind === 'cell') {
+        target = rootEl.querySelector(`.trk-cell-input[data-row-id="${CSS.escape(focusSnap.rowId || '')}"][data-col-id="${CSS.escape(focusSnap.colId || '')}"]`);
+      } else if (focusSnap.kind === 'title') {
+        target = rootEl.querySelector('#trk-title-input');
+      } else if (focusSnap.kind === 'sec') {
+        target = rootEl.querySelector(`.trk-sec-name[data-sec-id="${CSS.escape(focusSnap.secId || '')}"]`);
+      }
+      if (target) {
+        target.focus();
+        if (typeof focusSnap.selStart === 'number' && typeof target.setSelectionRange === 'function') {
+          try { target.setSelectionRange(focusSnap.selStart, focusSnap.selEnd ?? focusSnap.selStart); } catch {}
+        }
+      }
+    }
+  }
+
+  function openShareModal({ tab, firebaseDbUrl = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
+    const isShared = Boolean(tab && tab.syncShareCode);
+    let activePane = initialMode === 'join' ? 'join' : 'share';
+
+    const rulesSnippet = JSON.stringify(
+      {
+        rules: {
+          glyph_trackers: {
+            $room: {
+              '.read': true,
+              '.write': true
+            }
+          }
+        }
+      },
+      null,
+      2
+    );
+
+    Glyph.UI.openModal({
+      title: 'Shared Tracker — Real-Time Auto-Sync (Free)',
+      cardClass: 'sync-modal-card',
+      bodyHtml: `
+        <div class="segmented sync-mode-seg" id="sync-mode-seg">
+          <button type="button" data-sm="share" class="${activePane === 'share' ? 'active' : ''}">Share This Tracker</button>
+          <button type="button" data-sm="join" class="${activePane === 'join' ? 'active' : ''}">Join Shared Tracker</button>
+        </div>
+
+        <div id="sync-pane-share" class="${activePane === 'share' ? '' : 'hide'}">
+          ${isShared ? `
+            <div class="sync-live-banner">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="trk-sync-dot live"></span>
+                <strong>Live Sync Active (End-to-End AES-256-GCM Encrypted)</strong>
+              </div>
+              <p>Changes made by you or anyone with this Share Code update automatically in real time. Firebase only stores encrypted ciphertext.</p>
+            </div>
+            <div class="trk-modal-field">
+              <label>Share Code (send this to your friend — they need NO Firebase setup!)</label>
+              <textarea id="sync-share-code-out" class="find-input sync-code-box" rows="3" readonly>${esc(tab.syncShareCode)}</textarea>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+              <button type="button" class="btn-primary" id="sync-copy-code">${Glyph.Icons.copy} Copy Share Code</button>
+              <button type="button" class="btn-danger" id="sync-stop-btn" style="margin-left:auto">Stop Syncing (Keep Local Copy)</button>
+            </div>
+          ` : `
+            <div class="sync-intro-box">
+              <b>Zero-Cost Real-Time Sync via Firebase Spark Free Plan</b><br>
+              Only the tracker creator pastes their free Firebase Realtime Database URL once. Friends just paste the Share Code! All tracker data is encrypted locally with <b>AES-256-GCM</b> before upload.
+            </div>
+            <div class="trk-modal-field">
+              <label>Firebase Realtime Database URL</label>
+              <div style="display:flex;gap:7px">
+                <input type="text" id="sync-db-url" class="find-input" style="height:34px;flex:1" placeholder="https://your-project-default-rtdb.firebaseio.com" value="${escAttr(firebaseDbUrl || '')}">
+                <button type="button" class="btn-secondary" id="sync-test-url" style="height:34px;white-space:nowrap">Test Connection</button>
+              </div>
+              <div id="sync-url-feedback" class="sync-feedback"></div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin:2px 0 8px">
+              <button type="button" class="btn-primary ai-grad-btn" id="sync-start-btn">${Glyph.Icons.shareSync} Start Live Sharing &amp; Generate Code</button>
+            </div>
+            <details class="sync-guide-details" ${firebaseDbUrl ? '' : 'open'}>
+              <summary>Free 2-Minute Firebase Setup Guide (Spark Plan — $0, no credit card)</summary>
+              <ol class="sync-guide-steps">
+                <li>Go to <b>console.firebase.google.com</b> → Create a free project (Spark Plan).</li>
+                <li>Open <b>Build → Realtime Database → Create Database</b>.</li>
+                <li>Open the <b>Rules</b> tab, paste the rule below, and click <b>Publish</b>:
+                  <pre class="sync-rules-pre" id="sync-rules-pre">${esc(rulesSnippet)}</pre>
+                  <button type="button" class="btn-secondary" id="sync-copy-rules" style="height:24px;font-size:11px;margin-top:4px">Copy Rules JSON</button>
+                </li>
+                <li>Copy your database URL from the <b>Data</b> tab and paste it above.</li>
+              </ol>
+            </details>
+          `}
+        </div>
+
+        <div id="sync-pane-join" class="${activePane === 'join' ? '' : 'hide'}">
+          <div class="sync-intro-box">
+            Paste a <b>GLYPH1:…</b> Share Code from a friend to open their live synced tracker. No Firebase account or setup is needed on your side!
+          </div>
+          <div class="trk-modal-field">
+            <label>Share Code</label>
+            <textarea id="sync-join-code" class="find-input sync-code-box" rows="3" placeholder="Paste GLYPH1:… Share Code here"></textarea>
+            <div id="sync-join-feedback" class="sync-feedback"></div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+            <button type="button" class="btn-primary" id="sync-join-btn">Join &amp; Open Live Tracker</button>
+          </div>
+        </div>
+      `,
+      footerHtml: `<button type="button" class="btn-secondary" data-modal-done>Close</button>`,
+      onBind(el, close) {
+        el.querySelector('[data-modal-done]').addEventListener('click', close);
+
+        const paneShare = el.querySelector('#sync-pane-share');
+        const paneJoin = el.querySelector('#sync-pane-join');
+        el.querySelectorAll('#sync-mode-seg button').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activePane = btn.dataset.sm;
+            el.querySelectorAll('#sync-mode-seg button').forEach((b) => b.classList.toggle('active', b === btn));
+            paneShare.classList.toggle('hide', activePane !== 'share');
+            paneJoin.classList.toggle('hide', activePane !== 'join');
+            if (activePane === 'join') el.querySelector('#sync-join-code')?.focus();
+          });
+        });
+
+        el.querySelector('#sync-copy-code')?.addEventListener('click', async () => {
+          const code = el.querySelector('#sync-share-code-out')?.value || '';
+          if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(code);
+          else await navigator.clipboard?.writeText(code).catch(() => {});
+          Glyph.UI.toast('Share Code copied to clipboard!', 'success');
+        });
+
+        el.querySelector('#sync-stop-btn')?.addEventListener('click', async () => {
+          const ok = await Glyph.UI.confirmModal({
+            title: 'Stop Live Sync for this Tracker?',
+            message: 'Your local copy stays open in Glyph, and future edits will no longer sync with collaborators.',
+            confirmLabel: 'Stop Syncing',
+            cancelLabel: 'Keep Live',
+            danger: true
+          });
+          if (!ok) return;
+          close();
+          if (typeof onStopShare === 'function') onStopShare();
+        });
+
+        el.querySelector('#sync-copy-rules')?.addEventListener('click', async () => {
+          if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(rulesSnippet);
+          else await navigator.clipboard?.writeText(rulesSnippet).catch(() => {});
+          Glyph.UI.toast('Firebase Rules JSON copied', 'success');
+        });
+
+        const urlInp = el.querySelector('#sync-db-url');
+        const urlFb = el.querySelector('#sync-url-feedback');
+        const testBtn = el.querySelector('#sync-test-url');
+        const startBtn = el.querySelector('#sync-start-btn');
+
+        testBtn?.addEventListener('click', async () => {
+          const raw = (urlInp && urlInp.value.trim()) || '';
+          if (!raw) {
+            urlFb.textContent = 'Please paste your Firebase Realtime Database URL first.';
+            urlFb.className = 'sync-feedback error';
+            return;
+          }
+          testBtn.disabled = true;
+          urlFb.textContent = 'Testing connection to Firebase Realtime Database…';
+          urlFb.className = 'sync-feedback';
+          const res = global.api && global.api.sync ? await global.api.sync.testDbUrl({ dbUrl: raw }) : { ok: false, error: 'Desktop app required' };
+          testBtn.disabled = false;
+          if (res && res.ok) {
+            urlInp.value = res.dbUrl;
+            if (typeof onSaveDbUrl === 'function') onSaveDbUrl(res.dbUrl);
+            urlFb.textContent = '✓ Connected! Read/write rules verified.';
+            urlFb.className = 'sync-feedback ok';
+          } else {
+            urlFb.textContent = (res && res.error) || 'Connection test failed.';
+            urlFb.className = 'sync-feedback error';
+          }
+        });
+
+        startBtn?.addEventListener('click', async () => {
+          const raw = (urlInp && urlInp.value.trim()) || '';
+          if (!raw) {
+            urlFb.textContent = 'Please enter your Firebase Realtime Database URL.';
+            urlFb.className = 'sync-feedback error';
+            urlInp?.focus();
+            return;
+          }
+          startBtn.disabled = true;
+          urlFb.textContent = 'Encrypting tracker & creating live room…';
+          urlFb.className = 'sync-feedback';
+          const res = typeof onStartShare === 'function' ? await onStartShare(raw) : { ok: false, error: 'Unavailable' };
+          if (res && res.ok) {
+            if (typeof onSaveDbUrl === 'function') onSaveDbUrl(res.dbUrl || raw);
+            close();
+            // Re-open directly on the Share Code view so user can copy immediately!
+            openShareModal({ tab, firebaseDbUrl: res.dbUrl || raw, initialMode: 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom });
+            Glyph.UI.toast('Live Shared Tracker created! Copy & send your Share Code.', 'success');
+          } else {
+            startBtn.disabled = false;
+            urlFb.textContent = (res && res.error) || 'Could not start sharing.';
+            urlFb.className = 'sync-feedback error';
+          }
+        });
+
+        const joinInp = el.querySelector('#sync-join-code');
+        const joinFb = el.querySelector('#sync-join-feedback');
+        const joinBtn = el.querySelector('#sync-join-btn');
+        joinBtn?.addEventListener('click', async () => {
+          const code = (joinInp && joinInp.value.trim()) || '';
+          if (!code) {
+            joinFb.textContent = 'Please paste a Share Code (starts with GLYPH1:).';
+            joinFb.className = 'sync-feedback error';
+            joinInp?.focus();
+            return;
+          }
+          joinBtn.disabled = true;
+          joinFb.textContent = 'Connecting & decrypting shared tracker…';
+          joinFb.className = 'sync-feedback';
+          const res = typeof onJoinRoom === 'function' ? await onJoinRoom(code) : { ok: false, error: 'Unavailable' };
+          if (res && res.ok) {
+            close();
+            Glyph.UI.toast('Joined Shared Tracker — live sync active!', 'success');
+          } else {
+            joinBtn.disabled = false;
+            joinFb.textContent = (res && res.error) || 'Could not join shared tracker.';
+            joinFb.className = 'sync-feedback error';
+          }
+        });
+      }
+    });
+  }
+
   Glyph.Tracker = {
     init,
     loadTab,
     createDefaultData,
     parseOrCreate,
+    mergeRemoteData,
+    applyRemoteUpdateToActive,
+    setSyncState,
+    openShareModal,
     fromPlainText,
     serialize,
     getStats,

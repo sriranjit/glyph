@@ -1,6 +1,6 @@
 {
   "name": "glyph",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Glyph - a modern desktop text editor",
   "author": { "name": "Sri Ranjit M", "email": "sri@example.com" },
   "homepage": "https://github.com/sriranjit/glyph",
@@ -12,7 +12,8 @@
     "dist:linux:dir": "electron-builder --linux dir",
     "dist:win": "electron-builder --win",
     "dist:win:portable": "electron-builder --win portable -c.win.signAndEditExecutable=false",
-    "apt:build": "bash scripts/build-apt-repo.sh"
+    "apt:build": "bash scripts/build-apt-repo.sh",
+    "patch:build": "node scripts/build-patch.js"
   },
   "glyphUpdate": {
     "owner": "sriranjit",
