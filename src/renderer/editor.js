@@ -68,6 +68,7 @@
   let activeFindScope = null;
   let wordHighlights = [];
   let wordHighlightCurIdx = -1;
+  let sqlPairHighlights = [];
 
   // v1.0.4: Read-Only Lock, Line Bookmarks, Column/Box Selection, and Lossless Code/Block Folding
   let isReadOnly = false;
@@ -2166,14 +2167,40 @@
     return wordHighlights.slice();
   }
 
-  /** Merge Find Scope (pri 0) + Selected-Word Highlights (pri 1) + Find matches (pri 2) + Multi-Word (pri 3) + Column Selection (pri 4) */
+  function setSqlPairHighlights(list) {
+    const next = Array.isArray(list) ? list : [];
+    const same =
+      next.length === sqlPairHighlights.length &&
+      next.every((m, i) => m.start === sqlPairHighlights[i].start && m.end === sqlPairHighlights[i].end && m.cls === sqlPairHighlights[i].cls);
+    if (same) return;
+    sqlPairHighlights = next;
+    lastRenderedWindowSig = '';
+    if (pendingPaintArgs) {
+      paintNow(pendingPaintArgs.type, pendingPaintArgs.findMatches, pendingPaintArgs.currentFindIdx, false, pendingPaintArgs.findScope);
+    } else if (ed) {
+      const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
+      paintNow(type, [], -1, false, null);
+    }
+  }
+
+  function clearSqlPairHighlights() {
+    if (!sqlPairHighlights.length) return;
+    setSqlPairHighlights([]);
+  }
+
+  function getSqlPairHighlights() {
+    return sqlPairHighlights.slice();
+  }
+
+  /** Merge Find Scope (pri 0) + Selected-Word / SQL Pair Highlights (pri 1) + Find matches (pri 2) + Multi-Word (pri 3) + Column Selection (pri 4) */
   function buildOverlayMarks(findMatches, currentFindIdx, findScope) {
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
     const hasWordHl = !hasFind && wordHighlights.length > 0;
+    const hasSqlPair = sqlPairHighlights.length > 0;
     const hasMulti = multiRanges.length > 0;
     const hasColSel = Boolean(colSel);
     const hasScope = Boolean(findScope && typeof findScope.start === 'number' && findScope.end > findScope.start);
-    if (!hasMulti && !hasScope && !hasWordHl && !hasColSel) {
+    if (!hasMulti && !hasScope && !hasWordHl && !hasSqlPair && !hasColSel) {
       return { marks: findMatches, activeIdx: currentFindIdx };
     }
     const combined = [];
@@ -2192,6 +2219,16 @@
           end: wordHighlights[i].end,
           cls: i === wordHighlightCurIdx ? 'word-hl-cur' : 'word-hl',
           pri: 1
+        });
+      }
+    }
+    if (hasSqlPair) {
+      for (let i = 0; i < sqlPairHighlights.length; i++) {
+        combined.push({
+          start: sqlPairHighlights[i].start,
+          end: sqlPairHighlights[i].end,
+          cls: sqlPairHighlights[i].cls || 'sql-pair-dst',
+          pri: 1.5
         });
       }
     }
@@ -2270,6 +2307,7 @@
     const hasSyntax = Glyph.Syntax.hasHighlight(type);
     const hasFind = Array.isArray(findMatches) && findMatches.length > 0;
     const hasWordHl = !hasFind && wordHighlights.length > 0;
+    const hasSqlPair = sqlPairHighlights.length > 0;
     const hasMulti = multiRanges.length > 0;
     const hasColSel = Boolean(colSel);
     const showWs = typeof opts.getShowWhitespace === 'function' && opts.getShowWhitespace();
@@ -2281,8 +2319,8 @@
     const canVirtualize = canUseViewportVirtualization();
     // Only disable overlay for giant un-virtualizable single/few-line files (>350KB with <200 lines)
     const tooLargeUnvirtualized =
-      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti && !hasColSel && !hasScope && !hasWordHl && !showWs;
-    const useOverlay = (hasSyntax || hasFind || hasMulti || hasColSel || hasScope || hasWordHl || showWs) && !tooLargeUnvirtualized;
+      !canVirtualize && isWrap && val.length > SINGLE_LINE_OVERLAY_MAX_CHARS && !hasFind && !hasMulti && !hasColSel && !hasScope && !hasWordHl && !hasSqlPair && !showWs;
+    const useOverlay = (hasSyntax || hasFind || hasMulti || hasColSel || hasScope || hasWordHl || hasSqlPair || showWs) && !tooLargeUnvirtualized;
 
     const overlayToggled = useOverlay !== lastOverlayMode;
     if (overlayToggled) {
@@ -2312,6 +2350,7 @@
     const colSig = hasColSel ? `${colSel.anchorLine},${colSel.anchorCol}-${colSel.focusLine},${colSel.focusCol}` : '';
     const scopeSig = hasScope ? `${findScope.start}-${findScope.end}` : '';
     const wordSig = hasWordHl ? `${wordHighlights.length}:${wordHighlights[0].start}:${wordHighlightCurIdx}` : '';
+    const sqlPairSig = hasSqlPair ? sqlPairHighlights.map((m) => `${m.start}-${m.end}-${m.cls}`).join(',') : '';
     const wsSig = showWs ? '1' : '0';
 
     // Fast Viewport Virtualization (works for BOTH unwrapped AND wrapped large files!)
@@ -2337,7 +2376,7 @@
         startY = startLine * lh;
       }
 
-      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}:${colSig}:${scopeSig}:${wordSig}:${wsSig}`;
+      const sig = `${isWrap ? 'W' : 'F'}:${type}:${startLine}:${endLine}:${isWrap ? cachedWrapWidth.toFixed(1) : '0'}:${hasFind ? findMatches.length + ':' + currentFindIdx : '0'}:${multiSig}:${colSig}:${scopeSig}:${wordSig}:${sqlPairSig}:${wsSig}`;
       if (!contentChanged && sig === lastRenderedWindowSig) {
         return;
       }
@@ -3433,6 +3472,9 @@
     setWordHighlights,
     clearWordHighlights,
     getWordHighlights,
+    setSqlPairHighlights,
+    clearSqlPairHighlights,
+    getSqlPairHighlights,
     transformMultiRanges,
     getMultiSelectionJoinedText,
     // v1.0.4 APIs: Read-Only, Bookmarks, Code Folding, Column Selection

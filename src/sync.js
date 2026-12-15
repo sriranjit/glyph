@@ -15,6 +15,36 @@ const https = require('https');
 const crypto = require('crypto');
 
 const SHARE_PREFIX = 'GLYPH1:';
+const DEFAULT_SHARED_DB_URL = 'https://glyph-ranjit-default-rtdb.firebaseio.com';
+const MAX_CIPHERTEXT_CHARS = 200000; // ~150 KB plaintext max per tracker (matches hardened Firebase Rules)
+
+const HARDENED_RULES_JSON = JSON.stringify(
+  {
+    rules: {
+      '.read': false,
+      '.write': false,
+      glyph_trackers: {
+        '.read': false,
+        '.write': false,
+        $room: {
+          '.read': '$room.length >= 16 && $room.length <= 64',
+          '.write': "$room.length >= 16 && $room.length <= 64 && (newData.exists() || $room.beginsWith('_glyph_probe_'))",
+          '.validate': "newData.hasChildren(['v', 'iv', 'tag', 'ct', 'sender', 'rev', 'updatedAt'])",
+          v: { '.validate': 'newData.val() === 1' },
+          iv: { '.validate': 'newData.isString() && newData.val().length <= 32' },
+          tag: { '.validate': 'newData.isString() && newData.val().length <= 32' },
+          ct: { '.validate': `newData.isString() && newData.val().length <= ${MAX_CIPHERTEXT_CHARS}` },
+          sender: { '.validate': 'newData.isString() && newData.val().length <= 64' },
+          rev: { '.validate': 'newData.isNumber()' },
+          updatedAt: { '.validate': 'newData.isNumber()' },
+          $other: { '.validate': false }
+        }
+      }
+    }
+  },
+  null,
+  2
+);
 
 function normalizeDbUrl(rawUrl) {
   const s = String(rawUrl || '').trim().replace(/\/+$/, '');
@@ -174,36 +204,38 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
   }
 
   async function testDbUrl(rawUrl) {
-    const dbUrl = normalizeDbUrl(rawUrl);
+    const targetRaw = String(rawUrl || '').trim() || DEFAULT_SHARED_DB_URL;
+    const dbUrl = normalizeDbUrl(targetRaw);
     if (!dbUrl) {
       return {
         ok: false,
         error: 'Enter a valid Firebase Realtime Database URL (e.g. https://your-project-default-rtdb.firebaseio.com).'
       };
     }
-    const probeId = '_glyph_probe_' + crypto.randomBytes(4).toString('hex');
+    const probeId = '_glyph_probe_' + crypto.randomBytes(6).toString('hex');
     const url = roomEndpoint(dbUrl, probeId);
+    const probeEnvelope = encryptTrackerPayload({ probe: true }, crypto.randomBytes(32), clientId, Date.now());
     try {
-      const putRes = await requestJson(url, { method: 'PUT', body: { ok: true, ts: Date.now() }, timeoutMs: 10000 });
+      const putRes = await requestJson(url, { method: 'PUT', body: probeEnvelope, timeoutMs: 10000 });
       if (!putRes.ok) {
         if (putRes.status === 401 || putRes.status === 403) {
           return {
             ok: false,
-            error: 'Permission denied by Firebase Security Rules. Please allow read/write on /glyph_trackers/$room in Firebase Console → Realtime Database → Rules.'
+            error: 'Permission denied by Firebase Security Rules. Please paste the hardened Rules JSON into Firebase Console → Realtime Database → Rules and click Publish.'
           };
         }
         return { ok: false, error: `Firebase returned HTTP ${putRes.status}: ${(putRes.json && putRes.json.error) || putRes.text || 'Error'}` };
       }
       // Clean up probe node best-effort
       await requestJson(url, { method: 'DELETE', timeoutMs: 6000 }).catch(() => {});
-      return { ok: true, dbUrl };
+      return { ok: true, dbUrl, isDefault: dbUrl === DEFAULT_SHARED_DB_URL };
     } catch (err) {
       return { ok: false, error: (err && err.message) || 'Could not connect to Firebase Realtime Database.' };
     }
   }
 
   function openSseConnection(tabId, sub, targetUrl, redirectsLeft = 4) {
-    if (sub.closed) return;
+    if (sub.closed || sub.paused) return;
     let parsed;
     try {
       parsed = new URL(targetUrl);
@@ -229,7 +261,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         }
       },
       (res) => {
-        if (sub.closed) {
+        if (sub.closed || sub.paused) {
           res.destroy();
           return;
         }
@@ -323,50 +355,108 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         });
 
         res.on('end', () => {
-          if (!sub.closed) scheduleReconnect(tabId, sub, 'Stream ended');
+          if (!sub.closed && !sub.paused) scheduleReconnect(tabId, sub, 'Stream ended');
         });
         res.on('error', (err) => {
-          if (!sub.closed) scheduleReconnect(tabId, sub, (err && err.message) || 'Stream error');
+          if (!sub.closed && !sub.paused) scheduleReconnect(tabId, sub, (err && err.message) || 'Stream error');
         });
       }
     );
 
     sub.req = req;
     req.on('error', (err) => {
-      if (!sub.closed) scheduleReconnect(tabId, sub, (err && err.message) || 'Offline');
+      if (!sub.closed && !sub.paused) scheduleReconnect(tabId, sub, (err && err.message) || 'Offline');
     });
     req.end();
   }
 
   function scheduleReconnect(tabId, sub, reason) {
-    if (sub.closed) return;
+    if (sub.closed || sub.paused) return;
     if (sub.reconnectTimer) return;
     emitStatus(tabId, sub.pendingData ? 'offline-queued' : 'offline', reason || '');
     const wait = Math.min(15000, sub.backoffMs || 1000);
     sub.backoffMs = Math.min(15000, wait * 2);
     sub.reconnectTimer = setTimeout(() => {
       sub.reconnectTimer = null;
-      if (!sub.closed && subs.get(tabId) === sub) {
+      if (!sub.closed && !sub.paused && subs.get(tabId) === sub) {
         openSseConnection(tabId, sub, roomEndpoint(sub.dbUrl, sub.roomId));
       }
     }, wait);
   }
 
-  function unsubscribe(tabId) {
-    const sub = subs.get(tabId);
-    if (!sub) return { ok: true };
-    sub.closed = true;
+  function closeSocketOnly(sub) {
+    if (!sub) return;
     if (sub.reconnectTimer) {
       clearTimeout(sub.reconnectTimer);
       sub.reconnectTimer = null;
     }
     try { if (sub.res) sub.res.destroy(); } catch {}
     try { if (sub.req) sub.req.destroy(); } catch {}
+    sub.res = null;
+    sub.req = null;
+  }
+
+  function pauseTab(tabId) {
+    const sub = subs.get(tabId);
+    if (!sub || sub.closed || sub.paused) return { ok: true };
+    if (sub.idleTimer) {
+      clearTimeout(sub.idleTimer);
+      sub.idleTimer = null;
+    }
+    sub.paused = true;
+    closeSocketOnly(sub);
+    emitStatus(tabId, 'standby', 'Paused while in background — resumes Live Sync automatically when viewed');
+    return { ok: true };
+  }
+
+  function resumeTab(tabId) {
+    const sub = subs.get(tabId);
+    if (!sub || sub.closed) return { ok: false };
+    if (sub.idleTimer) {
+      clearTimeout(sub.idleTimer);
+      sub.idleTimer = null;
+    }
+    if (!sub.paused && (sub.res || sub.req)) return { ok: true };
+    sub.paused = false;
+    sub.backoffMs = 1000;
+    openSseConnection(tabId, sub, roomEndpoint(sub.dbUrl, sub.roomId));
+    return { ok: true };
+  }
+
+  function setActiveTab(activeTabId, opts = {}) {
+    const graceMs = typeof opts.graceMs === 'number' ? Math.max(0, opts.graceMs) : 45000;
+    for (const [id, sub] of subs.entries()) {
+      if (sub.closed) continue;
+      if (id === activeTabId) {
+        resumeTab(id);
+      } else if (!sub.paused) {
+        if (graceMs === 0) {
+          pauseTab(id);
+        } else if (!sub.idleTimer) {
+          sub.idleTimer = setTimeout(() => {
+            sub.idleTimer = null;
+            pauseTab(id);
+          }, graceMs);
+        }
+      }
+    }
+    return { ok: true, activeConnections: [...subs.values()].filter((s) => !s.closed && !s.paused).length };
+  }
+
+  function unsubscribe(tabId) {
+    const sub = subs.get(tabId);
+    if (!sub) return { ok: true };
+    sub.closed = true;
+    if (sub.idleTimer) {
+      clearTimeout(sub.idleTimer);
+      sub.idleTimer = null;
+    }
+    closeSocketOnly(sub);
     subs.delete(tabId);
     return { ok: true };
   }
 
-  function subscribe(tabId, shareCode) {
+  function subscribe(tabId, shareCode, opts = {}) {
     let decoded;
     try {
       decoded = decodeShareCode(shareCode);
@@ -374,6 +464,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       return { ok: false, error: err.message };
     }
     unsubscribe(tabId);
+    const startPaused = Boolean(opts && opts.startPaused);
     const sub = {
       shareCode: String(shareCode).trim(),
       dbUrl: decoded.dbUrl,
@@ -382,28 +473,41 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       req: null,
       res: null,
       reconnectTimer: null,
+      idleTimer: null,
       backoffMs: 1000,
       closed: false,
+      paused: startPaused,
       lastPushedRev: 0,
       pendingData: null,
-      status: 'connecting'
+      status: startPaused ? 'standby' : 'connecting'
     };
     subs.set(tabId, sub);
-    openSseConnection(tabId, sub, roomEndpoint(decoded.dbUrl, decoded.roomId));
+    if (startPaused) {
+      emitStatus(tabId, 'standby', 'Paused while in background — resumes Live Sync automatically when viewed');
+    } else {
+      openSseConnection(tabId, sub, roomEndpoint(decoded.dbUrl, decoded.roomId));
+    }
     return { ok: true, roomId: decoded.roomId, dbUrl: decoded.dbUrl };
   }
 
   async function createRoom({ tabId, dbUrl: rawDbUrl, trackerData }) {
-    const dbUrl = normalizeDbUrl(rawDbUrl);
+    const chosenUrl = String(rawDbUrl || '').trim() || DEFAULT_SHARED_DB_URL;
+    const dbUrl = normalizeDbUrl(chosenUrl);
     if (!dbUrl) {
       return { ok: false, error: 'Please enter a valid Firebase Realtime Database URL.' };
     }
-    const roomId = 'trk_' + crypto.randomBytes(9).toString('base64url');
+    const roomId = 'trk_' + crypto.randomBytes(12).toString('base64url');
     const keyBuf = crypto.randomBytes(32);
     const keyB64 = keyBuf.toString('base64url');
     const shareCode = encodeShareCode({ dbUrl, roomId, keyB64 });
     const rev = nextRev();
     const envelope = encryptTrackerPayload(trackerData, keyBuf, clientId, rev);
+    if (envelope.ct.length > MAX_CIPHERTEXT_CHARS) {
+      return {
+        ok: false,
+        error: 'This tracker exceeds the ~150 KB shared tracker limit. Trim long notes or split into two trackers.'
+      };
+    }
 
     try {
       const res = await requestJson(roomEndpoint(dbUrl, roomId), { method: 'PUT', body: envelope });
@@ -411,7 +515,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         if (res.status === 401 || res.status === 403) {
           return {
             ok: false,
-            error: 'Firebase rejected write (HTTP 401/403). Update your Realtime Database Rules to allow /glyph_trackers/$room.'
+            error: 'Firebase rejected write (HTTP 401/403). Update Firebase Realtime Database Rules to allow /glyph_trackers/$room.'
           };
         }
         return { ok: false, error: `Firebase returned HTTP ${res.status}` };
@@ -419,7 +523,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       subscribe(tabId, shareCode);
       const sub = subs.get(tabId);
       if (sub) sub.lastPushedRev = rev;
-      return { ok: true, shareCode, roomId, dbUrl };
+      return { ok: true, shareCode, roomId, dbUrl, isDefault: dbUrl === DEFAULT_SHARED_DB_URL };
     } catch (err) {
       return { ok: false, error: (err && err.message) || 'Could not create shared tracker room.' };
     }
@@ -473,6 +577,10 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
 
     try {
       const envelope = encryptTrackerPayload(trackerData, decoded.keyBuf, clientId, rev);
+      if (envelope.ct.length > MAX_CIPHERTEXT_CHARS) {
+        emitStatus(tabId, 'error', 'Tracker exceeds ~150 KB sync limit');
+        return { ok: false, error: 'This tracker exceeds the ~150 KB shared tracker size limit.' };
+      }
       const res = await requestJson(roomEndpoint(decoded.dbUrl, decoded.roomId), {
         method: 'PUT',
         body: envelope,
@@ -484,13 +592,21 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         return { ok: false, queued: true, error: `Sync failed (HTTP ${res.status})` };
       }
       if (sub) sub.pendingData = null;
-      emitStatus(tabId, 'live');
+      emitStatus(tabId, sub && sub.paused ? 'standby' : 'live');
       return { ok: true, rev };
     } catch (err) {
       if (sub) sub.pendingData = trackerData;
       emitStatus(tabId, 'offline-queued', (err && err.message) || 'Offline');
       return { ok: false, queued: true, error: (err && err.message) || 'Offline — queued for sync' };
     }
+  }
+
+  function getActiveConnectionCount() {
+    let n = 0;
+    for (const sub of subs.values()) {
+      if (!sub.closed && !sub.paused) n++;
+    }
+    return n;
   }
 
   function disposeAll() {
@@ -506,12 +622,19 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     joinRoom,
     subscribe,
     unsubscribe,
+    pauseTab,
+    resumeTab,
+    setActiveTab,
+    getActiveConnectionCount,
     pushTrackerData,
     disposeAll
   };
 }
 
 module.exports = {
+  DEFAULT_SHARED_DB_URL,
+  MAX_CIPHERTEXT_CHARS,
+  HARDENED_RULES_JSON,
   createSyncManager,
   normalizeDbUrl,
   encodeShareCode,

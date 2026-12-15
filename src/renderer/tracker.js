@@ -900,15 +900,17 @@
           const lbl =
             st === 'live'
               ? 'Live Sync'
-              : st === 'syncing'
-                ? 'Syncing…'
-                : st === 'offline-queued'
-                  ? 'Offline (queued)'
-                  : st === 'offline'
-                    ? 'Offline'
-                    : st === 'error'
-                      ? 'Sync Error'
-                      : 'Connecting…';
+              : st === 'standby'
+                ? 'Standby'
+                : st === 'syncing'
+                  ? 'Syncing…'
+                  : st === 'offline-queued'
+                    ? 'Offline (queued)'
+                    : st === 'offline'
+                      ? 'Offline'
+                      : st === 'error'
+                        ? 'Sync Error'
+                        : 'Connecting…';
           return `<button type="button" class="trk-sync-pill status-${escAttr(st)}" id="trk-sync-btn" data-trk-act="share" title="${escAttr(syncInfo.detail || 'Real-time encrypted Shared Tracker — click to view Share Code or disconnect')}">
             <span class="trk-sync-dot"></span><span>${esc(lbl)}</span>
           </button>`;
@@ -1414,15 +1416,17 @@
           const lbl =
             st === 'live'
               ? 'Live Sync'
-              : st === 'syncing'
-                ? 'Syncing…'
-                : st === 'offline-queued'
-                  ? 'Offline (queued)'
-                  : st === 'offline'
-                    ? 'Offline'
-                    : st === 'error'
-                      ? 'Sync Error'
-                      : 'Connecting…';
+              : st === 'standby'
+                ? 'Standby'
+                : st === 'syncing'
+                  ? 'Syncing…'
+                  : st === 'offline-queued'
+                    ? 'Offline (queued)'
+                    : st === 'offline'
+                      ? 'Offline'
+                      : st === 'error'
+                        ? 'Sync Error'
+                        : 'Connecting…';
           existingBtn.className = `trk-sync-pill status-${st}`;
           existingBtn.innerHTML = `<span class="trk-sync-dot"></span><span>${esc(lbl)}</span>`;
           existingBtn.title = syncInfo.detail || 'Real-time encrypted Shared Tracker — click to manage';
@@ -1480,27 +1484,43 @@
     }
   }
 
-  function openShareModal({ tab, firebaseDbUrl = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
+  function openShareModal({ tab, firebaseDbUrl = '', defaultDbUrl = '', rulesJson = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
     const isShared = Boolean(tab && tab.syncShareCode);
+    const hasCustomUrl = Boolean(firebaseDbUrl && firebaseDbUrl.trim() && firebaseDbUrl.trim() !== defaultDbUrl);
     let activePane = initialMode === 'join' ? 'join' : 'share';
 
-    const rulesSnippet = JSON.stringify(
-      {
-        rules: {
-          glyph_trackers: {
-            $room: {
-              '.read': true,
-              '.write': true
+    const rulesSnippet =
+      rulesJson ||
+      JSON.stringify(
+        {
+          rules: {
+            '.read': false,
+            '.write': false,
+            glyph_trackers: {
+              '.read': false,
+              '.write': false,
+              $room: {
+                '.read': '$room.length >= 16 && $room.length <= 64',
+                '.write': "$room.length >= 16 && $room.length <= 64 && (newData.exists() || $room.beginsWith('_glyph_probe_'))",
+                '.validate': "newData.hasChildren(['v', 'iv', 'tag', 'ct', 'sender', 'rev', 'updatedAt'])",
+                v: { '.validate': 'newData.val() === 1' },
+                iv: { '.validate': 'newData.isString() && newData.val().length <= 32' },
+                tag: { '.validate': 'newData.isString() && newData.val().length <= 32' },
+                ct: { '.validate': 'newData.isString() && newData.val().length <= 200000' },
+                sender: { '.validate': 'newData.isString() && newData.val().length <= 64' },
+                rev: { '.validate': 'newData.isNumber()' },
+                updatedAt: { '.validate': 'newData.isNumber()' },
+                $other: { '.validate': false }
+              }
             }
           }
-        }
-      },
-      null,
-      2
-    );
+        },
+        null,
+        2
+      );
 
     Glyph.UI.openModal({
-      title: 'Shared Tracker — Real-Time Auto-Sync (Free)',
+      title: 'Shared Tracker — Real-Time Auto-Sync',
       cardClass: 'sync-modal-card',
       bodyHtml: `
         <div class="segmented sync-mode-seg" id="sync-mode-seg">
@@ -1515,10 +1535,10 @@
                 <span class="trk-sync-dot live"></span>
                 <strong>Live Sync Active (End-to-End AES-256-GCM Encrypted)</strong>
               </div>
-              <p>Changes made by you or anyone with this Share Code update automatically in real time. Firebase only stores encrypted ciphertext.</p>
+              <p>Changes made by you or anyone with this Share Code update automatically in real time. The cloud database only ever stores encrypted ciphertext.</p>
             </div>
             <div class="trk-modal-field">
-              <label>Share Code (send this to your friend — they need NO Firebase setup!)</label>
+              <label>Share Code (send this to your friend — zero setup needed!)</label>
               <textarea id="sync-share-code-out" class="find-input sync-code-box" rows="3" readonly>${esc(tab.syncShareCode)}</textarea>
             </div>
             <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
@@ -1526,39 +1546,51 @@
               <button type="button" class="btn-danger" id="sync-stop-btn" style="margin-left:auto">Stop Syncing (Keep Local Copy)</button>
             </div>
           ` : `
-            <div class="sync-intro-box">
-              <b>Zero-Cost Real-Time Sync via Firebase Spark Free Plan</b><br>
-              Only the tracker creator pastes their free Firebase Realtime Database URL once. Friends just paste the Share Code! All tracker data is encrypted locally with <b>AES-256-GCM</b> before upload.
-            </div>
-            <div class="trk-modal-field">
-              <label>Firebase Realtime Database URL</label>
-              <div style="display:flex;gap:7px">
-                <input type="text" id="sync-db-url" class="find-input" style="height:34px;flex:1" placeholder="https://your-project-default-rtdb.firebaseio.com" value="${escAttr(firebaseDbUrl || '')}">
-                <button type="button" class="btn-secondary" id="sync-test-url" style="height:34px;white-space:nowrap">Test Connection</button>
+            <div class="sync-ready-hero">
+              <div class="sync-ready-top">
+                <span class="sync-ready-badge"><span class="trk-sync-dot live"></span>Ready · Zero Setup</span>
+                <span class="sync-ready-enc">AES-256-GCM End-to-End Encrypted</span>
+              </div>
+              <p class="sync-ready-desc">
+                Share this tracker in <b>1 click</b> using Glyph's built-in free sync server — no account or Firebase setup required for you or your friends. All data is encrypted locally before upload.
+              </p>
+              <div class="sync-ready-actions">
+                <button type="button" class="btn-primary ai-grad-btn" id="sync-start-btn">${Glyph.Icons.shareSync} Start Live Sharing &amp; Generate Code</button>
               </div>
               <div id="sync-url-feedback" class="sync-feedback"></div>
             </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin:2px 0 8px">
-              <button type="button" class="btn-primary ai-grad-btn" id="sync-start-btn">${Glyph.Icons.shareSync} Start Live Sharing &amp; Generate Code</button>
-            </div>
-            <details class="sync-guide-details" ${firebaseDbUrl ? '' : 'open'}>
-              <summary>Free 2-Minute Firebase Setup Guide (Spark Plan — $0, no credit card)</summary>
-              <ol class="sync-guide-steps">
-                <li>Go to <b>console.firebase.google.com</b> → Create a free project (Spark Plan).</li>
-                <li>Open <b>Build → Realtime Database → Create Database</b>.</li>
-                <li>Open the <b>Rules</b> tab, paste the rule below, and click <b>Publish</b>:
-                  <pre class="sync-rules-pre" id="sync-rules-pre">${esc(rulesSnippet)}</pre>
-                  <button type="button" class="btn-secondary" id="sync-copy-rules" style="height:24px;font-size:11px;margin-top:4px">Copy Rules JSON</button>
-                </li>
-                <li>Copy your database URL from the <b>Data</b> tab and paste it above.</li>
-              </ol>
+
+            <details class="sync-guide-details" id="sync-adv-details" ${hasCustomUrl ? 'open' : ''}>
+              <summary>Advanced: Use Your Own Firebase Database (Optional)</summary>
+              <div class="sync-adv-body">
+                <div class="sync-adv-note">
+                  Leave empty to use Glyph's built-in sync server, or paste your own free Firebase Realtime Database URL for a private team database.
+                </div>
+                <div class="trk-modal-field" style="margin-top:8px">
+                  <label>Custom Firebase Realtime Database URL (optional)</label>
+                  <div style="display:flex;gap:6px">
+                    <input type="text" id="sync-db-url" class="find-input" style="height:32px;flex:1" placeholder="Default: Glyph Built-in Cloud Sync" value="${escAttr(hasCustomUrl ? firebaseDbUrl : '')}">
+                    <button type="button" class="btn-secondary" id="sync-test-url" style="height:32px;white-space:nowrap">Test</button>
+                    <button type="button" class="btn-secondary" id="sync-reset-default" style="height:32px;white-space:nowrap" title="Use Glyph's built-in sync server">Default</button>
+                  </div>
+                </div>
+                <ol class="sync-guide-steps">
+                  <li>Create a free project at <b>console.firebase.google.com</b> (Spark Plan — $0, no card).</li>
+                  <li>Open <b>Build → Realtime Database → Create Database</b>.</li>
+                  <li>In the <b>Rules</b> tab, paste these hardened Rules and click <b>Publish</b>:
+                    <pre class="sync-rules-pre" id="sync-rules-pre">${esc(rulesSnippet)}</pre>
+                    <button type="button" class="btn-secondary" id="sync-copy-rules" style="height:24px;font-size:11px;margin-top:4px">Copy Hardened Rules JSON</button>
+                  </li>
+                  <li>Paste your database URL above and click <b>Test</b>.</li>
+                </ol>
+              </div>
             </details>
           `}
         </div>
 
         <div id="sync-pane-join" class="${activePane === 'join' ? '' : 'hide'}">
           <div class="sync-intro-box">
-            Paste a <b>GLYPH1:…</b> Share Code from a friend to open their live synced tracker. No Firebase account or setup is needed on your side!
+            Paste a <b>GLYPH1:…</b> Share Code from a friend to open their live synced tracker. No account or setup needed!
           </div>
           <div class="trk-modal-field">
             <label>Share Code</label>
@@ -1609,30 +1641,41 @@
         el.querySelector('#sync-copy-rules')?.addEventListener('click', async () => {
           if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(rulesSnippet);
           else await navigator.clipboard?.writeText(rulesSnippet).catch(() => {});
-          Glyph.UI.toast('Firebase Rules JSON copied', 'success');
+          Glyph.UI.toast('Hardened Firebase Rules JSON copied', 'success');
         });
 
         const urlInp = el.querySelector('#sync-db-url');
         const urlFb = el.querySelector('#sync-url-feedback');
         const testBtn = el.querySelector('#sync-test-url');
+        const resetBtn = el.querySelector('#sync-reset-default');
         const startBtn = el.querySelector('#sync-start-btn');
+
+        resetBtn?.addEventListener('click', () => {
+          if (urlInp) urlInp.value = '';
+          if (typeof onSaveDbUrl === 'function') onSaveDbUrl('');
+          if (urlFb) {
+            urlFb.textContent = 'Using Glyph built-in cloud sync server.';
+            urlFb.className = 'sync-feedback ok';
+          }
+        });
 
         testBtn?.addEventListener('click', async () => {
           const raw = (urlInp && urlInp.value.trim()) || '';
-          if (!raw) {
-            urlFb.textContent = 'Please paste your Firebase Realtime Database URL first.';
-            urlFb.className = 'sync-feedback error';
-            return;
-          }
           testBtn.disabled = true;
-          urlFb.textContent = 'Testing connection to Firebase Realtime Database…';
+          urlFb.textContent = raw
+            ? 'Testing custom Firebase Realtime Database…'
+            : 'Testing Glyph built-in cloud sync server…';
           urlFb.className = 'sync-feedback';
           const res = global.api && global.api.sync ? await global.api.sync.testDbUrl({ dbUrl: raw }) : { ok: false, error: 'Desktop app required' };
           testBtn.disabled = false;
           if (res && res.ok) {
-            urlInp.value = res.dbUrl;
-            if (typeof onSaveDbUrl === 'function') onSaveDbUrl(res.dbUrl);
-            urlFb.textContent = '✓ Connected! Read/write rules verified.';
+            if (raw && !res.isDefault) {
+              urlInp.value = res.dbUrl;
+              if (typeof onSaveDbUrl === 'function') onSaveDbUrl(res.dbUrl);
+            }
+            urlFb.textContent = res.isDefault
+              ? '✓ Connected to Glyph built-in cloud sync! Hardened rules verified.'
+              : '✓ Connected to custom Firebase! Read/write rules verified.';
             urlFb.className = 'sync-feedback ok';
           } else {
             urlFb.textContent = (res && res.error) || 'Connection test failed.';
@@ -1642,21 +1685,25 @@
 
         startBtn?.addEventListener('click', async () => {
           const raw = (urlInp && urlInp.value.trim()) || '';
-          if (!raw) {
-            urlFb.textContent = 'Please enter your Firebase Realtime Database URL.';
-            urlFb.className = 'sync-feedback error';
-            urlInp?.focus();
-            return;
-          }
           startBtn.disabled = true;
           urlFb.textContent = 'Encrypting tracker & creating live room…';
           urlFb.className = 'sync-feedback';
           const res = typeof onStartShare === 'function' ? await onStartShare(raw) : { ok: false, error: 'Unavailable' };
           if (res && res.ok) {
-            if (typeof onSaveDbUrl === 'function') onSaveDbUrl(res.dbUrl || raw);
+            if (typeof onSaveDbUrl === 'function') onSaveDbUrl(raw && !res.isDefault ? (res.dbUrl || raw) : '');
             close();
             // Re-open directly on the Share Code view so user can copy immediately!
-            openShareModal({ tab, firebaseDbUrl: res.dbUrl || raw, initialMode: 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom });
+            openShareModal({
+              tab,
+              firebaseDbUrl: raw && !res.isDefault ? (res.dbUrl || raw) : '',
+              defaultDbUrl,
+              rulesJson,
+              initialMode: 'share',
+              onSaveDbUrl,
+              onStartShare,
+              onStopShare,
+              onJoinRoom
+            });
             Glyph.UI.toast('Live Shared Tracker created! Copy & send your Share Code.', 'success');
           } else {
             startBtn.disabled = false;

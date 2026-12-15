@@ -37,6 +37,7 @@
     autoSuggestJava: true,
     autoFindOnSelect: false,
     multiWordSelect: false,
+    sqlInsertPair: true,
     codeFolding: true,
     showWhitespace: false,
     betaTemplate: false,
@@ -124,6 +125,7 @@
       btnComment: $('#btn-comment'),
       btnFormat: $('#btn-format'),
       btnSqlSingle: $('#btn-sql-single'),
+      btnSqlPair: $('#btn-sql-pair'),
       btnSyntaxPal: $('#btn-syntax-pal'),
       segMd: $('#seg-md'),
       segCsv: $('#seg-csv'),
@@ -192,6 +194,7 @@
       sbReadonly: $('#sb-readonly'),
       sbPos: $('#sb-pos'),
       sbSel: $('#sb-sel'),
+      sbSqlPair: $('#sb-sql-pair'),
       sbStats: $('#sb-stats'),
       sbEol: $('#sb-eol'),
       sbZoom: $('#sb-zoom'),
@@ -426,6 +429,7 @@
     S.activeId = tab.id;
     renderAll();
     focusEditor();
+    notifySyncActiveTab();
     Glyph.Storage.scheduleDraft(tab, S);
     return tab;
   }
@@ -515,6 +519,7 @@
     if (!S.tabs.some((t) => t.id === id)) return;
     captureCurrentTabCursor();
     clearSelectedWordHighlights();
+    clearSqlInsertPairHighlight();
     if (Glyph.Find && Glyph.Find.clearSelectionScope) Glyph.Find.clearSelectionScope();
     if (Glyph.AutoComplete && Glyph.AutoComplete.hide) Glyph.AutoComplete.hide();
     S.activeId = id;
@@ -524,6 +529,7 @@
     }
     renderAll();
     focusEditor();
+    notifySyncActiveTab();
     Glyph.Storage.scheduleMeta(S);
   }
 
@@ -1109,6 +1115,12 @@
     els.btnFormat.title =
       t.type === 'sql' ? 'Format SQL Query' : t.type === 'html' ? 'Format HTML / XML' : 'Pretty-print JSON';
     els.btnSqlSingle.classList.toggle('hide', t.type !== 'sql');
+    if (els.btnSqlPair) {
+      els.btnSqlPair.classList.toggle('hide', t.type !== 'sql');
+      els.btnSqlPair.classList.toggle('active', S.sqlInsertPair !== false);
+      els.btnSqlPair.title = `SQL: Match INSERT Columns & Values (${S.sqlInsertPair !== false ? 'ON' : 'OFF'} — click to toggle)`;
+    }
+    if (t.type !== 'sql') clearSqlInsertPairHighlight();
     els.btnSyntaxPal.classList.toggle('hide', !isCode || t.type === 'plain');
 
     // Automatically hide empty toolbar groups & their paired dividers so zero orphan separators appear!
@@ -1340,8 +1352,20 @@
     }
   }
 
-  /* ---------- Shared Tracker Real-Time Sync Pipeline (Firebase RTDB Spark + AES-256-GCM) ---------- */
+  /* ---------- Shared Tracker Real-Time Sync Pipeline (Built-In Default Firebase + Optional Custom URL + AES-256-GCM) ---------- */
   const syncPushTimers = new Map(); // tabId -> timeoutId
+  let syncServerConfig = {
+    defaultDbUrl: 'https://glyph-ranjit-default-rtdb.firebaseio.com',
+    rulesJson: '',
+    maxSizeKb: 150
+  };
+
+  function notifySyncActiveTab() {
+    if (!global.api || !global.api.sync || !global.api.sync.setActiveTab) return;
+    const active = curTab();
+    const activeSharedId = active && active.type === 'tracker' && active.syncShareCode ? active.id : null;
+    global.api.sync.setActiveTab({ tabId: activeSharedId }).catch(() => {});
+  }
 
   function clearSyncPushTimer(tabId) {
     const tmr = syncPushTimers.get(tabId);
@@ -1376,12 +1400,14 @@
     if (!global.api || !global.api.sync || !global.api.sync.createRoom) {
       return { ok: false, error: 'Shared Tracker sync requires the Glyph desktop app.' };
     }
+    const customUrl = String(dbUrl || '').trim();
     const parsed = Glyph.Tracker.parseOrCreate(tab.content, tab.name);
-    const res = await global.api.sync.createRoom({ tabId: tab.id, dbUrl, trackerData: parsed });
+    const res = await global.api.sync.createRoom({ tabId: tab.id, dbUrl: customUrl, trackerData: parsed });
     if (res && res.ok) {
       tab.syncShareCode = res.shareCode;
-      S.firebaseDbUrl = res.dbUrl || dbUrl;
+      S.firebaseDbUrl = customUrl && !res.isDefault ? (res.dbUrl || customUrl) : '';
       Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'live', shareCode: res.shareCode });
+      notifySyncActiveTab();
       renderTabs();
       Glyph.Storage.scheduleMeta(S);
     }
@@ -1428,6 +1454,7 @@
       syncShareCode: res.shareCode
     });
     Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'live', shareCode: res.shareCode });
+    notifySyncActiveTab();
     renderTabs();
     Glyph.Storage.scheduleMeta(S);
     return { ok: true, tab, roomId: res.roomId };
@@ -1440,9 +1467,12 @@
     Glyph.Tracker.openShareModal({
       tab: targetTab,
       firebaseDbUrl: S.firebaseDbUrl || '',
+      defaultDbUrl: syncServerConfig.defaultDbUrl || '',
+      rulesJson: syncServerConfig.rulesJson || '',
       initialMode: mode,
       onSaveDbUrl(url) {
-        S.firebaseDbUrl = url;
+        const clean = String(url || '').trim();
+        S.firebaseDbUrl = clean && clean !== syncServerConfig.defaultDbUrl ? clean : '';
         Glyph.Storage.scheduleMeta(S);
       },
       onStartShare: (dbUrl) => startSharingTab(targetTab, dbUrl),
@@ -1546,6 +1576,7 @@
     }
     if (t.type !== 'text' && t.type !== 'tracker') {
       Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, false, findState.scope);
+      if (t.type === 'sql') scheduleSqlInsertPairUpdate(60);
     }
     if (findState.isOpen) {
       clearTimeout(findRecomputeTimer);
@@ -3075,6 +3106,23 @@
     Glyph.UI.toast(tab.readOnly ? `Locked "${tab.name}" as Read-Only` : `Unlocked "${tab.name}" for editing`, 'info');
   }
 
+  function setSqlInsertPair(on, silent = false) {
+    S.sqlInsertPair = Boolean(on);
+    if (els.btnSqlPair) {
+      els.btnSqlPair.classList.toggle('active', S.sqlInsertPair);
+      els.btnSqlPair.title = `SQL: Match INSERT Columns & Values (${S.sqlInsertPair ? 'ON' : 'OFF'} — click to toggle)`;
+    }
+    if (!S.sqlInsertPair) {
+      clearSqlInsertPairHighlight();
+    } else {
+      updateSqlInsertPairHighlight();
+    }
+    Glyph.Storage.scheduleMeta(S);
+    if (!silent) {
+      Glyph.UI.toast(`SQL INSERT column ↔ value highlight ${S.sqlInsertPair ? 'enabled' : 'disabled'}`, 'info');
+    }
+  }
+
   function setCodeFolding(on) {
     S.codeFolding = Boolean(on);
     if (!S.codeFolding && Glyph.CodeEditor && Glyph.CodeEditor.unfoldAll) {
@@ -3493,6 +3541,7 @@
       { category: 'Edit', label: 'Add Prefix / Suffix to Every Line…', keywords: 'bulk column prepend append lines', run: openPrefixSuffixAction },
       { category: 'Edit', label: 'Join Selected Lines (Comma)', keywords: 'bulk merge single line join', run: () => runMicroUtility('joinLines') },
       { category: 'Edit', label: 'Format Lines as SQL IN (…)', keywords: 'sql in list quotes bulk column', run: () => runMicroUtility('sqlIn') },
+      { category: 'Edit', label: 'SQL: Toggle INSERT Column ↔ Value Highlight', keywords: 'sql insert column value match highlight pair', run: () => setSqlInsertPair(!(S.sqlInsertPair !== false)) },
       { category: 'Folding', label: 'Fold Current Code / Block', shortcut: scLabel('edit.fold'), keywords: 'collapse block fold', run: () => runActionById('edit.fold') },
       { category: 'Folding', label: 'Unfold Current Code / Block', shortcut: scLabel('edit.unfold'), keywords: 'expand block unfold', run: () => runActionById('edit.unfold') },
       { category: 'Folding', label: 'Fold All Blocks', keywords: 'collapse all blocks', run: () => { if (!S.codeFolding) setCodeFolding(true); const n = Glyph.CodeEditor.foldAll(); Glyph.UI.toast(n ? `Folded ${n} block${n === 1 ? '' : 's'}` : 'No foldable blocks found', 'info'); } },
@@ -3743,6 +3792,83 @@
     } catch {}
   }
 
+  let sqlPairTimer = null;
+  let activeSqlInsertPair = null;
+
+  function clearSqlInsertPairHighlight() {
+    clearTimeout(sqlPairTimer);
+    activeSqlInsertPair = null;
+    if (Glyph.CodeEditor && Glyph.CodeEditor.clearSqlPairHighlights) {
+      Glyph.CodeEditor.clearSqlPairHighlights();
+    }
+    if (els.sbSqlPair) {
+      els.sbSqlPair.classList.add('hide');
+      els.sbSqlPair.classList.remove('warn');
+      els.sbSqlPair.textContent = '';
+    }
+  }
+
+  function clipSqlLabel(s, maxLen = 28) {
+    const clean = String(s || '').replace(/\s+/g, ' ').trim();
+    return clean.length > maxLen ? clean.slice(0, maxLen - 1) + '…' : clean;
+  }
+
+  function updateSqlInsertPairHighlight() {
+    clearTimeout(sqlPairTimer);
+    const t = curTab();
+    if (!t || t.type !== 'sql' || S.sqlInsertPair === false || !els.ed) {
+      clearSqlInsertPairHighlight();
+      return;
+    }
+    const offset = els.ed.selectionStart || 0;
+    const pair = Glyph.Syntax && Glyph.Syntax.findSqlInsertPair
+      ? Glyph.Syntax.findSqlInsertPair(els.ed.value, offset)
+      : null;
+    if (!pair || !pair.marks || !pair.marks.length) {
+      clearSqlInsertPairHighlight();
+      return;
+    }
+    activeSqlInsertPair = pair;
+    Glyph.CodeEditor.setSqlPairHighlights(pair.marks);
+    if (els.sbSqlPair) {
+      const colNum = pair.colIndex + 1;
+      const colName = pair.colItem ? clipSqlLabel(pair.colItem.text, 24) : '';
+      let label = '';
+      let title = '';
+      if (pair.side === 'value') {
+        const valText = pair.valItems[0] ? clipSqlLabel(pair.valItems[0].text, 26) : '';
+        if (pair.mismatch || !pair.colItem) {
+          label = `SQL #${colNum} · No matching column (only ${pair.totalCols} col${pair.totalCols === 1 ? '' : 's'})`;
+          title = `Value #${colNum} exceeds column count (${pair.totalCols})`;
+        } else {
+          label = `SQL #${colNum} · ${colName} ↔ ${valText || '(empty)'}`;
+          title = `Column #${colNum} of ${pair.totalCols} (${pair.colItem.text}) — click to jump to column`;
+        }
+      } else {
+        if (pair.mismatch && !pair.valItems.length) {
+          label = `SQL #${colNum} · ${colName} → missing value`;
+          title = `No matching value for column "${pair.colItem.text}"`;
+        } else if (pair.totalRows > 1) {
+          label = `SQL #${colNum} · ${colName} ↔ ${pair.valItems.length}/${pair.totalRows} values${pair.mismatch ? ' (mismatch)' : ''}`;
+          title = `Column "${pair.colItem.text}" — click to jump to Row 1 value`;
+        } else {
+          const valText = pair.valItems[0] ? clipSqlLabel(pair.valItems[0].text, 26) : '';
+          label = `SQL #${colNum} · ${colName} ↔ ${valText || '(empty)'}`;
+          title = `Column "${pair.colItem.text}" — click to jump to value`;
+        }
+      }
+      els.sbSqlPair.textContent = label;
+      els.sbSqlPair.title = title;
+      els.sbSqlPair.classList.toggle('warn', Boolean(pair.mismatch));
+      els.sbSqlPair.classList.remove('hide');
+    }
+  }
+
+  function scheduleSqlInsertPairUpdate(delayMs = 20) {
+    clearTimeout(sqlPairTimer);
+    sqlPairTimer = setTimeout(updateSqlInsertPairHighlight, delayMs);
+  }
+
   /**
    * Highlight all matching occurrences of the currently selected word WITHOUT opening Find!
    * Immediately removes highlights when unselected!
@@ -3897,6 +4023,7 @@
       setWordWrap,
       setLineNumbers,
       setCodeFolding,
+      setSqlInsertPair,
       setShowWhitespace,
       setBetaTemplate,
       setSpellCheck,
@@ -4395,6 +4522,19 @@
     els.btnComment.addEventListener('click', () => Glyph.CodeEditor.toggleComment(curTab().type));
     els.btnFormat.addEventListener('click', formatCurrentCode);
     els.btnSqlSingle.addEventListener('click', singleLineSqlAction);
+    els.btnSqlPair?.addEventListener('click', () => setSqlInsertPair(!(S.sqlInsertPair !== false)));
+    els.sbSqlPair?.addEventListener('click', () => {
+      if (!activeSqlInsertPair || !activeSqlInsertPair.jumpTarget || !els.ed) return;
+      const jt = activeSqlInsertPair.jumpTarget;
+      els.ed.focus();
+      if (Glyph.CodeEditor && Glyph.CodeEditor.scrollMatchToCenter) {
+        Glyph.CodeEditor.scrollMatchToCenter(jt.start, jt.end, true);
+      } else {
+        els.ed.setSelectionRange(jt.start, jt.end);
+      }
+      updateCursorPosOnly();
+      updateSqlInsertPairHighlight();
+    });
     els.btnSyntaxPal.addEventListener('click', openSettings);
     els.segMd.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => setMdView(btn.dataset.view));
@@ -4710,10 +4850,10 @@
     els.rt.addEventListener('input', handleContentEdited);
     els.ed.addEventListener('mousedown', () => clearSelectedWordHighlights());
     els.rt.addEventListener('mousedown', () => clearSelectedWordHighlights());
-    els.ed.addEventListener('keyup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
-    els.ed.addEventListener('click', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
-    els.ed.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
-    els.ed.addEventListener('dblclick', (e) => maybeAutoFindSelectedWord(e));
+    els.ed.addEventListener('keyup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); updateSqlInsertPairHighlight(); });
+    els.ed.addEventListener('click', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); updateSqlInsertPairHighlight(); });
+    els.ed.addEventListener('mouseup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); updateSqlInsertPairHighlight(); });
+    els.ed.addEventListener('dblclick', (e) => { maybeAutoFindSelectedWord(e); updateSqlInsertPairHighlight(); });
     els.ed.addEventListener('select', updateCursorPosOnly);
     els.rt.addEventListener('keyup', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
     els.rt.addEventListener('click', (e) => { updateCursorPosOnly(); maybeAutoFindSelectedWord(e); });
@@ -5078,6 +5218,7 @@
     els.btnComment.innerHTML = Glyph.Icons.comment;
     els.btnFormat.innerHTML = Glyph.Icons.wand;
     els.btnSqlSingle.innerHTML = Glyph.Icons.singleLine;
+    if (els.btnSqlPair) els.btnSqlPair.innerHTML = Glyph.Icons.sqlPair;
     els.btnSyntaxPal.innerHTML = Glyph.Icons.palette;
     els.btnAi.innerHTML = Glyph.Icons.sparkle + '<span>AI</span>';
     els.btnDiff.innerHTML = Glyph.Icons.diff;
@@ -5309,6 +5450,12 @@
       Glyph.Schedule.init(els.btnSchedule);
     }
     if (global.api && global.api.sync) {
+      if (typeof global.api.sync.getConfig === 'function') {
+        try {
+          const cfg = await global.api.sync.getConfig();
+          if (cfg && cfg.ok) syncServerConfig = { ...syncServerConfig, ...cfg };
+        } catch {}
+      }
       global.api.sync.onRemoteUpdate((payload) => handleIncomingRemoteSync(payload));
       global.api.sync.onStatus((st) => {
         if (st && st.tabId) {
@@ -5323,11 +5470,21 @@
           }
         }
       });
-      // Re-subscribe any restored shared tracker tabs so offline edits sync right away!
+      // Smart connection conservation: connect ONLY the active shared tracker live on startup;
+      // background shared trackers stay in zero-connection standby until clicked!
       for (const tab of S.tabs) {
         if (tab.type === 'tracker' && tab.syncShareCode) {
-          Glyph.Tracker.setSyncState(tab.id, { isShared: true, status: 'connecting', shareCode: tab.syncShareCode });
-          global.api.sync.subscribe({ tabId: tab.id, shareCode: tab.syncShareCode }).catch(() => {});
+          const isCurrent = tab.id === S.activeId;
+          Glyph.Tracker.setSyncState(tab.id, {
+            isShared: true,
+            status: isCurrent ? 'connecting' : 'standby',
+            shareCode: tab.syncShareCode
+          });
+          global.api.sync.subscribe({
+            tabId: tab.id,
+            shareCode: tab.syncShareCode,
+            startPaused: !isCurrent
+          }).catch(() => {});
         }
       }
     }
@@ -5367,6 +5524,8 @@
     setAutoFindOnSelect,
     setMultiWordSelect,
     setCodeFolding,
+    setSqlInsertPair,
+    updateSqlInsertPairHighlight,
     setShowWhitespace,
     setBetaTemplate,
     getBetaTemplateConfig,

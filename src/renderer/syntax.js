@@ -1228,6 +1228,368 @@
     return items;
   }
 
+  /* ---------- SQL INSERT INTO Column ↔ Value Pair Matcher ---------- */
+  const SQL_INSERT_MODIFIERS = new Set([
+    'into', 'ignore', 'or', 'replace', 'abort', 'fail', 'rollback',
+    'low_priority', 'delayed', 'high_priority'
+  ]);
+  const SQL_STMT_BREAK_KW = new Set([
+    'select', 'update', 'delete', 'create', 'drop', 'alter', 'truncate', 'grant', 'revoke', 'merge', 'with'
+  ]);
+
+  function tokenizeSqlRange(text, startPos, endPos) {
+    const tokens = [];
+    let i = startPos;
+    while (i < endPos) {
+      const ch = text[i];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f') {
+        i++;
+        continue;
+      }
+      // Line comment -- ...
+      if (ch === '-' && text[i + 1] === '-') {
+        i += 2;
+        while (i < endPos && text[i] !== '\n') i++;
+        continue;
+      }
+      // Block comment /* ... */
+      if (ch === '/' && text[i + 1] === '*') {
+        i += 2;
+        while (i < endPos && !(text[i] === '*' && text[i + 1] === '/')) i++;
+        i = Math.min(endPos, i + 2);
+        continue;
+      }
+      // Single-quoted string literal (handles '' and \' escapes)
+      if (ch === "'") {
+        const s = i++;
+        while (i < endPos) {
+          if (text[i] === '\\' && i + 1 < endPos) {
+            i += 2;
+            continue;
+          }
+          if (text[i] === "'") {
+            if (text[i + 1] === "'") {
+              i += 2;
+              continue;
+            }
+            i++;
+            break;
+          }
+          i++;
+        }
+        tokens.push({ kind: 'str', start: s, end: i, text: text.slice(s, i) });
+        continue;
+      }
+      // PostgreSQL dollar-quoted string $tag$...$tag$
+      if (ch === '$') {
+        const dm = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(i, Math.min(endPos, i + 40)));
+        if (dm) {
+          const tag = dm[0];
+          const s = i;
+          const closeIdx = text.indexOf(tag, i + tag.length);
+          i = closeIdx >= 0 && closeIdx + tag.length <= endPos ? closeIdx + tag.length : endPos;
+          tokens.push({ kind: 'str', start: s, end: i, text: text.slice(s, i) });
+          continue;
+        }
+      }
+      // Double-quoted or backtick identifier
+      if (ch === '"' || ch === '`') {
+        const q = ch;
+        const s = i++;
+        while (i < endPos) {
+          if (text[i] === q) {
+            if (text[i + 1] === q) {
+              i += 2;
+              continue;
+            }
+            i++;
+            break;
+          }
+          i++;
+        }
+        tokens.push({ kind: 'ident', start: s, end: i, text: text.slice(s, i) });
+        continue;
+      }
+      // SQL Server bracketed identifier [col name]
+      if (ch === '[') {
+        const s = i++;
+        while (i < endPos && text[i] !== ']') i++;
+        if (i < endPos) i++;
+        tokens.push({ kind: 'ident', start: s, end: i, text: text.slice(s, i) });
+        continue;
+      }
+      // Punctuation
+      if (ch === '(' || ch === ')' || ch === ',' || ch === ';' || ch === '.') {
+        tokens.push({ kind: 'punct', start: i, end: i + 1, text: ch });
+        i++;
+        continue;
+      }
+      // Word / identifier / keyword
+      if (/[A-Za-z_@#]/.test(ch)) {
+        const s = i++;
+        while (i < endPos && /[A-Za-z0-9_$@#]/.test(text[i])) i++;
+        const raw = text.slice(s, i);
+        tokens.push({ kind: 'word', start: s, end: i, text: raw, lower: raw.toLowerCase() });
+        continue;
+      }
+      // Numbers or other operator characters
+      const s = i++;
+      if (/[0-9]/.test(ch)) {
+        while (i < endPos && /[0-9._eExXa-fA-F]/.test(text[i])) i++;
+      }
+      tokens.push({ kind: 'other', start: s, end: i, text: text.slice(s, i) });
+    }
+    return tokens;
+  }
+
+  function parseParenList(tokens, openIdx, sourceText) {
+    if (!tokens[openIdx] || tokens[openIdx].text !== '(') return null;
+    const items = [];
+    let depth = 0;
+    let slotStart = tokens[openIdx].end;
+    let firstTok = null;
+    let lastTok = null;
+    let i = openIdx + 1;
+
+    while (i < tokens.length) {
+      const tok = tokens[i];
+      if (tok.kind === 'punct' && tok.text === '(') {
+        if (!firstTok) firstTok = tok;
+        lastTok = tok;
+        depth++;
+      } else if (tok.kind === 'punct' && tok.text === ')') {
+        if (depth === 0) {
+          const itemStart = firstTok ? firstTok.start : slotStart;
+          const itemEnd = lastTok ? lastTok.end : slotStart;
+          if (items.length > 0 || firstTok) {
+            items.push({
+              start: itemStart,
+              end: itemEnd,
+              slotStart,
+              slotEnd: tok.start,
+              text: firstTok ? sourceText.slice(itemStart, itemEnd).trim() : ''
+            });
+          }
+          return {
+            items,
+            openStart: tokens[openIdx].start,
+            openEnd: tokens[openIdx].end,
+            closeStart: tok.start,
+            closeEnd: tok.end,
+            nextIdx: i + 1
+          };
+        }
+        depth--;
+        lastTok = tok;
+      } else if (tok.kind === 'punct' && tok.text === ',' && depth === 0) {
+        const itemStart = firstTok ? firstTok.start : slotStart;
+        const itemEnd = lastTok ? lastTok.end : slotStart;
+        items.push({
+          start: itemStart,
+          end: itemEnd,
+          slotStart,
+          slotEnd: tok.start,
+          text: firstTok ? sourceText.slice(itemStart, itemEnd).trim() : ''
+        });
+        slotStart = tok.end;
+        firstTok = null;
+        lastTok = null;
+      } else if (tok.kind === 'punct' && tok.text === ';' && depth === 0) {
+        return null; // Unclosed paren terminated by semicolon
+      } else {
+        if (!firstTok) firstTok = tok;
+        lastTok = tok;
+      }
+      i++;
+    }
+    return null;
+  }
+
+  function findSlotIndexAtOffset(items, offset) {
+    // 1. Exact token span hit takes priority
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.end > it.start && offset >= it.start && offset <= it.end) return i;
+    }
+    // 2. Fallback to slot whitespace hit (between '(' / ',' and ',' / ')')
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (offset >= it.slotStart && offset <= it.slotEnd) return i;
+    }
+    return -1;
+  }
+
+  function findSqlInsertPair(text, offset) {
+    if (!text || typeof offset !== 'number' || offset < 0 || offset > text.length) return null;
+
+    const BACK_WINDOW = 48000;
+    const FWD_WINDOW = 48000;
+    const scanStart = Math.max(0, offset - BACK_WINDOW);
+    const scanEnd = Math.min(text.length, offset + FWD_WINDOW);
+    const beforeSlice = text.slice(scanStart, offset);
+
+    // Collect candidate INSERT / REPLACE starts before offset (nearest first!)
+    const candidates = [];
+    const kwRe = /\b(?:insert|replace)\b/gi;
+    let m;
+    while ((m = kwRe.exec(beforeSlice)) !== null) {
+      candidates.push(scanStart + m.index);
+    }
+    if (!candidates.length) return null;
+
+    // Try from nearest candidate backwards (bounded to 8 attempts for instant O(1) feel on huge SQL files)
+    const minTry = Math.max(0, candidates.length - 8);
+    for (let ci = candidates.length - 1; ci >= minTry; ci--) {
+      const stmtStart = candidates[ci];
+      const tokens = tokenizeSqlRange(text, stmtStart, scanEnd);
+      if (tokens.length < 7) continue;
+
+      const t0 = tokens[0];
+      if (t0.kind !== 'word' || (t0.lower !== 'insert' && t0.lower !== 'replace')) continue;
+
+      let p = 1;
+      // Skip optional modifiers (INTO, IGNORE, OR REPLACE, LOW_PRIORITY, etc.)
+      while (p < tokens.length && tokens[p].kind === 'word' && SQL_INSERT_MODIFIERS.has(tokens[p].lower)) {
+        p++;
+      }
+
+      // Parse table name: ident (. ident)*
+      if (p >= tokens.length || (tokens[p].kind !== 'word' && tokens[p].kind !== 'ident')) continue;
+      const tableParts = [tokens[p].text];
+      p++;
+      while (p + 1 < tokens.length && tokens[p].text === '.' && (tokens[p + 1].kind === 'word' || tokens[p + 1].kind === 'ident')) {
+        tableParts.push(tokens[p + 1].text);
+        p += 2;
+      }
+      // Optional Postgres table alias: AS alias
+      if (p + 1 < tokens.length && tokens[p].kind === 'word' && tokens[p].lower === 'as' && (tokens[p + 1].kind === 'word' || tokens[p + 1].kind === 'ident')) {
+        p += 2;
+      }
+
+      // MUST have an explicit column list `(...)` before VALUES!
+      if (p >= tokens.length || tokens[p].text !== '(') continue;
+      const colList = parseParenList(tokens, p, text);
+      if (!colList || !colList.items.length) continue;
+      p = colList.nextIdx;
+
+      // Optional Postgres OVERRIDING { SYSTEM | USER } VALUE
+      if (
+        p + 2 < tokens.length &&
+        tokens[p].kind === 'word' &&
+        tokens[p].lower === 'overriding' &&
+        tokens[p + 2].kind === 'word' &&
+        tokens[p + 2].lower === 'value'
+      ) {
+        p += 3;
+      }
+
+      // Expect VALUES (or MySQL VALUE)
+      if (p >= tokens.length || tokens[p].kind !== 'word' || (tokens[p].lower !== 'values' && tokens[p].lower !== 'value')) {
+        continue;
+      }
+      p++;
+
+      // Parse one or more value tuples: ( ... ), ( ... ), ...
+      const valueRows = [];
+      while (p < tokens.length) {
+        if (tokens[p].text !== '(') break;
+        const rowList = parseParenList(tokens, p, text);
+        if (!rowList) break;
+        valueRows.push(rowList);
+        p = rowList.nextIdx;
+        if (p < tokens.length && tokens[p].text === ',') {
+          p++;
+          continue;
+        }
+        break;
+      }
+      if (!valueRows.length) continue;
+
+      const lastRow = valueRows[valueRows.length - 1];
+      if (offset < colList.openStart || offset > lastRow.closeEnd) continue;
+
+      const tableName = tableParts.join('.');
+
+      // Case A: Caret is inside the column list (...)
+      if (offset >= colList.openEnd && offset <= colList.closeStart) {
+        const idx = findSlotIndexAtOffset(colList.items, offset);
+        if (idx < 0) return null;
+        const colItem = colList.items[idx];
+        const marks = [];
+        const valItems = [];
+        let missingAny = false;
+
+        if (colItem.end > colItem.start) {
+          marks.push({ start: colItem.start, end: colItem.end, cls: 'sql-pair-src' });
+        }
+        for (let r = 0; r < valueRows.length; r++) {
+          const v = valueRows[r].items[idx];
+          if (v) {
+            valItems.push(v);
+            if (v.end > v.start) {
+              marks.push({ start: v.start, end: v.end, cls: 'sql-pair-dst' });
+            }
+          } else {
+            missingAny = true;
+          }
+        }
+        if (missingAny && marks.length && !valItems.length) {
+          marks[0].cls = 'sql-pair-warn';
+        }
+        const firstVal = valItems[0] || null;
+        return {
+          side: 'column',
+          colIndex: idx,
+          totalCols: colList.items.length,
+          rowIndex: -1,
+          totalRows: valueRows.length,
+          tableName,
+          colItem,
+          valItems,
+          mismatch: missingAny,
+          jumpTarget: firstVal && firstVal.end > firstVal.start ? { start: firstVal.start, end: firstVal.end } : null,
+          marks
+        };
+      }
+
+      // Case B: Caret is inside one of the VALUES (...) tuples
+      for (let r = 0; r < valueRows.length; r++) {
+        const row = valueRows[r];
+        if (offset >= row.openEnd && offset <= row.closeStart) {
+          const idx = findSlotIndexAtOffset(row.items, offset);
+          if (idx < 0) return null;
+          const valItem = row.items[idx];
+          const colItem = colList.items[idx] || null;
+          const mismatch = !colItem;
+          const marks = [];
+
+          if (colItem && colItem.end > colItem.start) {
+            marks.push({ start: colItem.start, end: colItem.end, cls: 'sql-pair-dst' });
+          }
+          if (valItem.end > valItem.start) {
+            marks.push({ start: valItem.start, end: valItem.end, cls: mismatch ? 'sql-pair-warn' : 'sql-pair-src' });
+          }
+          return {
+            side: 'value',
+            colIndex: idx,
+            totalCols: colList.items.length,
+            rowIndex: r,
+            totalRows: valueRows.length,
+            tableName,
+            colItem,
+            valItems: [valItem],
+            mismatch,
+            jumpTarget: colItem && colItem.end > colItem.start ? { start: colItem.start, end: colItem.end } : null,
+            marks
+          };
+        }
+      }
+      // Caret was in the statement (e.g. on VALUES keyword) but outside column/value parens
+      return null;
+    }
+    return null;
+  }
+
   /* ---------- Syntax Palette Presets ---------- */
   const SYNTAX_PALETTES = [
     { id: 'one',       name: 'Glyph One',   dots: ['#c678dd', '#98c379', '#61afef', '#d19a66'] },
@@ -1262,6 +1624,7 @@
     highlightFenceCode,
     formatSql,
     minifySql,
+    findSqlInsertPair,
     formatJson,
     formatXmlHtml,
     extractOutline,

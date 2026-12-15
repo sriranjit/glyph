@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor, screen, clipboard, safeStorage, Tray, Menu, Notification, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor, screen, clipboard, safeStorage, Notification } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -10,7 +10,7 @@ const PKG = require('../package.json');
 const tnef = require('./tnef');
 const { createHotPatchManager } = require('./hotpatch');
 const { createScheduleManager } = require('./schedule_main');
-const { createSyncManager } = require('./sync');
+const { createSyncManager, DEFAULT_SHARED_DB_URL, HARDENED_RULES_JSON } = require('./sync');
 
 /* ---------- Crash-safe atomic session storage ---------- */
 const SESSION_DIR = () => path.join(app.getPath('userData'), 'glyph-session');
@@ -443,15 +443,12 @@ function extractCliFiles(argv, baseDir) {
   return files;
 }
 
-/* ---------- Window management, Hot Patch, System Tray, Schedule & Sync ---------- */
+/* ---------- Window management, Hot Patch, Schedule & Sync ---------- */
 let mainWindow = null;
 let pendingOpenFiles = [];
 let rendererReady = false;
 let isForceClosing = false;
 let isQuitting = false;
-let tray = null;
-let trayActive = false;
-let hasShownTrayHint = false;
 let hotPatchManager = null;
 let scheduleManager = null;
 let syncManager = null;
@@ -511,10 +508,58 @@ function raiseMainWindow(win) {
   } catch {}
 }
 
+const BOOT_ASAR_PATH = path.join(process.resourcesPath || '', 'app.asar');
+const BOOT_ASAR_STAT = (() => {
+  try {
+    if (app.isPackaged && fs.existsSync(BOOT_ASAR_PATH)) {
+      const st = fs.statSync(BOOT_ASAR_PATH);
+      return { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs };
+    }
+  } catch {}
+  return null;
+})();
+
+function isBinaryReplacedOnDisk() {
+  if (process.platform !== 'linux' || !app.isPackaged) return false;
+  try {
+    const exeLink = fs.readlinkSync('/proc/self/exe');
+    if (exeLink && exeLink.endsWith(' (deleted)')) return true;
+  } catch {}
+  if (BOOT_ASAR_STAT) {
+    try {
+      const st = fs.statSync(BOOT_ASAR_PATH);
+      if (st.ino !== BOOT_ASAR_STAT.ino || st.size !== BOOT_ASAR_STAT.size || st.mtimeMs !== BOOT_ASAR_STAT.mtimeMs) {
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
+function relaunchUpgradedBinary(extraArgs = []) {
+  try {
+    const rawExe = process.execPath || '';
+    const cleanExe = rawExe.replace(/ \(deleted\)$/, '');
+    const execPath = cleanExe && fs.existsSync(cleanExe) ? cleanExe : undefined;
+    const baseArgs = process.argv.slice(1).filter((a) => a !== '--background');
+    app.relaunch({ execPath, args: [...baseArgs, ...extraArgs] });
+  } catch {
+    try { app.relaunch(); } catch {}
+  }
+  isQuitting = true;
+  app.exit(0);
+}
+
 function showOrCreateMainWindow(opts = {}) {
   if (!mainWindow || mainWindow.isDestroyed() || isForceClosing) {
     if (isForceClosing) {
       setTimeout(() => showOrCreateMainWindow(opts), 140);
+      return;
+    }
+    // Self-heal: if dpkg/apt upgraded Glyph on disk while this process stayed in System Tray,
+    // relaunch the new binary instead of spawning a broken renderer from deleted app.asar FDs!
+    if (isBinaryReplacedOnDisk()) {
+      relaunchUpgradedBinary(Array.isArray(opts.cliFiles) ? opts.cliFiles : []);
       return;
     }
     createWindow({ startHidden: false });
@@ -531,96 +576,21 @@ function showOrCreateMainWindow(opts = {}) {
   }
 }
 
-function shouldKeepRunningInTray() {
-  if (process.env.GLYPH_NO_TRAY === '1') return false;
-  if (!scheduleManager) return false;
-  const snap = scheduleManager.getSnapshot();
-  const keepPref = snap && snap.prefs ? snap.prefs.keepInTray !== false : true;
-  if (!keepPref) return false;
-  if (process.env.GLYPH_FORCE_TRAY_BEHAVIOR === '1') return true;
-  return trayActive;
-}
-
-function updateTrayMenuAndTooltip() {
-  if (!tray || tray.isDestroyed()) return;
-  try {
-    const nextOcc = scheduleManager ? scheduleManager.getNextUpcomingOccurrence(Date.now()) : null;
-    const nextLabel = nextOcc
-      ? `Next: ${nextOcc.event.title.slice(0, 32)} (${nextOcc.date} ${nextOcc.event.time})`
-      : 'No upcoming scheduled events';
-    tray.setToolTip(nextOcc ? `Glyph — ${nextLabel}` : 'Glyph — Running in background for reminders');
-
-    const menu = Menu.buildFromTemplate([
-      {
-        label: 'Open Glyph',
-        click: () => showOrCreateMainWindow()
-      },
-      {
-        label: 'Schedule Events & Reminders…',
-        click: () => showOrCreateMainWindow({ openSchedule: true })
-      },
-      {
-        label: 'Floating Sticky Notes',
-        click: () => createOrShowStickyWindow({ mode: 'card' })
-      },
-      { type: 'separator' },
-      {
-        label: nextLabel,
-        enabled: false
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit Glyph',
-        click: () => {
-          isQuitting = true;
-          app.quit();
+function registerTaskbarJumpList() {
+  // Windows Taskbar right-click Jump List: "Open Sticky Notes" (works even when Glyph is closed — zero background process!)
+  if (process.platform === 'win32' && typeof app.setUserTasks === 'function') {
+    try {
+      app.setUserTasks([
+        {
+          program: process.execPath,
+          arguments: '--sticky-notes',
+          iconPath: process.execPath,
+          iconIndex: 0,
+          title: 'Open Sticky Notes',
+          description: 'Open Glyph floating Sticky Notes'
         }
-      }
-    ]);
-    tray.setContextMenu(menu);
-  } catch {}
-}
-
-function initSystemTray() {
-  if (process.env.GLYPH_NO_TRAY === '1') return;
-  if (tray && !tray.isDestroyed()) return;
-  // On Linux, Chromium's StatusIconLinux/AppIndicator requires an active desktop display & session bus;
-  // skip cleanly in headless / non-GUI environments to prevent native segfaults!
-  if (process.platform === 'linux') {
-    const isHeadless = process.argv.some((a) => /headless/i.test(String(a || '')));
-    const hasGuiSession = Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
-    if (isHeadless || !hasGuiSession) {
-      tray = null;
-      trayActive = false;
-      return;
-    }
-  }
-  try {
-    const iconCandidates = [
-      path.join(__dirname, '..', 'build', 'icon.png'),
-      path.join(__dirname, '..', 'build', 'icon.ico')
-    ];
-    let img = null;
-    for (const p of iconCandidates) {
-      if (fs.existsSync(p)) {
-        img = nativeImage.createFromPath(p);
-        if (img && !img.isEmpty()) break;
-      }
-    }
-    if (!img || img.isEmpty()) {
-      img = nativeImage.createEmpty();
-    } else if (process.platform !== 'win32') {
-      img = img.resize({ width: 22, height: 22 });
-    }
-    tray = new Tray(img);
-    trayActive = true;
-    tray.on('click', () => showOrCreateMainWindow());
-    tray.on('double-click', () => showOrCreateMainWindow());
-    updateTrayMenuAndTooltip();
-  } catch (err) {
-    tray = null;
-    trayActive = false;
-    logCrashDiagnostics(`Tray init skipped: ${(err && err.message) || err}`);
+      ]);
+    } catch {}
   }
 }
 
@@ -629,7 +599,7 @@ function emitNativeScheduleNotification(item) {
   if (!evt) return;
   const prefs = scheduleManager ? scheduleManager.getSnapshot().prefs : { soundEnabled: true };
 
-  // 1. Native OS Notification (fires even when mainWindow is hidden/closed in tray!)
+  // 1. Native OS Notification (fires while Glyph is open)
   try {
     if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
       const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
@@ -666,7 +636,6 @@ function emitNativeScheduleNotification(item) {
       mainWindow.webContents.send('schedule:reminder', item);
     }
   } catch {}
-  updateTrayMenuAndTooltip();
 }
 
 function initScheduleAndSyncSystems() {
@@ -676,13 +645,9 @@ function initScheduleAndSyncSystems() {
       app,
       onFireReminder: emitNativeScheduleNotification,
       onStoreChanged: () => {
-        updateTrayMenuAndTooltip();
         if (mainWindow && !mainWindow.isDestroyed()) {
           try {
-            mainWindow.webContents.send('schedule:updated', {
-              ...scheduleManager.getSnapshot(),
-              trayActive
-            });
+            mainWindow.webContents.send('schedule:updated', scheduleManager.getSnapshot());
           } catch {}
         }
       }
@@ -866,13 +831,13 @@ function createWindow(opts = {}) {
     return { action: 'deny' };
   });
 
-  // Persist session cleanly on close; keep main process alive in System Tray (or alongside Sticky Notes)
-  // and cleanly destroy mainWindow renderer so reopening always maps a fresh window reliably on Linux/Windows!
+  // Persist session cleanly on close; never linger in background when no windows remain!
+  // (If Sticky Notes is open, mainWindow destroys cleanly while Sticky Notes stays open,
+  // and once Sticky Notes is also closed, window-all-closed quits Glyph completely.)
   mainWindow.on('close', (e) => {
     if (isForceClosing) return;
     if (!mainWindow || mainWindow.isDestroyed()) return;
 
-    const stayInTray = !isQuitting && shouldKeepRunningInTray();
     e.preventDefault();
     isForceClosing = true;
 
@@ -884,25 +849,6 @@ function createWindow(opts = {}) {
         mainWindow.destroy();
       }
       isForceClosing = false;
-      if (stayInTray) {
-        updateTrayMenuAndTooltip();
-        if (!hasShownTrayHint && scheduleManager && scheduleManager.hasActiveUpcomingEvents()) {
-          hasShownTrayHint = true;
-          try {
-            if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
-              const iconPath2 = path.join(__dirname, '..', 'build', 'icon.png');
-              const hint = new Notification({
-                title: 'Glyph is running in the background',
-                body: 'Scheduled event reminders will still notify you on time. Click the tray or Glyph icon to reopen.',
-                icon: fs.existsSync(iconPath2) ? iconPath2 : undefined,
-                silent: true
-              });
-              hint.on('click', () => showOrCreateMainWindow());
-              hint.show();
-            }
-          } catch {}
-        }
-      }
     };
 
     // Safety fallback so shutdown/close is never hung even if renderer is unresponsive
@@ -924,6 +870,12 @@ function createWindow(opts = {}) {
     rendererReady = false;
     isForceClosing = false;
     mainWindow = null;
+    // Free Firebase SSE connections whenever main window closes
+    if (syncManager) syncManager.disposeAll();
+    // If no other windows (e.g. Sticky Notes) are open, exit cleanly with zero background processes!
+    if (!isQuitting && (!stickyWindow || stickyWindow.isDestroyed())) {
+      app.quit();
+    }
   });
 }
 
@@ -2292,42 +2244,41 @@ ipcMain.handle('app:quitFull', () => {
   return { ok: true };
 });
 
-/* ---------- Schedule Events & Background Notification IPC ---------- */
+/* ---------- Schedule Events & Notification IPC (Active While Glyph Is Open) ---------- */
 ipcMain.handle('schedule:getAll', () => {
   initScheduleAndSyncSystems();
   return {
     ok: true,
     ...scheduleManager.getSnapshot(),
-    trayActive,
     notificationSupported: Boolean(Notification && typeof Notification.isSupported === 'function' && Notification.isSupported())
   };
 });
 
 ipcMain.handle('schedule:saveEvent', (_e, evt) => {
   initScheduleAndSyncSystems();
-  return { ...scheduleManager.saveEvent(evt), trayActive };
+  return scheduleManager.saveEvent(evt);
 });
 
 ipcMain.handle('schedule:deleteEvent', (_e, id) => {
   initScheduleAndSyncSystems();
-  return { ...scheduleManager.deleteEvent(id), trayActive };
+  return scheduleManager.deleteEvent(id);
 });
 
 ipcMain.handle('schedule:snoozeEvent', (_e, opts) => {
   initScheduleAndSyncSystems();
   const { id, minutes } = opts || {};
-  return { ...scheduleManager.snoozeEvent(id, minutes), trayActive };
+  return scheduleManager.snoozeEvent(id, minutes);
 });
 
 ipcMain.handle('schedule:markDone', (_e, opts) => {
   initScheduleAndSyncSystems();
   const { id, done, occurrenceDate } = opts || {};
-  return { ...scheduleManager.markDone(id, done, occurrenceDate), trayActive };
+  return scheduleManager.markDone(id, done, occurrenceDate);
 });
 
 ipcMain.handle('schedule:setPrefs', (_e, partial) => {
   initScheduleAndSyncSystems();
-  return { ...scheduleManager.setPrefs(partial), trayActive };
+  return scheduleManager.setPrefs(partial);
 });
 
 ipcMain.handle('schedule:checkNow', (_e, nowMs) => {
@@ -2360,6 +2311,13 @@ ipcMain.handle('schedule:testNotification', () => {
 });
 
 /* ---------- Shared Tracker Real-Time Sync IPC (Firebase RTDB Spark + AES-256-GCM) ---------- */
+ipcMain.handle('sync:getConfig', () => ({
+  ok: true,
+  defaultDbUrl: DEFAULT_SHARED_DB_URL,
+  rulesJson: HARDENED_RULES_JSON,
+  maxSizeKb: 150
+}));
+
 ipcMain.handle('sync:testDbUrl', async (_e, opts) => {
   initScheduleAndSyncSystems();
   return syncManager.testDbUrl(opts && opts.dbUrl);
@@ -2377,13 +2335,19 @@ ipcMain.handle('sync:joinRoom', async (_e, opts) => {
 
 ipcMain.handle('sync:subscribe', (_e, opts) => {
   initScheduleAndSyncSystems();
-  const { tabId, shareCode } = opts || {};
-  return syncManager.subscribe(tabId, shareCode);
+  const { tabId, shareCode, startPaused } = opts || {};
+  return syncManager.subscribe(tabId, shareCode, { startPaused: Boolean(startPaused) });
 });
 
 ipcMain.handle('sync:unsubscribe', (_e, opts) => {
   initScheduleAndSyncSystems();
   return syncManager.unsubscribe(opts && opts.tabId);
+});
+
+ipcMain.handle('sync:setActiveTab', (_e, opts) => {
+  initScheduleAndSyncSystems();
+  const { tabId, graceMs } = opts || {};
+  return syncManager.setActiveTab(tabId || null, typeof graceMs === 'number' ? { graceMs } : {});
 });
 
 ipcMain.handle('sync:push', async (_e, opts) => {
@@ -3033,7 +2997,7 @@ if (process.platform === 'win32') {
 const INITIAL_LAUNCH_CWD = (() => {
   try { return process.cwd(); } catch { return ''; }
 })();
-const STARTED_IN_BACKGROUND = process.argv.includes('--background');
+const STARTED_STICKY_ONLY = process.argv.includes('--sticky-notes');
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox');
@@ -3056,8 +3020,17 @@ if (!gotLock) {
 
   app.on('second-instance', (_event, argv, workingDirectory) => {
     app.whenReady().then(() => {
-      showOrCreateMainWindow();
+      const wantsSticky = Array.isArray(argv) && argv.includes('--sticky-notes');
+      if (wantsSticky) {
+        if ((!mainWindow || mainWindow.isDestroyed()) && (!stickyWindow || stickyWindow.isDestroyed()) && isBinaryReplacedOnDisk()) {
+          relaunchUpgradedBinary(['--sticky-notes']);
+          return;
+        }
+        createOrShowStickyWindow({ mode: 'card' });
+        return;
+      }
       const files = extractCliFiles(argv, workingDirectory);
+      showOrCreateMainWindow({ cliFiles: files });
       if (files.length) sendFilesToRenderer(files);
     });
   });
@@ -3072,17 +3045,17 @@ if (!gotLock) {
     isQuitting = true;
     if (syncManager) syncManager.disposeAll();
     if (scheduleManager) scheduleManager.stop();
-    if (tray && !tray.isDestroyed()) {
-      try { tray.destroy(); } catch {}
-      tray = null;
-    }
   });
 
   app.whenReady().then(() => {
     initHotPatchSystem();
     initScheduleAndSyncSystems();
-    initSystemTray();
-    createWindow({ startHidden: STARTED_IN_BACKGROUND && trayActive });
+    registerTaskbarJumpList();
+    if (STARTED_STICKY_ONLY) {
+      createOrShowStickyWindow({ mode: 'card' });
+    } else {
+      createWindow({ startHidden: false });
+    }
 
     // Flush drafts immediately when OS signals shutdown or suspend; catch up reminders on wake!
     try {
@@ -3109,9 +3082,8 @@ if (!gotLock) {
     });
   });
 
+  // Never keep Glyph running in the background after all windows (main & sticky) are closed!
   app.on('window-all-closed', () => {
-    if (isQuitting || !shouldKeepRunningInTray()) {
-      app.quit();
-    }
+    app.quit();
   });
 }

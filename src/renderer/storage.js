@@ -36,6 +36,7 @@
       autoSuggestJava: state.autoSuggestJava !== false,
       autoFindOnSelect: Boolean(state.autoFindOnSelect),
       multiWordSelect: Boolean(state.multiWordSelect),
+      sqlInsertPair: state.sqlInsertPair !== false,
       codeFolding: state.codeFolding !== false,
       showWhitespace: Boolean(state.showWhitespace),
       betaTemplate: Boolean(state.betaTemplate),

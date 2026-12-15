@@ -105,11 +105,13 @@ contextBridge.exposeInMainWorld('api', {
 
   // Shared Tracker Real-Time Auto-Sync (Firebase RTDB Spark + AES-256-GCM)
   sync: {
+    getConfig: () => ipcRenderer.invoke('sync:getConfig'),
     testDbUrl: (opts) => ipcRenderer.invoke('sync:testDbUrl', opts),
     createRoom: (opts) => ipcRenderer.invoke('sync:createRoom', opts),
     joinRoom: (opts) => ipcRenderer.invoke('sync:joinRoom', opts),
     subscribe: (opts) => ipcRenderer.invoke('sync:subscribe', opts),
     unsubscribe: (opts) => ipcRenderer.invoke('sync:unsubscribe', opts),
+    setActiveTab: (opts) => ipcRenderer.invoke('sync:setActiveTab', opts),
     push: (opts) => ipcRenderer.invoke('sync:push', opts),
     onRemoteUpdate: (cb) => {
       const listener = (_e, data) => cb(data);

@@ -1,7 +1,7 @@
 {
   "name": "glyph",
   "version": "1.0.6",
-  "glyphPatch": 1,
+  "glyphPatch": 2,
   "description": "Glyph - a modern desktop text editor",
   "author": { "name": "Sri Ranjit M", "email": "sri@example.com" },
   "homepage": "https://github.com/sriranjit/glyph",
@@ -38,7 +38,8 @@
         "Name": "Glyph",
         "Comment": "Modern desktop text, Markdown & code editor",
         "StartupWMClass": "glyph",
-        "StartupNotify": "false"
+        "StartupNotify": "false",
+        "Actions": "open-sticky-notes;"
       }
     },
     "deb": {

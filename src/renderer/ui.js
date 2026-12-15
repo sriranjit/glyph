@@ -839,6 +839,13 @@
               </span>
             </label>
             <label class="setting-row" style="cursor:pointer">
+              <div><div class="setting-label">SQL: Match INSERT Columns &amp; Values</div><div class="setting-desc">Clicking a column or value in an SQL INSERT INTO query automatically highlights its paired value or column</div></div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="set-sql-pair" ${state.sqlInsertPair !== false ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
               <div><div class="setting-label">Highlight Occurrences of Selected Word</div><div class="setting-desc">Highlight all matching occurrences in the editor when you select a word without opening Find (off by default)</div></div>
               <span class="toggle-switch">
                 <input type="checkbox" id="set-autofind" ${state.autoFindOnSelect ? 'checked' : ''}>
@@ -1037,6 +1044,7 @@
         el.querySelector('#set-wrap').addEventListener('change', (e) => callbacks.setWordWrap(e.target.checked));
         el.querySelector('#set-ln').addEventListener('change', (e) => callbacks.setLineNumbers(e.target.checked));
         el.querySelector('#set-folding')?.addEventListener('change', (e) => callbacks.setCodeFolding && callbacks.setCodeFolding(e.target.checked));
+        el.querySelector('#set-sql-pair')?.addEventListener('change', (e) => callbacks.setSqlInsertPair && callbacks.setSqlInsertPair(e.target.checked));
         el.querySelector('#set-whitespace')?.addEventListener('change', (e) => callbacks.setShowWhitespace && callbacks.setShowWhitespace(e.target.checked));
         el.querySelector('#set-beta-template')?.addEventListener('change', (e) => callbacks.setBetaTemplate && callbacks.setBetaTemplate(e.target.checked));
         el.querySelector('#set-spell').addEventListener('change', (e) => callbacks.setSpellCheck && callbacks.setSpellCheck(e.target.checked));

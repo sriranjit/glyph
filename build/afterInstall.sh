@@ -20,9 +20,42 @@ if [ -n "$GLYPH_APT_URL" ] && [ -d /etc/apt/sources.list.d ]; then
   fi
 fi
 
+# Add native right-click "Open Sticky Notes" taskbar/dock action to glyph.desktop
+# (launches Sticky Notes directly even when Glyph is closed — zero background process needed!)
+DESKTOP_FILE="/usr/share/applications/glyph.desktop"
+if [ -f "$DESKTOP_FILE" ]; then
+  if ! grep -q "^Actions=" "$DESKTOP_FILE"; then
+    printf 'Actions=open-sticky-notes;\n' >> "$DESKTOP_FILE"
+  fi
+  if ! grep -q "^\[Desktop Action open-sticky-notes\]" "$DESKTOP_FILE"; then
+    cat <<'EOF' >> "$DESKTOP_FILE"
+
+[Desktop Action open-sticky-notes]
+Name=Open Sticky Notes
+Exec=/opt/Glyph/glyph --sticky-notes
+Icon=glyph
+EOF
+  fi
+fi
+
 # Refresh desktop/menu caches quietly
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+
+# Cleanly stop any stale invisible tray-only Glyph instance whose binary was just replaced on disk
+# (never disrupts an actively open Glyph editor window that still has a renderer process!)
+if command -v pgrep >/dev/null 2>&1; then
+  if ! pgrep -f "/opt/Glyph/glyph.*--type=renderer" >/dev/null 2>&1; then
+    for pid in $(pgrep -x glyph 2>/dev/null || true); do
+      exe_link="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
+      case "$exe_link" in
+        *"/opt/Glyph/glyph (deleted)"*)
+          kill -TERM "$pid" 2>/dev/null || true
+          ;;
+      esac
+    done
+  fi
 fi
 
 exit 0

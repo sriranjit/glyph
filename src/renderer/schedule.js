@@ -540,8 +540,7 @@
 
   /* ---------- Cached State & Browser Fallback ---------- */
   let cachedEvents = [];
-  let cachedPrefs = { keepInTray: true, launchOnLogin: false, soundEnabled: true };
-  let cachedTrayActive = false;
+  let cachedPrefs = { soundEnabled: true };
   let activeModalRefresh = null;
   let badgeBtnEl = null;
 
@@ -554,7 +553,6 @@
         if (res && res.ok) {
           cachedEvents = Array.isArray(res.events) ? res.events : [];
           cachedPrefs = { ...cachedPrefs, ...(res.prefs || {}) };
-          cachedTrayActive = Boolean(res.trayActive);
         }
       } catch {}
     } else {
@@ -565,7 +563,7 @@
       } catch {}
     }
     updateTopbarBadge();
-    return { events: cachedEvents, prefs: cachedPrefs, trayActive: cachedTrayActive };
+    return { events: cachedEvents, prefs: cachedPrefs };
   }
 
   function persistBrowserFallback() {
@@ -581,7 +579,6 @@
       if (res && res.ok) {
         cachedEvents = res.events || cachedEvents;
         cachedPrefs = res.prefs || cachedPrefs;
-        cachedTrayActive = Boolean(res.trayActive);
       }
       updateTopbarBadge();
       return res;
@@ -601,7 +598,6 @@
       const res = await global.api.schedule.deleteEvent(id);
       if (res && res.ok) {
         cachedEvents = res.events || [];
-        cachedTrayActive = Boolean(res.trayActive);
       }
       updateTopbarBadge();
       return res;
@@ -885,23 +881,9 @@
 
             <div class="sched-bg-card">
               <div class="sched-bg-head">
-                <span class="sched-bg-dot" id="sched-bg-dot"></span>
-                <span class="sched-bg-title">Background Notifications</span>
+                <span class="sched-bg-dot active" id="sched-bg-dot"></span>
+                <span class="sched-bg-title">Notifications</span>
               </div>
-              <label class="sched-bg-row">
-                <span>Keep in System Tray on close</span>
-                <span class="toggle-switch">
-                  <input type="checkbox" id="sched-pref-tray" ${cachedPrefs.keepInTray !== false ? 'checked' : ''}>
-                  <span class="toggle-slider"></span>
-                </span>
-              </label>
-              <label class="sched-bg-row">
-                <span>Auto-start silently on login</span>
-                <span class="toggle-switch">
-                  <input type="checkbox" id="sched-pref-login" ${cachedPrefs.launchOnLogin ? 'checked' : ''}>
-                  <span class="toggle-slider"></span>
-                </span>
-              </label>
               <label class="sched-bg-row">
                 <span>Notification sound</span>
                 <span class="toggle-switch">
@@ -909,6 +891,9 @@
                   <span class="toggle-slider"></span>
                 </span>
               </label>
+              <div style="font-size:11px;color:var(--fg-muted);line-height:1.4">
+                Alerts fire on time while Glyph is open (never runs in the background after closing).
+              </div>
             </div>
           </div>
 
@@ -988,11 +973,10 @@
             `;
           }
 
-          const trayOn = cachedPrefs.keepInTray !== false;
-          if (bgDot) bgDot.classList.toggle('active', trayOn);
+          if (bgDot) bgDot.classList.add('active');
           if (footerStatus) {
             const total = cachedEvents.length;
-            footerStatus.textContent = `${total} scheduled event${total === 1 ? '' : 's'} · ${trayOn ? 'Tray background reminders ON (fires even when closed)' : 'Background tray mode OFF'}`;
+            footerStatus.textContent = `${total} scheduled event${total === 1 ? '' : 's'} · Notifications active while Glyph is running`;
           }
         }
 
@@ -1485,23 +1469,6 @@
           }
         });
 
-        el.querySelector('#sched-pref-tray')?.addEventListener('change', async (e) => {
-          await setPrefs({ keepInTray: e.target.checked });
-          renderCalendar();
-          Glyph.UI.toast(
-            e.target.checked
-              ? 'Glyph will stay in System Tray for background reminders'
-              : 'System Tray background mode disabled',
-            'info'
-          );
-        });
-        el.querySelector('#sched-pref-login')?.addEventListener('change', async (e) => {
-          await setPrefs({ launchOnLogin: e.target.checked });
-          Glyph.UI.toast(
-            e.target.checked ? 'Glyph will start silently on login' : 'Auto-start on login disabled',
-            'info'
-          );
-        });
         el.querySelector('#sched-pref-sound')?.addEventListener('change', async (e) => {
           await setPrefs({ soundEnabled: e.target.checked });
         });
@@ -1524,7 +1491,6 @@
       global.api.schedule.onUpdated((snap) => {
         if (snap && Array.isArray(snap.events)) cachedEvents = snap.events;
         if (snap && snap.prefs) cachedPrefs = { ...cachedPrefs, ...snap.prefs };
-        if (snap && typeof snap.trayActive === 'boolean') cachedTrayActive = snap.trayActive;
         updateTopbarBadge();
         if (activeModalRefresh) activeModalRefresh();
       });

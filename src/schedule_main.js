@@ -107,50 +107,26 @@ function atomicWriteJson(filePath, obj) {
   }
 }
 
-function applyAutoStartSetting({ app, enabled, execPath }) {
-  const on = Boolean(enabled);
+function cleanupLegacyAutoStart(app) {
+  // Ensure Glyph never registers or keeps any background login auto-start entry
   try {
     if (process.platform === 'win32' || process.platform === 'darwin') {
       if (app && typeof app.setLoginItemSettings === 'function') {
-        app.setLoginItemSettings({
-          openAtLogin: on,
-          args: on ? ['--background'] : []
-        });
+        const cur = typeof app.getLoginItemSettings === 'function' ? app.getLoginItemSettings() : null;
+        if (!cur || cur.openAtLogin) {
+          app.setLoginItemSettings({ openAtLogin: false, args: [] });
+        }
       }
-      return { ok: true };
+    } else if (process.platform === 'linux') {
+      const desktopPath = path.join(os.homedir(), '.config', 'autostart', 'glyph-schedule.desktop');
+      if (fs.existsSync(desktopPath)) fs.unlinkSync(desktopPath);
     }
-    if (process.platform === 'linux') {
-      const autostartDir = path.join(os.homedir(), '.config', 'autostart');
-      const desktopPath = path.join(autostartDir, 'glyph-schedule.desktop');
-      if (!on) {
-        if (fs.existsSync(desktopPath)) fs.unlinkSync(desktopPath);
-        return { ok: true };
-      }
-      fs.mkdirSync(autostartDir, { recursive: true });
-      const bin = process.env.APPIMAGE || execPath || process.execPath;
-      const content = [
-        '[Desktop Entry]',
-        'Type=Application',
-        'Name=Glyph (Background Reminders)',
-        'Comment=Keep Glyph scheduled event notifications running in the system tray',
-        `Exec="${bin}" --background`,
-        'Terminal=false',
-        'X-GNOME-Autostart-enabled=true'
-      ].join('\n') + '\n';
-      fs.writeFileSync(desktopPath, content, 'utf8');
-      return { ok: true };
-    }
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || 'Could not update auto-start setting' };
-  }
-  return { ok: true };
+  } catch {}
 }
 
 function createScheduleManager({ userDataDir, onFireReminder, onStoreChanged, app }) {
   const storePath = path.join(userDataDir, 'schedule.json');
   const DEFAULT_PREFS = {
-    keepInTray: true,
-    launchOnLogin: false,
     soundEnabled: true
   };
 
@@ -161,14 +137,14 @@ function createScheduleManager({ userDataDir, onFireReminder, onStoreChanged, ap
   let timer = null;
 
   function load() {
+    cleanupLegacyAutoStart(app);
     try {
       if (fs.existsSync(storePath)) {
         const raw = JSON.parse(fs.readFileSync(storePath, 'utf8'));
         if (raw && typeof raw === 'object') {
           store = {
             prefs: {
-              ...DEFAULT_PREFS,
-              ...(raw.prefs && typeof raw.prefs === 'object' ? raw.prefs : {})
+              soundEnabled: raw.prefs && typeof raw.prefs.soundEnabled === 'boolean' ? raw.prefs.soundEnabled : true
             },
             events: Array.isArray(raw.events) ? raw.events.map(normalizeEvent) : []
           };
@@ -267,12 +243,7 @@ function createScheduleManager({ userDataDir, onFireReminder, onStoreChanged, ap
 
   function setPrefs(partial) {
     if (partial && typeof partial === 'object') {
-      if (typeof partial.keepInTray === 'boolean') store.prefs.keepInTray = partial.keepInTray;
       if (typeof partial.soundEnabled === 'boolean') store.prefs.soundEnabled = partial.soundEnabled;
-      if (typeof partial.launchOnLogin === 'boolean') {
-        store.prefs.launchOnLogin = partial.launchOnLogin;
-        applyAutoStartSetting({ app, enabled: partial.launchOnLogin });
-      }
       persist();
     }
     return { ok: true, prefs: { ...store.prefs } };
