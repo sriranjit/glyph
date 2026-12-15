@@ -10,6 +10,8 @@
   let getMultiWordSelectCb = null;
   let onMultiSelectionChangeCb = null;
   let onReadOnlyBlockedCb = null;
+  let onOpenPathInGlyphCb = null;
+  let onToastCb = null;
   let isReadOnly = false;
   let pendingCustomTypingColor = '';
   let draggingPollOpt = null;
@@ -69,6 +71,7 @@
     if (!rootEl) return false;
     let changed = false;
     rootEl.querySelectorAll('[style*="color"], font[color]').forEach((el) => {
+      if (el.closest && el.closest('.tnef-card')) return;
       if (el.dataset && el.dataset.inkColor === 'custom') return;
       if (el.tagName === 'FONT' && el.hasAttribute('color')) {
         if (isAccidentalDefaultColor(el.getAttribute('color'))) {
@@ -911,6 +914,8 @@
     getMultiWordSelectCb = callbacks && callbacks.getMultiWordSelect;
     onMultiSelectionChangeCb = callbacks && callbacks.onMultiSelectionChange;
     onReadOnlyBlockedCb = callbacks && callbacks.onReadOnlyBlocked;
+    onOpenPathInGlyphCb = callbacks && callbacks.onOpenPathInGlyph;
+    onToastCb = callbacks && callbacks.onToast;
 
     // Resizable inline image drag handler
     let resizingImg = null;
@@ -1099,6 +1104,41 @@
       }
       if (handlePollClick(e)) return;
       if (handleTableClick(e)) return;
+
+      // Single-click Winmail.dat document attachment link -> open in Glyph (text/code) or default OS document viewer (PDF/DOCX/etc.)
+      const tnefLink = e.target.closest('[data-tnef-open]');
+      if (tnefLink && rt.contains(tnefLink)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const fp = tnefLink.dataset.tnefOpen || '';
+        const textLike = tnefLink.dataset.tnefTextlike === '1';
+        if (textLike && !e.shiftKey && typeof onOpenPathInGlyphCb === 'function') {
+          onOpenPathInGlyphCb(fp);
+        } else if (global.api && typeof global.api.openPath === 'function') {
+          global.api.openPath(fp).then((res) => {
+            if (res && !res.ok && onToastCb) {
+              onToastCb(res.error || 'Could not open attachment', 'error');
+            }
+          });
+        }
+        return;
+      }
+
+      // Single-click Winmail.dat Save attachment button
+      const tnefSave = e.target.closest('[data-tnef-save]');
+      if (tnefSave && rt.contains(tnefSave)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const fp = tnefSave.dataset.tnefSave || '';
+        const fname = tnefSave.dataset.tnefName || 'attachment';
+        if (global.api && typeof global.api.saveTnefAttachment === 'function') {
+          global.api.saveTnefAttachment(fp, fname).then((res) => {
+            if (res && res.ok && onToastCb) onToastCb(`Saved "${res.name}"`, 'success');
+            else if (res && !res.canceled && res.error && onToastCb) onToastCb(res.error, 'error');
+          });
+        }
+        return;
+      }
 
       // Ctrl+Click opens links in Rich Text externally
       const link = e.target.closest('a[href]');

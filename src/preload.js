@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('api', {
   savePastedImage: (opts) => ipcRenderer.invoke('image:savePasted', opts),
   revealInFolder: (filePath) => ipcRenderer.invoke('shell:reveal', filePath),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  openPath: (filePath) => ipcRenderer.invoke('shell:openPath', filePath),
+  saveTnefAttachment: (srcPath, defaultName) => ipcRenderer.invoke('tnef:saveAttachment', srcPath, defaultName),
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {

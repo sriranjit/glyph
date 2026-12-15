@@ -7,9 +7,11 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { fileURLToPath, pathToFileURL } = require('url');
 const PKG = require('../package.json');
+const tnef = require('./tnef');
 
 /* ---------- Crash-safe atomic session storage ---------- */
 const SESSION_DIR = () => path.join(app.getPath('userData'), 'glyph-session');
+const TNEF_CACHE_DIR = () => path.join(app.getPath('userData'), 'glyph-tnef-cache');
 const LEGACY_SESSION_DIR = () => path.join(app.getPath('userData'), 'inkwell-session');
 const DRAFTS_DIR = () => path.join(SESSION_DIR(), 'drafts');
 const META_PATH = () => path.join(SESSION_DIR(), 'session.json');
@@ -372,6 +374,20 @@ function readDiskFile(filePath) {
     throw new Error(`File is too large (${mb} MB). Maximum supported size is 25 MB.`);
   }
   const buf = fs.readFileSync(filePath);
+  if (tnef.isTnefBuffer(buf)) {
+    const decoded = tnef.decodeTnefFileToRichHtml(buf, filePath, TNEF_CACHE_DIR());
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      content: decoded.html,
+      forcedType: 'text',
+      isTnef: true,
+      tnefSummary: decoded.summary,
+      tnefAttachments: decoded.attachments,
+      mtime: stat.mtimeMs,
+      size: stat.size
+    };
+  }
   const content = decodeTextBuffer(buf);
   return {
     path: filePath,
@@ -610,9 +626,9 @@ ipcMain.handle('dialog:open', async () => {
     const dialogOpts = {
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'log', 'csv', 'tsv'] },
-        { name: 'Code & Config', extensions: ['sql', 'java', 'sh', 'bash', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'py', 'css', 'xml', 'yml', 'yaml'] },
-        { name: 'All Files', extensions: ['*'] }
+        { name: 'All Files', extensions: ['*'] },
+        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'log', 'csv', 'tsv', 'dat'] },
+        { name: 'Code & Config', extensions: ['sql', 'java', 'sh', 'bash', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'py', 'css', 'xml', 'yml', 'yaml'] }
       ]
     };
     const r = parentWin
@@ -818,6 +834,49 @@ ipcMain.handle('shell:openExternal', async (_e, url) => {
     return true;
   }
   return false;
+});
+
+function isInsideTnefCache(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return false;
+  try {
+    const base = path.resolve(TNEF_CACHE_DIR());
+    const resolved = path.resolve(filePath);
+    const rel = path.relative(base, resolved);
+    return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('shell:openPath', async (_e, filePath) => {
+  try {
+    if (!isInsideTnefCache(filePath) || !fs.existsSync(filePath)) {
+      return { ok: false, error: 'Attachment file is no longer cached on disk. Reopen the .dat file to re-extract it.' };
+    }
+    const errMsg = await shell.openPath(filePath);
+    return errMsg ? { ok: false, error: errMsg } : { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Could not open attachment' };
+  }
+});
+
+ipcMain.handle('tnef:saveAttachment', async (_e, srcPath, defaultName) => {
+  try {
+    if (!isInsideTnefCache(srcPath) || !fs.existsSync(srcPath)) {
+      return { ok: false, error: 'Attachment file is no longer cached. Reopen the .dat file.' };
+    }
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const opts = {
+      defaultPath: path.basename(String(defaultName || path.basename(srcPath))),
+      filters: [{ name: 'All Files', extensions: ['*'] }]
+    };
+    const r = parentWin ? await dialog.showSaveDialog(parentWin, opts) : await dialog.showSaveDialog(opts);
+    if (!r || r.canceled || !r.filePath) return { canceled: true };
+    fs.copyFileSync(srcPath, r.filePath);
+    return { ok: true, path: r.filePath, name: path.basename(r.filePath) };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Could not save attachment' };
+  }
 });
 
 ipcMain.handle('window:setTitle', (_e, title) => {
@@ -1951,7 +2010,8 @@ let stickyWindow = null;
 let stickyMode = 'card';
 let stickyCardBounds = { width: 348, height: 410 };
 let stickyThemeSnapshot = null;
-const STICKY_ORB_SIZE = 84;
+// Generous 128x128 transparent canvas around the 54px orb so Gaussian blur fades smoothly to 0 alpha without square window clipping
+const STICKY_ORB_SIZE = 128;
 const STICKIES_PATH = () => path.join(app.getPath('userData'), 'glyph-stickies.json');
 
 function getStickyThemeSnapshot() {
@@ -2042,7 +2102,7 @@ function createOrShowStickyWindow(opts) {
   const winIconPng = path.join(__dirname, '..', 'build', 'icon.png');
   const iconPath = process.platform === 'win32' && fs.existsSync(winIconIco) ? winIconIco : winIconPng;
 
-  stickyWindow = new BrowserWindow({
+  const stickyWinOpts = {
     x: clamped.x,
     y: clamped.y,
     width: clamped.width,
@@ -2051,15 +2111,18 @@ function createOrShowStickyWindow(opts) {
     minHeight: stickyMode === 'orb' ? STICKY_ORB_SIZE : 280,
     maxWidth: 680,
     maxHeight: 820,
+    show: false,
     frame: false,
     transparent: true,
     hasShadow: false,
     alwaysOnTop: true,
     resizable: stickyMode !== 'orb',
+    minimizable: false,
+    maximizable: false,
     skipTaskbar: true,
+    focusable: true,
     backgroundColor: '#00000000',
     title: 'Glyph Sticky Notes',
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -2067,12 +2130,37 @@ function createOrShowStickyWindow(opts) {
       sandbox: false,
       spellcheck: true
     }
-  });
+  };
+  // On Linux/GNOME/Ubuntu Dock, setting window type='utility' prevents an extra window dot under Glyph's dock icon!
+  if (process.platform === 'linux') {
+    stickyWinOpts.type = 'utility';
+  } else if (fs.existsSync(iconPath)) {
+    stickyWinOpts.icon = iconPath;
+  }
+
+  stickyWindow = new BrowserWindow(stickyWinOpts);
 
   try {
+    stickyWindow.setSkipTaskbar(true);
     stickyWindow.setAlwaysOnTop(true, 'floating');
     stickyWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   } catch {}
+
+  stickyWindow.once('ready-to-show', () => {
+    if (!stickyWindow || stickyWindow.isDestroyed()) return;
+    try {
+      stickyWindow.setSkipTaskbar(true);
+      stickyWindow.setAlwaysOnTop(true, 'floating');
+    } catch {}
+    stickyWindow.show();
+  });
+
+  stickyWindow.on('show', () => {
+    if (!stickyWindow || stickyWindow.isDestroyed()) return;
+    try {
+      stickyWindow.setSkipTaskbar(true);
+    } catch {}
+  });
 
   stickyWindow.loadFile(path.join(__dirname, 'sticky.html'));
 
@@ -2113,23 +2201,24 @@ function applyStickyWindowMode(nextMode) {
   stickyMode = target;
 
   if (target === 'orb') {
-    // Anchor orb to top-right corner of the card so collapsing feels natural
-    const orbX = curBounds.x + curBounds.width - STICKY_ORB_SIZE;
-    const orbY = curBounds.y;
+    // Anchor orb to top-right corner of the card (accounting for transparent blur bleed) so collapsing feels natural
+    const orbX = curBounds.x + curBounds.width - STICKY_ORB_SIZE + 22;
+    const orbY = curBounds.y - 22;
     const next = clampWindowToWorkArea(orbX, orbY, STICKY_ORB_SIZE, STICKY_ORB_SIZE);
     stickyWindow.setResizable(false);
     stickyWindow.setMinimumSize(STICKY_ORB_SIZE, STICKY_ORB_SIZE);
     stickyWindow.setBounds(next, false);
   } else {
     // Expand leftward from the orb's right edge so it stays pinned where user placed it
-    const cardX = curBounds.x + curBounds.width - stickyCardBounds.width;
-    const cardY = curBounds.y;
+    const cardX = curBounds.x + curBounds.width - stickyCardBounds.width - 22;
+    const cardY = curBounds.y + 22;
     const next = clampWindowToWorkArea(cardX, cardY, stickyCardBounds.width, stickyCardBounds.height);
     stickyWindow.setMinimumSize(276, 280);
     stickyWindow.setResizable(true);
     stickyWindow.setBounds(next, false);
   }
   try {
+    stickyWindow.setSkipTaskbar(true);
     stickyWindow.setAlwaysOnTop(true, 'floating');
   } catch {}
   const data = loadStickiesData();

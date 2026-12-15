@@ -72,24 +72,155 @@
     if (existing) existing.remove();
     const bd = document.createElement('div');
     bd.id = 'mermaid-zoom-backdrop';
-    bd.className = 'modal-backdrop';
+    bd.className = 'modal-backdrop mermaid-zoom-backdrop';
     bd.innerHTML = `
-      <div class="modal-card mermaid-zoom-card">
-        <div class="modal-head">
+      <div class="modal-card mermaid-zoom-card" role="dialog" aria-modal="true" aria-label="Mermaid Diagram">
+        <div class="modal-header mermaid-zoom-header">
           <h3>Mermaid Diagram</h3>
-          <button type="button" class="icon-btn" id="mzm-close" title="Close">✕</button>
+          <div class="mermaid-zoom-controls">
+            <button type="button" class="btn-secondary util-mini-btn" id="mzm-out" title="Zoom Out (−)">−</button>
+            <span class="mermaid-zoom-pct" id="mzm-pct">100%</span>
+            <button type="button" class="btn-secondary util-mini-btn" id="mzm-in" title="Zoom In (+)">+</button>
+            <button type="button" class="btn-secondary util-mini-btn" id="mzm-reset" title="Reset Zoom">Reset</button>
+            <button type="button" class="icon-btn" id="mzm-close" title="Close (Esc)">${(Glyph.Icons && Glyph.Icons.closeLg) || '✕'}</button>
+          </div>
         </div>
-        <div class="mermaid-zoom-body">${svgHtml}</div>
+        <div class="mermaid-zoom-body" id="mzm-body">
+          <div class="mermaid-zoom-canvas" id="mzm-canvas">${svgHtml}</div>
+        </div>
       </div>
     `;
-    const close = () => bd.remove();
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      bd.remove();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') close();
+    };
     bd.addEventListener('mousedown', (e) => { if (e.target === bd) close(); });
     bd.querySelector('#mzm-close').addEventListener('click', close);
-    const onKey = (e) => {
-      if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
-    };
     document.addEventListener('keydown', onKey);
     document.body.appendChild(bd);
+
+    // Ensure zoomed SVG has explicit crisp natural size & interactive zoom controls
+    const svgEl = bd.querySelector('#mzm-canvas svg');
+    const pctEl = bd.querySelector('#mzm-pct');
+    const bodyEl = bd.querySelector('#mzm-body');
+    let zoomPct = 100;
+    let baseW = 640;
+
+    if (svgEl) {
+      svgEl.style.maxWidth = 'none';
+      svgEl.removeAttribute('height');
+      const vb = svgEl.getAttribute('viewBox');
+      if (vb) {
+        const parts = vb.trim().split(/[\s,]+/).map(Number);
+        if (parts.length === 4 && parts[2] > 0) {
+          baseW = Math.max(320, Math.round(parts[2]));
+        }
+      }
+      const fitW = Math.max(360, Math.min(Math.round((bodyEl.clientWidth || 860) - 48), Math.max(baseW, 680)));
+      baseW = fitW;
+      svgEl.style.width = baseW + 'px';
+      svgEl.style.height = 'auto';
+    }
+
+    const applyZoom = (next) => {
+      zoomPct = Math.max(40, Math.min(350, Math.round(next)));
+      if (pctEl) pctEl.textContent = zoomPct + '%';
+      if (svgEl) {
+        svgEl.style.width = Math.round((baseW * zoomPct) / 100) + 'px';
+      }
+    };
+    bd.querySelector('#mzm-out')?.addEventListener('click', () => applyZoom(zoomPct - 20));
+    bd.querySelector('#mzm-in')?.addEventListener('click', () => applyZoom(zoomPct + 20));
+    bd.querySelector('#mzm-reset')?.addEventListener('click', () => applyZoom(100));
+    bodyEl?.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          applyZoom(zoomPct + (e.deltaY < 0 ? 15 : -15));
+        }
+      },
+      { passive: false }
+    );
+  }
+
+  function buildMermaidThemeVars() {
+    const appTheme = document.documentElement.dataset.appTheme || '';
+    const isCobalt = appTheme === 'ubuntu-cobalt';
+    const isDark = document.documentElement.dataset.theme === 'dark' || isCobalt;
+    if (isDark) {
+      return {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif",
+        fontSize: '14px',
+        primaryColor: isCobalt ? '#0c3b66' : '#253047',
+        primaryTextColor: '#f1f5f9',
+        primaryBorderColor: isCobalt ? '#38bdf8' : '#8b7bff',
+        secondaryColor: isCobalt ? '#092c4d' : '#1e293b',
+        secondaryTextColor: '#e2e8f0',
+        secondaryBorderColor: isCobalt ? '#60a5fa' : '#64748b',
+        tertiaryColor: isCobalt ? '#072440' : '#1a2234',
+        tertiaryTextColor: '#e2e8f0',
+        tertiaryBorderColor: isCobalt ? '#1d6aa5' : '#475569',
+        lineColor: isCobalt ? '#7dd3fc' : '#a5b4fc',
+        textColor: '#f1f5f9',
+        mainBkg: isCobalt ? '#0c3b66' : '#253047',
+        nodeBorder: isCobalt ? '#38bdf8' : '#8b7bff',
+        clusterBkg: isCobalt ? '#05223d' : '#161e2e',
+        clusterBorder: isCobalt ? '#1d6aa5' : '#475569',
+        edgeLabelBackground: isCobalt ? '#002749' : '#171c29',
+        actorBkg: isCobalt ? '#0c3b66' : '#253047',
+        actorBorder: isCobalt ? '#38bdf8' : '#8b7bff',
+        actorTextColor: '#f1f5f9',
+        actorLineColor: isCobalt ? '#7dd3fc' : '#94a3b8',
+        signalColor: isCobalt ? '#7dd3fc' : '#c4b5fd',
+        signalTextColor: '#f1f5f9',
+        labelBoxBkgColor: isCobalt ? '#092c4d' : '#1e293b',
+        labelBoxBorderColor: isCobalt ? '#38bdf8' : '#8b7bff',
+        labelTextColor: '#f1f5f9',
+        noteBkgColor: isCobalt ? '#123e68' : '#2d2a4a',
+        noteTextColor: '#f8fafc',
+        noteBorderColor: isCobalt ? '#38bdf8' : '#a78bfa'
+      };
+    }
+    return {
+      darkMode: false,
+      background: 'transparent',
+      fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif",
+      fontSize: '14px',
+      primaryColor: '#eef2ff',
+      primaryTextColor: '#181c28',
+      primaryBorderColor: '#5b4ee6',
+      secondaryColor: '#f1f5f9',
+      secondaryTextColor: '#1e293b',
+      secondaryBorderColor: '#64748b',
+      tertiaryColor: '#f8fafc',
+      tertiaryTextColor: '#1e293b',
+      tertiaryBorderColor: '#94a3b8',
+      lineColor: '#334155',
+      textColor: '#181c28',
+      mainBkg: '#eef2ff',
+      nodeBorder: '#5b4ee6',
+      clusterBkg: '#f8fafc',
+      clusterBorder: '#94a3b8',
+      edgeLabelBackground: '#ffffff',
+      actorBkg: '#eef2ff',
+      actorBorder: '#5b4ee6',
+      actorTextColor: '#181c28',
+      actorLineColor: '#475569',
+      signalColor: '#334155',
+      signalTextColor: '#181c28',
+      labelBoxBkgColor: '#f1f5f9',
+      labelBoxBorderColor: '#5b4ee6',
+      labelTextColor: '#181c28',
+      noteBkgColor: '#fef9c3',
+      noteTextColor: '#1e293b',
+      noteBorderColor: '#ca8a04'
+    };
   }
 
   async function renderMermaidBlocks(container) {
@@ -105,12 +236,17 @@
       return;
     }
 
-    const isDark = document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.appTheme === 'ubuntu-cobalt';
     try {
       m.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: isDark ? 'dark' : 'default',
+        theme: 'base',
+        themeVariables: buildMermaidThemeVars(),
+        flowchart: { htmlLabels: false, useMaxWidth: true, curve: 'basis' },
+        sequence: { useMaxWidth: true },
+        gantt: { useMaxWidth: true },
+        er: { useMaxWidth: true },
+        class: { htmlLabels: false },
         fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif"
       });
     } catch {}
@@ -129,6 +265,19 @@
         const svg = typeof out === 'string' ? out : (out && out.svg) || '';
         if (!stage.isConnected) continue;
         stage.innerHTML = svg;
+        const svgEl = stage.querySelector('svg');
+        if (svgEl) {
+          svgEl.style.display = 'block';
+          svgEl.style.maxWidth = '100%';
+          svgEl.style.height = 'auto';
+          const vb = svgEl.getAttribute('viewBox');
+          if (vb && (!svgEl.getAttribute('width') || svgEl.getAttribute('width') === '100%')) {
+            const parts = vb.trim().split(/[\s,]+/).map(Number);
+            if (parts.length === 4 && parts[2] > 0) {
+              svgEl.style.minWidth = Math.min(Math.round(parts[2]), 520) + 'px';
+            }
+          }
+        }
         stage.classList.add('rendered');
         const wrap = stage.closest('.md-mermaid-wrap');
         const zoomBtn = wrap && wrap.querySelector('.md-mermaid-zoom');

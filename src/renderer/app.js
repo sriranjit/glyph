@@ -1491,7 +1491,7 @@
         continue;
       }
       if (f.path) {
-        const existing = S.tabs.find((t) => t.path === f.path);
+        const existing = S.tabs.find((t) => t.path === f.path || (t.sourceDatPath && t.sourceDatPath === f.path));
         if (existing) {
           S.activeId = existing.id;
           openedAny = true;
@@ -1500,11 +1500,12 @@
       }
 
       const ext = (f.name || '').split('.').pop().toLowerCase();
-      const type = Glyph.Syntax.detectTypeFromName(f.name);
+      const isTnef = Boolean(f.isTnef);
+      const type = isTnef ? 'text' : (f.forcedType || Glyph.Syntax.detectTypeFromName(f.name));
       const eol = detectEol(f.content);
       let content = normalizeLf(f.content || '');
 
-      if (type === 'text') {
+      if (type === 'text' && !isTnef) {
         if (ext === 'html' || ext === 'htm') {
           const doc = new DOMParser().parseFromString(content, 'text/html');
           Glyph.Markdown.sanitizeDom(doc.body);
@@ -1527,7 +1528,9 @@
       const tab = {
         id: genId(),
         name: f.name,
-        path: f.path || null,
+        // Keep path null for decoded winmail.dat so Ctrl+S prompts Save As (.html) instead of overwriting binary .dat!
+        path: isTnef ? null : (f.path || null),
+        sourceDatPath: isTnef ? (f.path || null) : null,
         type,
         content,
         saved: true,
@@ -1542,8 +1545,11 @@
       };
       S.tabs.push(tab);
       S.activeId = tab.id;
-      addRecentFile(tab.path, tab.name);
+      addRecentFile(f.path || tab.path, tab.name);
       Glyph.Storage.scheduleDraft(tab, S);
+      if (isTnef) {
+        Glyph.UI.toast(`Decoded ${f.name}${f.tnefSummary ? ` (${f.tnefSummary})` : ''}`, 'success');
+      }
       openedAny = true;
     }
 
@@ -4805,7 +4811,9 @@
       onStateChange: syncRichToolbarButtons,
       getMultiWordSelect: () => Boolean(S.multiWordSelect),
       onMultiSelectionChange: updateCursorPosOnly,
-      onReadOnlyBlocked: notifyReadOnlyBlocked
+      onReadOnlyBlocked: notifyReadOnlyBlocked,
+      onOpenPathInGlyph: (fp) => openFileByPath(fp),
+      onToast: (msg, kind) => Glyph.UI.toast(msg, kind)
     });
 
     Glyph.Tracker.init(els.trk, {

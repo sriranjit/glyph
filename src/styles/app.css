@@ -5612,8 +5612,20 @@ body.zen-mode .statusbar {
   margin: 14px 0;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-subtle);
+  background: var(--code-bg);
   overflow: hidden;
+}
+:root[data-theme="light"]:not([data-app-theme="ubuntu-cobalt"]) .md-mermaid-wrap {
+  background: var(--bg-editor);
+}
+:root[data-app-theme="ubuntu-cobalt"] .md-mermaid-wrap {
+  border-color: #0d3d6b;
+  background: #002240;
+}
+:root[data-app-theme="ubuntu-cobalt"] .md-mermaid-wrap .md-code-header {
+  background: #00315c;
+  color: #cbe2ff;
+  border-bottom-color: #0d3d6b;
 }
 .md-mermaid-actions {
   display: flex;
@@ -5621,16 +5633,23 @@ body.zen-mode .statusbar {
   gap: 5px;
 }
 .md-mermaid-stage {
-  padding: 16px;
+  padding: 18px 16px;
   overflow-x: auto;
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 70px;
+  min-height: 90px;
 }
 .md-mermaid-stage svg {
+  display: block;
+  margin: 0 auto;
   max-width: 100%;
   height: auto;
+  overflow: visible;
+}
+.md-mermaid-stage p {
+  margin: 0;
+  color: inherit;
 }
 .md-mermaid-loading {
   font-size: 12px;
@@ -5646,25 +5665,66 @@ body.zen-mode .statusbar {
   margin: 0;
   font-size: 12px;
 }
+.mermaid-zoom-backdrop {
+  padding-top: 4vh !important;
+  padding-bottom: 4vh !important;
+  align-items: center !important;
+}
 .mermaid-zoom-card {
-  width: min(940px, 94vw);
-  max-height: 90vh;
+  width: min(980px, 94vw) !important;
+  max-width: 94vw !important;
+  max-height: 90vh !important;
   display: flex;
   flex-direction: column;
 }
+.mermaid-zoom-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.mermaid-zoom-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.mermaid-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.mermaid-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .mermaid-zoom-body {
   flex: 1;
+  min-height: 320px;
   overflow: auto;
-  padding: 20px;
+  padding: 24px;
   display: flex;
-  justify-content: center;
-  align-items: flex-start;
   background: var(--bg-editor);
 }
-.mermaid-zoom-body svg {
+.mermaid-zoom-canvas {
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mermaid-zoom-canvas svg {
+  display: block;
   max-width: none;
-  min-width: 60%;
   height: auto;
+  overflow: visible;
 }
 
 /* Micro-Utilities Modals (Epoch, JWT, Prefix/Suffix, Filter Lines) */
@@ -6201,6 +6261,180 @@ body.zen-mode .statusbar {
   font-size: 11px;
   color: var(--fg-muted);
   margin-left: 10px;
+}
+
+/* Winmail.dat (TNEF) Rich Text Viewer Card, Document Links & Inline Images */
+.tnef-card {
+  margin: 0 0 18px 0;
+  padding: 13px 15px;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+  font-family: var(--font-ui);
+  user-select: text;
+}
+:root[data-app-theme="ubuntu-cobalt"] .tnef-card {
+  background: #002749;
+  border-color: #0e4a80;
+  color: #e8f1fb;
+}
+:root[data-app-theme="ubuntu-cobalt"] .tnef-meta-k,
+:root[data-app-theme="ubuntu-cobalt"] .tnef-att-title,
+:root[data-app-theme="ubuntu-cobalt"] .tnef-att-size {
+  color: #8ab8e6;
+}
+:root[data-app-theme="ubuntu-cobalt"] .tnef-att-chip {
+  background: #001b33;
+  border-color: #0e4a80;
+}
+:root[data-app-theme="ubuntu-cobalt"] .tnef-att-save {
+  background: #00315c;
+  border-color: #165e9e;
+  color: #e8f1fb;
+}
+.tnef-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tnef-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.tnef-subject {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  flex: 1;
+  min-width: 180px;
+}
+.tnef-summary-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.tnef-meta-grid {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+}
+.tnef-meta-row {
+  display: flex;
+  gap: 10px;
+  line-height: 1.4;
+}
+.tnef-meta-k {
+  width: 44px;
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.tnef-meta-v {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.tnef-att-section {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.tnef-att-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+  margin-bottom: 7px;
+}
+.tnef-att-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tnef-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  font-size: 12.5px;
+}
+.tnef-att-ext {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  letter-spacing: 0.03em;
+}
+.tnef-att-link {
+  color: var(--accent) !important;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tnef-att-link:hover {
+  opacity: 0.85;
+}
+.tnef-att-size {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.tnef-att-save {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.tnef-att-save:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tnef-body {
+  line-height: 1.62;
+}
+.tnef-body p {
+  margin: 0.38em 0;
+}
+.tnef-inline-img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  margin: 6px 0;
+}
+.tnef-extra-images {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 @media (prefers-reduced-motion: reduce) {
