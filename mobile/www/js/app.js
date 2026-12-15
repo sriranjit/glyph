@@ -29,6 +29,7 @@
   let activeNoteId = null;
   let activeTrackerId = null;
   let noteSearch = '';
+  let noteMdView = 'preview'; // 'preview' | 'source' (Markdown opens in Preview by default on mobile; no Split!)
   let todoFilter = 'all'; // all | active | done
   let showArchivedByTab = { notes: false, todo: false, tracker: false, stickies: false };
   let syncPushTimer = null;
@@ -82,14 +83,55 @@
     timer = setTimeout(() => el.remove(), typeof onUndo === 'function' ? Math.max(duration, 4200) : duration);
   }
 
-  /* ---------- Swipe-to-Delete (Right) & Swipe-to-Archive (Left) Engine ---------- */
+  function isMarkdownNote(note) {
+    return Boolean(note && (note.fileType === 'md' || /\.(md|markdown)$/i.test(note.title || '')));
+  }
+
+  function renderSanitizedMarkdown(mdText) {
+    const raw = String(mdText || '');
+    if (!raw.trim()) {
+      return '<p class="md-preview-empty">Empty Markdown document — tap <b>Source</b> to start writing.</p>';
+    }
+    let html = '';
+    try {
+      if (global.marked && typeof global.marked.parse === 'function') {
+        html = global.marked.parse(raw, { gfm: true, breaks: true });
+      } else {
+        html = `<pre>${esc(raw)}</pre>`;
+      }
+    } catch {
+      html = `<pre>${esc(raw)}</pre>`;
+    }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    tpl.content.querySelectorAll('script, iframe, object, embed, style, link, meta, form').forEach((n) => n.remove());
+    tpl.content.querySelectorAll('*').forEach((el) => {
+      for (const attr of [...el.attributes]) {
+        const name = attr.name.toLowerCase();
+        const val = String(attr.value || '').trim().toLowerCase();
+        if (name.startsWith('on') || ((name === 'href' || name === 'src') && /^javascript:/i.test(val))) {
+          el.removeAttribute(attr.name);
+        }
+      }
+      if (el.tagName === 'A') {
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+      if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+        el.removeAttribute('disabled');
+      }
+    });
+    return tpl.innerHTML;
+  }
+
+  /* ---------- Swipe-to-Archive (Right) & Swipe-to-Delete (Left) Engine ---------- */
   function wrapSwipeHtml(innerHtml, { kind, id, archived = false, extraClass = '' }) {
     const archLbl = archived ? 'Unarchive' : 'Archive';
     return `
       <div class="swipe-row${extraClass ? ' ' + extraClass : ''}${archived ? ' is-archived' : ''}" data-swipe-kind="${esc(kind)}" data-swipe-id="${esc(id)}">
         <div class="swipe-bg">
-          <div class="swipe-act swipe-act-del">${ICONS.trash}<span>Delete</span></div>
-          <div class="swipe-act swipe-act-arch"><span>${archLbl}</span>${ICONS.archive}</div>
+          <div class="swipe-act swipe-act-arch">${ICONS.archive}<span>${archLbl}</span></div>
+          <div class="swipe-act swipe-act-del"><span>Delete</span>${ICONS.trash}</div>
         </div>
         <div class="swipe-fg">${innerHtml}</div>
       </div>
@@ -199,13 +241,13 @@
         row.dataset.swipedAt = String(Date.now());
         const threshold = Math.min(92, Math.max(64, (row.offsetWidth || 320) * 0.27));
         if (dx >= threshold) {
-          // Swipe RIGHT -> Delete
+          // Swipe RIGHT -> Archive / Unarchive
           fg.style.transform = 'translateX(108%)';
-          setTimeout(() => deleteItemWithUndo(kind, id), 165);
-        } else if (dx <= -threshold) {
-          // Swipe LEFT -> Archive / Unarchive
-          fg.style.transform = 'translateX(-108%)';
           setTimeout(() => toggleArchiveItemWithUndo(kind, id), 165);
+        } else if (dx <= -threshold) {
+          // Swipe LEFT -> Delete
+          fg.style.transform = 'translateX(-108%)';
+          setTimeout(() => deleteItemWithUndo(kind, id), 165);
         } else {
           fg.style.transform = '';
           row.classList.remove('swiping-right', 'swiping-left');
@@ -375,6 +417,8 @@
         if (!note || !note.syncShareCode) return;
         const remoteContent = String((data && data.content) ?? '').replace(/\r\n/g, '\n');
         const remoteTitle = String((data && data.title) || '').trim();
+        const remoteIsMd = Boolean((data && data.fileType === 'md') || /\.(md|markdown)$/i.test(remoteTitle));
+        if (remoteIsMd && note.fileType !== 'md') note.fileType = 'md';
         const merged = GM.Merge.mergeText3Way(note.syncBaseContent, note.content, remoteContent);
         note.syncBaseContent = merged;
         if (remoteTitle && remoteTitle !== note.title) note.title = remoteTitle;
@@ -384,6 +428,7 @@
           persist();
           if (activeNoteId === note.id) {
             const ta = $('#note-editor-ta');
+            const pv = $('#note-md-preview');
             const titleEl = $('#note-editor-title');
             if (titleEl && document.activeElement !== titleEl) titleEl.value = note.title;
             if (ta) {
@@ -392,8 +437,12 @@
               ta.value = merged;
               try { ta.setSelectionRange(Math.min(s, merged.length), Math.min(s, merged.length)); } catch {}
               ta.scrollTop = sc;
-              updateNoteStats(merged);
             }
+            if (pv && isMarkdownNote(note) && noteMdView === 'preview') {
+              pv.innerHTML = renderSanitizedMarkdown(merged);
+              bindMarkdownPreviewCheckboxes(pv, note);
+            }
+            updateNoteStats(merged);
           }
         }
         if (merged !== remoteContent) {
@@ -427,10 +476,12 @@
       if (!item.syncShareCode) return;
       if (kind === 'file') {
         const text = String(item.content || '').replace(/\r\n/g, '\n');
+        const isMd = isMarkdownNote(item);
         const res = await syncClient.pushPayload(item.id, item.syncShareCode, {
           v: 1,
           kind: 'file',
-          title: item.title || 'Shared Note',
+          fileType: isMd ? 'md' : 'plain',
+          title: item.title || (isMd ? 'Shared Note.md' : 'Shared Note.txt'),
           content: text,
           updatedAt: Date.now()
         });
@@ -603,11 +654,15 @@
           .map((n) => {
             const snippet = String(n.content || '').replace(/\n\s*\n+/g, '\n').trim().slice(0, 140) || 'Empty note…';
             const lines = String(n.content || '').split('\n').length;
+            const isMd = isMarkdownNote(n);
             const inner = `
               <div class="item-card" data-open-note="${esc(n.id)}">
                 <div class="card-head">
                   <div class="card-title">${esc(n.title || 'Untitled Note')}</div>
-                  ${n.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
+                  <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+                    ${isMd ? '<span class="badge-md">MD</span>' : ''}
+                    ${n.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
+                  </div>
                 </div>
                 <div class="card-snippet">${esc(snippet)}</div>
                 <div class="card-meta">
@@ -622,14 +677,14 @@
       : `<div class="empty-state">
            <div class="empty-ico">${ICONS.notes}</div>
            <h3>${q ? 'No matching notes' : viewingArchived ? 'No archived notes' : 'No notes yet'}</h3>
-           <p>${q ? 'Try a different search keyword.' : viewingArchived ? 'Swipe left on any note to archive it here.' : 'Tap + to create a plain text note, or scan a Desktop Glyph QR code to live sync.'}</p>
+           <p>${q ? 'Try a different search keyword.' : viewingArchived ? 'Swipe right on any note to archive it here.' : 'Tap + to create a note or Markdown file, or scan a Desktop Glyph QR code to live sync.'}</p>
          </div>`;
 
     $('#main-surface').innerHTML = `
       <div class="search-bar">
         ${ICONS.search}
         <input type="search" id="notes-search-inp" placeholder="Search notes…" value="${esc(noteSearch)}">
-        <button type="button" class="btn btn-sm" id="btn-import-txt">Import .txt</button>
+        <button type="button" class="btn btn-sm" id="btn-import-txt">Import</button>
       </div>
       ${renderArchiveBarHtml('notes', archivedCount)}
       ${cardsHtml}
@@ -661,11 +716,13 @@
     el.textContent = `${lines} lines · ${words} words · ${str.length} chars`;
   }
 
-  function openNote(id) {
+  function openNote(id, initialMdMode = 'preview') {
     const note = state.notes.find((n) => n.id === id);
     if (!note) return;
     activeNoteId = id;
     activeTrackerId = null;
+    // Markdown notes ALWAYS open in Preview by default on mobile; user taps Source to edit!
+    noteMdView = isMarkdownNote(note) ? initialMdMode : 'source';
     noteHistory = { noteId: id, undo: [note.content || ''], redo: [] };
     updateChrome();
     renderNoteEditor(note);
@@ -676,7 +733,30 @@
     }
   }
 
+  function bindMarkdownPreviewCheckboxes(pvEl, note) {
+    if (!pvEl || !note) return;
+    const boxes = [...pvEl.querySelectorAll('input[type="checkbox"]')];
+    boxes.forEach((cb, cbIdx) => {
+      cb.addEventListener('change', () => {
+        let seen = 0;
+        const nextText = String(note.content || '').replace(/^(\s*[-*+]\s+\[)([ xX])(\])/gm, (m, pre, mark, post) => {
+          if (seen++ === cbIdx) return `${pre}${cb.checked ? 'x' : ' '}${post}`;
+          return m;
+        });
+        if (nextText !== note.content) {
+          note.content = nextText;
+          note.updatedAt = Date.now();
+          persist();
+          updateNoteStats(nextText);
+          if (note.syncShareCode) scheduleLivePush('file', note, 250);
+        }
+      });
+    });
+  }
+
   function renderNoteEditor(note) {
+    const isMd = isMarkdownNote(note);
+    const showingPreview = isMd && noteMdView === 'preview';
     const wrapClass = state.settings.wordWrap ? '' : ' no-wrap';
     $('#main-surface').innerHTML = `
       <div class="editor-meta-bar">
@@ -684,16 +764,28 @@
         <button type="button" class="sync-pill" id="btn-note-sync"></button>
       </div>
       <div class="editor-tools-bar">
+        ${isMd ? `
+        <div class="md-mode-seg" id="md-mode-seg">
+          <button type="button" data-mdv="preview" class="${showingPreview ? 'active' : ''}">Preview</button>
+          <button type="button" data-mdv="source" class="${!showingPreview ? 'active' : ''}">Source</button>
+        </div>
+        ` : ''}
+        <button type="button" class="editor-tool-btn" id="btn-ed-type" title="Switch between Plain Text & Markdown">${isMd ? 'MD' : 'TXT'}</button>
+        ${!showingPreview ? `
         <button type="button" class="editor-tool-btn" id="btn-ed-undo">Undo</button>
         <button type="button" class="editor-tool-btn" id="btn-ed-redo">Redo</button>
+        ` : ''}
         <button type="button" class="editor-tool-btn" id="btn-ed-copy">Copy</button>
-        <button type="button" class="editor-tool-btn" id="btn-ed-export">Export .txt</button>
+        <button type="button" class="editor-tool-btn" id="btn-ed-export">Export ${isMd ? '.md' : '.txt'}</button>
         <button type="button" class="editor-tool-btn" id="btn-ed-delete" style="color:var(--danger)">Delete</button>
       </div>
-      <textarea class="editor-textarea${wrapClass}" id="note-editor-ta" style="font-size:${Number(state.settings.fontSize) || 15}px" placeholder="Start typing…">${esc(note.content || '')}</textarea>
+      ${showingPreview
+        ? `<div class="md-preview-surface" id="note-md-preview" style="font-size:${Number(state.settings.fontSize) || 15}px">${renderSanitizedMarkdown(note.content || '')}</div>`
+        : `<textarea class="editor-textarea${wrapClass}" id="note-editor-ta" style="font-size:${Number(state.settings.fontSize) || 15}px" placeholder="${isMd ? 'Write Markdown…' : 'Start typing…'}">${esc(note.content || '')}</textarea>`
+      }
       <div class="editor-status-bar">
         <span id="note-editor-stats"></span>
-        <span>${note.syncShareCode ? 'AES-256-GCM Live Sync' : 'Saved locally'}</span>
+        <span>${note.syncShareCode ? 'AES-256-GCM Live Sync' : isMd ? (showingPreview ? 'Markdown Preview' : 'Markdown Source') : 'Saved locally'}</span>
       </div>
     `;
     updateEditorSyncPill(note);
@@ -701,16 +793,44 @@
 
     const titleInp = $('#note-editor-title');
     const ta = $('#note-editor-ta');
+    const pv = $('#note-md-preview');
+
+    if (pv) bindMarkdownPreviewCheckboxes(pv, note);
+
+    document.querySelectorAll('#md-mode-seg button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        noteMdView = btn.dataset.mdv === 'source' ? 'source' : 'preview';
+        renderNoteEditor(note);
+      });
+    });
+
+    $('#btn-ed-type').addEventListener('click', () => {
+      const nextMd = !isMarkdownNote(note);
+      note.fileType = nextMd ? 'md' : 'plain';
+      if (nextMd && /\.txt$/i.test(note.title || '')) {
+        note.title = note.title.replace(/\.txt$/i, '.md');
+      } else if (!nextMd && /\.(md|markdown)$/i.test(note.title || '')) {
+        note.title = note.title.replace(/\.(md|markdown)$/i, '.txt');
+      }
+      noteMdView = nextMd ? (String(note.content || '').trim() ? 'preview' : 'source') : 'source';
+      note.updatedAt = Date.now();
+      $('#top-title').textContent = note.title || 'Note';
+      persist();
+      if (note.syncShareCode) scheduleLivePush('file', note, 250);
+      renderNoteEditor(note);
+    });
 
     titleInp.addEventListener('input', () => {
       note.title = titleInp.value;
+      const nowMd = /\.(md|markdown)$/i.test(note.title || '');
+      if (nowMd && note.fileType !== 'md') note.fileType = 'md';
       note.updatedAt = Date.now();
       $('#top-title').textContent = note.title || 'Note';
       persist();
       if (note.syncShareCode) scheduleLivePush('file', note, 450);
     });
 
-    ta.addEventListener('input', () => {
+    ta?.addEventListener('input', () => {
       note.content = ta.value;
       note.updatedAt = Date.now();
       if (noteHistory.undo[noteHistory.undo.length - 1] !== ta.value) {
@@ -723,8 +843,8 @@
       if (note.syncShareCode) scheduleLivePush('file', note, 450);
     });
 
-    $('#btn-ed-undo').addEventListener('click', () => {
-      if (noteHistory.undo.length <= 1) return;
+    $('#btn-ed-undo')?.addEventListener('click', () => {
+      if (!ta || noteHistory.undo.length <= 1) return;
       const cur = noteHistory.undo.pop();
       noteHistory.redo.push(cur);
       const prev = noteHistory.undo[noteHistory.undo.length - 1];
@@ -736,8 +856,8 @@
       if (note.syncShareCode) scheduleLivePush('file', note, 300);
     });
 
-    $('#btn-ed-redo').addEventListener('click', () => {
-      if (!noteHistory.redo.length) return;
+    $('#btn-ed-redo')?.addEventListener('click', () => {
+      if (!ta || !noteHistory.redo.length) return;
       const next = noteHistory.redo.pop();
       noteHistory.undo.push(next);
       ta.value = next;
@@ -749,13 +869,15 @@
     });
 
     $('#btn-ed-copy').addEventListener('click', async () => {
-      await copyText(ta.value);
+      await copyText(note.content || '');
       toast('Note copied', 'success');
     });
 
     $('#btn-ed-export').addEventListener('click', () => {
-      const fname = (note.title || 'note').replace(/\.txt$/i, '') + '.txt';
-      downloadTextFile(fname, ta.value, 'text/plain');
+      const ext = isMarkdownNote(note) ? '.md' : '.txt';
+      const base = (note.title || 'note').replace(/\.(txt|md|markdown)$/i, '');
+      const fname = base + ext;
+      downloadTextFile(fname, note.content || '', isMarkdownNote(note) ? 'text/markdown' : 'text/plain');
       toast(`Exported ${fname}`, 'success');
     });
 
@@ -801,7 +923,7 @@
       : `<div class="empty-state">
            <div class="empty-ico">${ICONS.todo}</div>
            <h3>${viewingArchived ? 'No archived tasks' : todoFilter === 'done' ? 'No completed tasks yet' : 'All caught up!'}</h3>
-           <p>${viewingArchived ? 'Swipe left on any task to archive it here.' : 'Add quick daily tasks above and check them off on the go.'}</p>
+           <p>${viewingArchived ? 'Swipe right on any task to archive it here.' : 'Add quick daily tasks above and check them off on the go.'}</p>
          </div>`;
 
     $('#main-surface').innerHTML = `
@@ -917,7 +1039,7 @@
         <div class="empty-state">
           <div class="empty-ico">${ICONS.tracker}</div>
           <h3>${viewingArchived ? 'No Archived Trackers' : 'No Trackers Yet'}</h3>
-          <p>${viewingArchived ? 'Swipe left on any tracker to archive it here.' : 'Create a structured TODO Tracker or scan a QR code from Desktop Glyph to edit a Live Shared Tracker in real time.'}</p>
+          <p>${viewingArchived ? 'Swipe right on any tracker to archive it here.' : 'Create a structured TODO Tracker or scan a QR code from Desktop Glyph to edit a Live Shared Tracker in real time.'}</p>
           ${!viewingArchived ? `
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
             <button type="button" class="btn btn-primary" id="btn-trk-create-empty">+ New Tracker</button>
@@ -1192,7 +1314,7 @@
         <div class="empty-state">
           <div class="empty-ico">${ICONS.stickies}</div>
           <h3>${viewingArchived ? 'No Archived Stickies' : 'No Sticky Notes Yet'}</h3>
-          <p>${viewingArchived ? 'Swipe left on any sticky note to archive it here.' : 'Tap + to jot down quick reminders, snippets, or phone numbers.'}</p>
+          <p>${viewingArchived ? 'Swipe right on any sticky note to archive it here.' : 'Tap + to jot down quick reminders, snippets, or phone numbers.'}</p>
         </div>
       `
       : `<div class="sticky-grid">${list
@@ -1378,8 +1500,16 @@
           btn.textContent = 'Encrypting & creating room…';
           fb.textContent = '';
 
+          const isMd = isFile && isMarkdownNote(item);
           const payload = isFile
-            ? { v: 1, kind: 'file', title: item.title || 'Shared Note', content: String(item.content || '').replace(/\r\n/g, '\n'), updatedAt: Date.now() }
+            ? {
+                v: 1,
+                kind: 'file',
+                fileType: isMd ? 'md' : 'plain',
+                title: item.title || (isMd ? 'Shared Note.md' : 'Shared Note.txt'),
+                content: String(item.content || '').replace(/\r\n/g, '\n'),
+                updatedAt: Date.now()
+              }
             : item.data;
 
           const res = await syncClient.createRoom({
@@ -1433,9 +1563,12 @@
     const isFile = res.kind === 'file' || (res.data && res.data.kind === 'file');
     if (isFile) {
       const content = String((res.data && res.data.content) ?? '').replace(/\r\n/g, '\n');
+      const rawTitle = String((res.data && res.data.title) || '').trim();
+      const isMd = Boolean((res.data && res.data.fileType === 'md') || /\.(md|markdown)$/i.test(rawTitle));
       const note = {
         id: GM.Storage.genId('note'),
-        title: String((res.data && res.data.title) || 'Shared Note.txt').trim() || 'Shared Note.txt',
+        title: rawTitle || (isMd ? 'Shared Note.md' : 'Shared Note.txt'),
+        fileType: isMd ? 'md' : 'plain',
         content,
         updatedAt: Date.now(),
         syncShareCode: res.shareCode,
@@ -1446,9 +1579,9 @@
       persist();
       closeSheet();
       activeTab = 'notes';
-      openNote(note.id);
-      toast('Joined Live Shared Note!', 'success');
-      return { ok: true, kind: 'file', item: note };
+      openNote(note.id, 'preview');
+      toast(isMd ? 'Joined Live Markdown Note!' : 'Joined Live Shared Note!', 'success');
+      return { ok: true, kind: 'file', fileType: note.fileType, item: note };
     }
 
     const trk = {
@@ -1626,14 +1759,12 @@
 
         <div style="margin-top:12px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div>
-              <div class="setting-name">Glyph Mobile v${esc(GM.Updater.APP_VERSION)}</div>
-              <div class="setting-sub">Updates via GitHub Releases (sriranjit/glyph)</div>
-            </div>
+            <div class="setting-name">Glyph Mobile v${esc(GM.Updater.APP_VERSION)}${GM.Updater.APP_PATCH ? ` (Patch ${GM.Updater.APP_PATCH})` : ''}</div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-check-updates">Check for Updates</button>
           </div>
           <div id="upd-result-area"></div>
         </div>
+        <div class="settings-credit">Created by Sri Ranjit M &copy; 2026</div>
       `,
       onBind(body) {
         body.querySelectorAll('#set-theme-seg button').forEach((btn) => {
@@ -1690,12 +1821,15 @@
             return;
           }
           if (!res.hasUpdate) {
-            updArea.innerHTML = `<div class="update-card" style="color:var(--live);font-size:13px;font-weight:600">✓ You're up to date (v${esc(res.currentVersion)})</div>`;
+            updArea.innerHTML = `<div class="update-card" style="color:var(--live);font-size:13px;font-weight:600">✓ You're up to date (v${esc(res.currentVersion)}${res.currentPatch ? ` · Patch ${res.currentPatch}` : ''})</div>`;
             return;
           }
+          const updHeading = res.isPatch
+            ? `Patch Update Available: v${esc(res.latestVersion)} (Patch ${res.patchNumber})`
+            : `Update Available: v${esc(res.latestVersion)}`;
           updArea.innerHTML = `
             <div class="update-card">
-              <div style="font-weight:700;color:var(--accent);font-size:14px">Update Available: v${esc(res.latestVersion)}</div>
+              <div style="font-weight:700;color:var(--accent);font-size:14px">${updHeading}</div>
               <div style="font-size:12px;color:var(--fg-muted);margin-top:2px">
                 ${res.apkAsset ? `${esc(res.apkAsset.name)} (${esc(GM.Updater.formatBytes(res.apkAsset.size))})` : 'APK release asset pending'}
               </div>
@@ -1740,7 +1874,7 @@
   function triggerImportFile(mode) {
     importMode = mode;
     const inp = $('#hidden-file-input');
-    inp.accept = mode === 'json' ? '.json,application/json' : '.txt,text/plain';
+    inp.accept = mode === 'json' ? '.json,application/json' : '.txt,.md,.markdown,text/plain,text/markdown';
     inp.value = '';
     inp.click();
   }
@@ -1840,9 +1974,12 @@
             toast((err && err.message) || 'Invalid backup file', 'error');
           }
         } else {
+          const fname = file.name || 'Imported.txt';
+          const isMd = /\.(md|markdown)$/i.test(fname);
           const note = {
             id: GM.Storage.genId('note'),
-            title: file.name || 'Imported.txt',
+            title: fname,
+            fileType: isMd ? 'md' : 'plain',
             content: text.replace(/\r\n/g, '\n'),
             updatedAt: Date.now(),
             syncShareCode: null,
@@ -1851,7 +1988,7 @@
           };
           state.notes.unshift(note);
           persist();
-          openNote(note.id);
+          openNote(note.id, 'preview');
           toast(`Imported ${note.title}`, 'success');
         }
       };

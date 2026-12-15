@@ -8,6 +8,7 @@
   const GM = (global.GlyphMobile = global.GlyphMobile || {});
 
   const APP_VERSION = '1.0.8';
+  const APP_PATCH = 2;
   const REPO_OWNER = 'sriranjit';
   const REPO_NAME = 'glyph';
   const DEFAULT_API_BASE = 'https://api.github.com';
@@ -42,13 +43,14 @@
   async function checkForUpdates(opts = {}) {
     const apiBase = String(opts.apiBase || global.__GLYPH_MOBILE_UPDATE_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
     const currentVersion = String(opts.currentVersion || APP_VERSION);
+    const currentPatch = typeof opts.currentPatch === 'number' ? opts.currentPatch : APP_PATCH;
     const url = `${apiBase}/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
     try {
       const res = await fetch(url, {
         headers: { Accept: 'application/vnd.github+json' }
       });
       if (!res.ok) {
-        return { ok: false, currentVersion, error: `GitHub returned HTTP ${res.status}` };
+        return { ok: false, currentVersion, currentPatch, error: `GitHub returned HTTP ${res.status}` };
       }
       const rel = await res.json();
       const latestVersion = String(rel.tag_name || rel.name || '').replace(/^v/i, '').trim();
@@ -58,14 +60,43 @@
         assets.find((a) => /\.apk$/i.test(a.name || '')) ||
         null;
 
-      const hasUpdate = latestVersion ? compareVersions(latestVersion, currentVersion) > 0 : false;
+      const cmp = latestVersion ? compareVersions(latestVersion, currentVersion) : 0;
+      let hasUpdate = cmp > 0;
+      let isPatch = false;
+      let patchNumber = 0;
+      let releaseNotes = String(rel.body || '').trim();
+
+      // Same-version Patch Update detection via patch-manifest.json
+      if (cmp === 0 && apkAsset) {
+        const manifestAsset = assets.find((a) => a && a.name === 'patch-manifest.json');
+        if (manifestAsset && manifestAsset.browser_download_url) {
+          try {
+            const mRes = await fetch(manifestAsset.browser_download_url);
+            if (mRes.ok) {
+              const mJson = await mRes.json();
+              const targetVer = String((mJson && mJson.version) || latestVersion).replace(/^v/i, '').trim();
+              const remoteMobilePatch = Number(mJson && (mJson.mobilePatch !== undefined ? mJson.mobilePatch : mJson.patch)) || 0;
+              if (targetVer === currentVersion && remoteMobilePatch > currentPatch) {
+                hasUpdate = true;
+                isPatch = true;
+                patchNumber = remoteMobilePatch;
+                if (mJson && mJson.notes) releaseNotes = String(mJson.notes).trim();
+              }
+            }
+          } catch {}
+        }
+      }
+
       return {
         ok: true,
         currentVersion,
+        currentPatch,
         latestVersion: latestVersion || currentVersion,
         hasUpdate,
+        isPatch,
+        patchNumber,
         releaseName: rel.name || `Glyph v${latestVersion}`,
-        releaseNotes: String(rel.body || '').trim(),
+        releaseNotes,
         releaseUrl: rel.html_url || `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`,
         apkAsset: apkAsset
           ? {
@@ -79,6 +110,7 @@
       return {
         ok: false,
         currentVersion,
+        currentPatch,
         error: (err && err.message) || 'Could not reach GitHub Releases — check internet connection.'
       };
     }
@@ -134,6 +166,7 @@
 
   GM.Updater = {
     APP_VERSION,
+    APP_PATCH,
     compareVersions,
     formatBytes,
     checkForUpdates,

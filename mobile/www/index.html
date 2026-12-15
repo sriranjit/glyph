@@ -60,12 +60,13 @@
   <!-- Toast Stack -->
   <div id="toast-root" class="toast-root"></div>
 
-  <!-- Hidden file input for Import .txt / Backup JSON -->
-  <input type="file" id="hidden-file-input" class="hide" accept=".txt,.json,text/plain,application/json">
+  <!-- Hidden file input for Import .txt/.md / Backup JSON -->
+  <input type="file" id="hidden-file-input" class="hide" accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json">
 
-  <!-- Vendored Offline QR Encoder & Decoder -->
+  <!-- Vendored Offline QR & Markdown Libraries -->
   <script src="vendor/qrcode.js"></script>
   <script src="vendor/jsqr.js"></script>
+  <script src="vendor/marked.min.js"></script>
   <!-- Mobile App Modules -->
   <script src="js/storage.js"></script>
   <script src="js/merge.js"></script>

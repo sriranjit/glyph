@@ -24,11 +24,13 @@ const ROOT = path.resolve(__dirname, '..');
 const PKG = require(path.join(ROOT, 'package.json'));
 
 function parseArgs(argv) {
-  const out = { patch: 1, notes: '', requiresFullInstaller: false, outDir: path.join(ROOT, 'dist') };
+  const out = { patch: 1, mobilePatch: null, notes: '', requiresFullInstaller: false, outDir: path.join(ROOT, 'dist') };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if ((a === '--patch' || a === '-p') && argv[i + 1]) {
       out.patch = Math.max(1, parseInt(argv[++i], 10) || 1);
+    } else if (a === '--mobile-patch' && argv[i + 1]) {
+      out.mobilePatch = Math.max(0, parseInt(argv[++i], 10) || 0);
     } else if ((a === '--notes' || a === '-n') && argv[i + 1]) {
       out.notes = argv[++i];
     } else if (a === '--full-installer') {
@@ -87,6 +89,7 @@ function main() {
   const manifest = {
     version,
     patch: args.patch,
+    ...(args.mobilePatch !== null ? { mobilePatch: args.mobilePatch } : {}),
     releasedAt: bundle.releasedAt,
     notes: bundle.notes,
     requiresFullInstaller: Boolean(args.requiresFullInstaller),

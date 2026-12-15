@@ -1485,10 +1485,11 @@
   }
 
   function openShareModal({ tab, modeKind = 'tracker', firebaseDbUrl = '', defaultDbUrl = '', rulesJson = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
-    const isFile = modeKind === 'file' || (tab && tab.type === 'plain');
-    const itemWord = isFile ? 'Note' : 'Tracker';
-    const itemWordLower = isFile ? 'plain text note' : 'tracker';
-    const canShare = Boolean(tab && (tab.type === 'tracker' || tab.type === 'plain'));
+    const isMd = Boolean(tab && tab.type === 'md');
+    const isFile = modeKind === 'file' || Boolean(tab && (tab.type === 'plain' || tab.type === 'md'));
+    const itemWord = isMd ? 'Markdown File' : isFile ? 'Note' : 'Tracker';
+    const itemWordLower = isMd ? 'Markdown file' : isFile ? 'plain text note' : 'tracker';
+    const canShare = Boolean(tab && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md'));
     const isShared = Boolean(canShare && tab.syncShareCode);
     const hasCustomUrl = Boolean(firebaseDbUrl && firebaseDbUrl.trim() && firebaseDbUrl.trim() !== defaultDbUrl);
     let activePane = !canShare || initialMode === 'join' ? 'join' : 'share';
@@ -1528,8 +1529,8 @@
 
     Glyph.UI.openModal({
       title: canShare
-        ? (isFile ? 'Live Sync — Plain Text Note' : 'Shared Tracker — Real-Time Auto-Sync')
-        : 'Live Sync — Join Shared Note or Tracker',
+        ? (isMd ? 'Live Sync — Markdown File' : isFile ? 'Live Sync — Plain Text Note' : 'Shared Tracker — Real-Time Auto-Sync')
+        : 'Live Sync — Join Shared File or Tracker',
       cardClass: 'sync-modal-card',
       bodyHtml: `
         ${canShare ? `
@@ -1612,7 +1613,7 @@
 
         <div id="sync-pane-join" class="${activePane === 'join' || !canShare ? '' : 'hide'}">
           <div class="sync-intro-box">
-            Paste any <b>GLYPH1:…</b> Share Code from Desktop or Mobile to open a live synced <b>Plain Text Note</b> or <b>TODO Tracker</b>. Zero setup needed!
+            Paste any <b>GLYPH1:…</b> Share Code from Desktop or Mobile to open a live synced <b>Plain Text</b>, <b>Markdown</b>, or <b>TODO Tracker</b>. Zero setup needed!
           </div>
           <div class="trk-modal-field">
             <label>Share Code</label>
