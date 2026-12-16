@@ -232,10 +232,11 @@
         <div id="html-pv" class="html-pv hide">
           <div class="html-pv-bar">
             <span class="html-pv-title" id="html-pv-title">HTML Preview</span>
+            <span class="html-pv-err hide" id="html-pv-err" title="Script runtime error in preview"></span>
             <span class="tb-spacer"></span>
             <button type="button" class="html-pv-btn" id="btn-html-refresh" title="Reload HTML Preview">Reload</button>
           </div>
-          <iframe id="html-pv-frame" class="html-pv-frame" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer" title="HTML Preview"></iframe>
+          <iframe id="html-pv-frame" class="html-pv-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="HTML Preview"></iframe>
         </div>
 
         <!-- Side-by-Side Second Tab Split Editor Pane -->

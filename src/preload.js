@@ -125,6 +125,11 @@ contextBridge.exposeInMainWorld('api', {
     }
   },
 
+  // HTML Live Preview local relative asset inliner (strictly confined to document folder)
+  htmlPreview: {
+    inlineLocalAssets: (opts) => ipcRenderer.invoke('html:inlineLocalAssets', opts)
+  },
+
   // Crash-safe session persistence
   session: {
     load: () => ipcRenderer.invoke('session:load'),

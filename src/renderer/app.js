@@ -68,7 +68,9 @@
   let mdRenderRaf = 0;
   let mdRenderTimer = 0;
   let htmlRenderTimer = 0;
+  let htmlRenderSeq = 0;
   let lastHtmlRenderKey = '';
+  let lastHtmlBlobUrl = '';
   let findRecomputeTimer = 0;
   let statsTimer = 0;
   let outlineTimer = 0;
@@ -169,6 +171,7 @@
       pv: $('#pv'),
       htmlPv: $('#html-pv'),
       htmlPvTitle: $('#html-pv-title'),
+      htmlPvErr: $('#html-pv-err'),
       htmlPvFrame: $('#html-pv-frame'),
       btnHtmlRefresh: $('#btn-html-refresh'),
       splitPane: $('#split-pane'),
@@ -1197,10 +1200,11 @@
     if (S.splitTabId && !splitTab) S.splitTabId = null;
 
     const hideEditor = previewable && view === 'preview';
-    const showMdPreview = md && view !== 'source' && !splitTab;
-    const showHtmlPreview = html && view !== 'source' && !splitTab;
+    const showMdPreview = md && (view === 'preview' || (view === 'split' && !splitTab));
+    const showHtmlPreview = html && (view === 'preview' || (view === 'split' && !splitTab));
     const showPreviewSplit = (showMdPreview || showHtmlPreview) && view === 'split';
-    const showSideSplit = Boolean(splitTab) && !hideEditor;
+    const showSideSplit = Boolean(splitTab) && !hideEditor && !showPreviewSplit;
+    const htmlWasHidden = els.htmlPv ? els.htmlPv.classList.contains('hide') : false;
 
     els.editorPane.classList.toggle('hide', hideEditor);
     els.splitHandle.classList.toggle('hide', !(showPreviewSplit || showSideSplit));
@@ -1253,7 +1257,7 @@
     if (md && showMdPreview) {
       Glyph.Markdown.renderToElement(t.content, els.pv);
     } else if (html && showHtmlPreview) {
-      renderHtmlPreview(t.content, t.id, false);
+      renderHtmlPreview(t.content, t.id, htmlWasHidden);
     }
     requestAnimationFrame(syncResponsiveToolbar);
   }
@@ -1822,33 +1826,147 @@
     }
   }
 
+  const HTML_PREVIEW_SHIM =
+    '<script>(function(){' +
+    'var mk=function(){var m=Object.create(null);return{' +
+    'getItem:function(k){return Object.prototype.hasOwnProperty.call(m,String(k))?m[String(k)]:null},' +
+    'setItem:function(k,v){m[String(k)]=String(v)},' +
+    'removeItem:function(k){delete m[String(k)]},' +
+    'clear:function(){m=Object.create(null)},' +
+    'key:function(i){return Object.keys(m)[i]||null},' +
+    'get length(){return Object.keys(m).length}}};' +
+    'try{void window.localStorage}catch(_){try{Object.defineProperty(window,"localStorage",{value:mk(),configurable:true})}catch(__){}}' +
+    'try{void window.sessionStorage}catch(_){try{Object.defineProperty(window,"sessionStorage",{value:mk(),configurable:true})}catch(__){}}' +
+    'try{void document.cookie}catch(_){var ck="";try{Object.defineProperty(document,"cookie",{get:function(){return ck},set:function(v){ck=String(v||"")},configurable:true})}catch(__){}}' +
+    'document.addEventListener("click",function(e){' +
+    'var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;' +
+    'var h=(a.getAttribute("href")||"").trim();' +
+    'if(/^https?:\\/\\//i.test(h)||/^mailto:/i.test(h)){e.preventDefault();window.open(h,"_blank","noopener");}' +
+    '},true);' +
+    'var report=function(msg){try{window.parent.postMessage({__glyphHtmlPreviewErr:String(msg||"Script error")},"*")}catch(_){}};' +
+    'window.addEventListener("error",function(e){report(e&&(e.message||(e.error&&e.error.message))||"Script error")});' +
+    'window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;report((r&&r.message)||String(r||"Unhandled error"))});' +
+    '})();</script>';
+
+  function decodeHtmlEntities(str) {
+    if (!str || !/&[#a-z0-9]+;/i.test(str)) return str;
+    const ta = document.createElement('textarea');
+    ta.innerHTML = str;
+    return ta.value;
+  }
+
+  function makeExternalStylesNonBlocking(htmlStr) {
+    // Prevent slow/offline/firewalled CDN <link rel="stylesheet" href="https://..."> from
+    // blocking first paint (blank white screen) and blocking inline <script> execution!
+    return String(htmlStr || '').replace(/<link\b([^>]*?)>/gi, (match, attrs) => {
+      if (!/\brel\s*=\s*["']?stylesheet\b/i.test(attrs)) return match;
+      if (!/\bhref\s*=\s*(?:"(?:https?:)?\/\/[^"]+"|'(?:https?:)?\/\/[^']+'|(?:https?:)?\/\/[^\s>]+)/i.test(attrs)) {
+        return match;
+      }
+      if (/\b(?:media|onload)\s*=/i.test(attrs)) return match;
+      const selfClose = /\/\s*>$/.test(match);
+      const cleanAttrs = attrs.replace(/\/\s*$/, '').trimEnd();
+      return `<link${cleanAttrs} media="print" onload="this.media='all'"${selfClose ? ' />' : '>'}`;
+    });
+  }
+
+  function injectHtmlPreviewShim(htmlStr) {
+    const raw = makeExternalStylesNonBlocking(htmlStr);
+    if (/<head(?:\s[^>]*)?>/i.test(raw)) {
+      return raw.replace(/<head(?:\s[^>]*)?>/i, (m) => m + HTML_PREVIEW_SHIM);
+    }
+    if (/<html(?:\s[^>]*)?>/i.test(raw)) {
+      return raw.replace(/<html(?:\s[^>]*)?>/i, (m) => m + '<head>' + HTML_PREVIEW_SHIM + '</head>');
+    }
+    if (/^\s*<!doctype\b[^>]*>/i.test(raw)) {
+      return raw.replace(/^\s*<!doctype\b[^>]*>/i, (m) => m + HTML_PREVIEW_SHIM);
+    }
+    return HTML_PREVIEW_SHIM + raw;
+  }
+
+  function clearHtmlPreviewError() {
+    if (!els.htmlPvErr) return;
+    els.htmlPvErr.textContent = '';
+    els.htmlPvErr.title = '';
+    els.htmlPvErr.classList.add('hide');
+  }
+
+  function mountHtmlPreviewDoc(htmlStr) {
+    if (!els.htmlPvFrame || !els.htmlPvFrame.parentNode) return;
+    const prevUrl = lastHtmlBlobUrl;
+    const blob = new Blob([String(htmlStr || '')], { type: 'text/html;charset=utf-8' });
+    const nextUrl = URL.createObjectURL(blob);
+    lastHtmlBlobUrl = nextUrl;
+
+    const nextFrame = document.createElement('iframe');
+    nextFrame.id = 'html-pv-frame';
+    nextFrame.className = 'html-pv-frame';
+    nextFrame.setAttribute(
+      'sandbox',
+      'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox'
+    );
+    nextFrame.setAttribute('referrerpolicy', 'no-referrer');
+    nextFrame.title = 'HTML Preview';
+    nextFrame.src = nextUrl;
+
+    els.htmlPvFrame.replaceWith(nextFrame);
+    els.htmlPvFrame = nextFrame;
+
+    if (prevUrl) {
+      setTimeout(() => {
+        try { URL.revokeObjectURL(prevUrl); } catch {}
+      }, 2000);
+    }
+  }
+
   function renderHtmlPreview(content, tabId = S.activeId, force = false) {
     if (!els.htmlPvFrame) return;
     const raw = String(content || '');
     const trimmed = raw.trim();
+    const tab = S.tabs.find((x) => x.id === tabId) || curTab();
+    const filePath = tab && tab.path ? tab.path : '';
     const themeTag = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-    const renderKey = `${tabId || ''}::${trimmed ? 'doc' : themeTag}::${raw}`;
+    const renderKey = `${tabId || ''}::${filePath}::${trimmed ? 'doc' : themeTag}::${raw}`;
     if (!force && renderKey === lastHtmlRenderKey) return;
     lastHtmlRenderKey = renderKey;
+    const seq = ++htmlRenderSeq;
+    clearHtmlPreviewError();
 
     if (!trimmed) {
       if (els.htmlPvTitle) els.htmlPvTitle.textContent = 'HTML Preview';
       const isDark = themeTag !== 'light';
-      els.htmlPvFrame.srcdoc =
+      mountHtmlPreviewDoc(
         `<!DOCTYPE html><html><head><meta charset="utf-8"><style>` +
         `html,body{height:100%;margin:0;display:flex;align-items:center;justify-content:center;` +
         `font-family:system-ui,-apple-system,sans-serif;background:${isDark ? '#14171f' : '#ffffff'};` +
         `color:${isDark ? '#8b95a7' : '#64748b'};font-size:14px;}` +
-        `</style></head><body>Write HTML on the left to see a live preview here.</body></html>`;
+        `</style></head><body>Write HTML in Source or Split mode to see a live preview here.</body></html>`
+      );
       return;
     }
 
     const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     if (els.htmlPvTitle) {
-      const cleanTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+      const cleanTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, ' ').trim() : '';
       els.htmlPvTitle.textContent = cleanTitle ? `HTML Preview — ${cleanTitle}` : 'HTML Preview';
     }
-    els.htmlPvFrame.srcdoc = raw;
+
+    const applyDoc = (finalHtml) => {
+      if (seq !== htmlRenderSeq || !els.htmlPvFrame) return;
+      mountHtmlPreviewDoc(injectHtmlPreviewShim(finalHtml));
+    };
+
+    const mayHaveLocalRefs =
+      Boolean(filePath) &&
+      /<(?:link|script|img)\b[^>]*\b(?:href|src)\s*=\s*["']?(?!(?:https?:|data:|blob:|\/\/|#))/i.test(raw);
+    if (mayHaveLocalRefs && global.api && global.api.htmlPreview && typeof global.api.htmlPreview.inlineLocalAssets === 'function') {
+      global.api.htmlPreview
+        .inlineLocalAssets({ html: raw, filePath })
+        .then((res) => applyDoc(res && typeof res.html === 'string' ? res.html : raw))
+        .catch(() => applyDoc(raw));
+    } else {
+      applyDoc(raw);
+    }
   }
 
   function scheduleHtmlPreview(content) {
@@ -2026,6 +2144,9 @@
 
     tab.path = res.path;
     tab.name = res.name;
+    if (tab.type === 'plain' && /\.html?$/i.test(tab.name || '')) {
+      tab.type = 'html';
+    }
     tab.mtime = res.mtime || Date.now();
     tab.saved = true;
     tab.fileMissing = false;
@@ -2057,6 +2178,21 @@
       if (f.path) {
         const existing = S.tabs.find((t) => t.path === f.path || (t.sourceDatPath && t.sourceDatPath === f.path));
         if (existing) {
+          const extEx = (f.name || '').split('.').pop().toLowerCase();
+          const rawEx = normalizeLf(f.content || '');
+          const isWebHtmlEx =
+            (extEx === 'html' || extEx === 'htm') &&
+            existing.type === 'text' &&
+            existing.saved &&
+            !/<meta\s+name=["']glyph-rich-text["']/i.test(rawEx) &&
+            !/class=["'][^"']*\b(?:rt-todo|rt-poll|beta-wrap)\b/i.test(rawEx) &&
+            /<(?:style|script|link|canvas|nav|header|main|footer|section)\b/i.test(rawEx);
+          if (isWebHtmlEx) {
+            existing.type = 'html';
+            existing.content = rawEx;
+            existing.view = null;
+            Glyph.Storage.scheduleDraft(existing, S);
+          }
           S.activeId = existing.id;
           openedAny = true;
           continue;
@@ -2070,8 +2206,7 @@
       if (!isTnef && !f.forcedType && (ext === 'html' || ext === 'htm')) {
         const isGlyphRichDoc =
           /<meta\s+name=["']glyph-rich-text["']/i.test(rawContent) ||
-          (/^<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>[^<]*<\/title><\/head><body>/i.test(rawContent) &&
-            !/<(style|script|link|canvas|iframe|form|nav|header|main|footer)\b/i.test(rawContent));
+          /class=["'][^"']*\b(?:rt-todo|rt-poll|beta-wrap)\b/i.test(rawContent);
         type = isGlyphRichDoc ? 'text' : 'html';
       }
       const eol = detectEol(f.content);
@@ -2240,6 +2375,16 @@
       if (newType === 'md' && hasRichTags) {
         t.content = Glyph.Markdown.htmlToMarkdown(t.content);
         Glyph.UI.toast('Converted rich formatting to Markdown', 'info');
+      } else if (newType === 'html') {
+        const plainTxt = normalizeLf(els.rt.innerText || '');
+        const looksLikeRawHtmlCode = /<(?:!doctype|html|head|body|div|p|h[1-6]|section|article|main|header|footer|nav|style|script|table|form|ul|ol|span|a|img)\b/i.test(plainTxt);
+        if (looksLikeRawHtmlCode || !hasRichTags) {
+          t.content = plainTxt;
+        } else {
+          const rawRichHtml = String(els.rt.innerHTML || t.content || '').trim();
+          t.content = Glyph.Syntax && Glyph.Syntax.formatXmlHtml ? Glyph.Syntax.formatXmlHtml(rawRichHtml) : rawRichHtml;
+          Glyph.UI.toast('Switched to HTML source & live preview', 'info');
+        }
       } else {
         if (hasRichTags) {
           const ok = await Glyph.UI.confirmModal({
@@ -4279,6 +4424,9 @@
   function setMdView(v) {
     const t = curTab();
     if (!t) return;
+    if (v !== 'source' && S.splitTabId) {
+      S.splitTabId = null;
+    }
     if (t.type === 'html') S.htmlView = v;
     else S.view = v;
     t.view = v;
@@ -4879,6 +5027,16 @@
     els.btnHtmlRefresh?.addEventListener('click', () => {
       const t = curTab();
       if (t && t.type === 'html') renderHtmlPreview(t.content, t.id, true);
+    });
+    global.addEventListener('message', (e) => {
+      if (!els.htmlPvFrame || e.source !== els.htmlPvFrame.contentWindow) return;
+      const d = e.data;
+      if (d && typeof d === 'object' && d.__glyphHtmlPreviewErr && els.htmlPvErr) {
+        const msg = String(d.__glyphHtmlPreviewErr).slice(0, 180);
+        els.htmlPvErr.textContent = `JS Error: ${msg}`;
+        els.htmlPvErr.title = msg;
+        els.htmlPvErr.classList.remove('hide');
+      }
     });
     if (els.segCsv) {
       els.segCsv.querySelectorAll('button').forEach((btn) => {
@@ -5722,35 +5880,48 @@
         els.colorBar.style.background = S.color;
       }
       if (Array.isArray(tabs) && tabs.length) {
-        S.tabs = tabs.map((t, i) => ({
-          id: t.id || genId(),
-          name: t.name || `Untitled-${i + 1}`,
-          path: t.path || null,
-          type: Glyph.Syntax.LANGUAGES[t.type] ? t.type : 'plain',
-          content:
-            t.type === 'text' && t.diskLoaded && !/\.html?$/i.test(t.path || '')
-              ? Glyph.RichEditor.plainTextToHtml(t.content || '')
-              : t.type === 'text' && t.diskLoaded && /\.html?$/i.test(t.path || '')
-                ? (() => {
-                    const doc = new DOMParser().parseFromString(t.content || '', 'text/html');
-                    Glyph.Markdown.sanitizeDom(doc.body);
-                    return doc.body.innerHTML;
-                  })()
-                : t.content || '',
-          saved: Boolean(t.saved),
-          pinned: Boolean(t.pinned),
-          readOnly: Boolean(t.readOnly),
-          eol: t.eol || 'LF',
-          mtime: t.mtime || null,
-          view: t.view || null,
-          scrollTop: t.scrollTop || 0,
-          selStart: t.selStart || 0,
-          selEnd: t.selEnd || 0,
-          syncShareCode: t.syncShareCode || null,
-          syncKind: t.syncKind || null,
-          externallyModified: Boolean(t.externallyModified),
-          fileMissing: Boolean(t.fileMissing)
-        }));
+        S.tabs = tabs.map((t, i) => {
+          const rawDiskHtml = t.type === 'text' && t.diskLoaded && /\.html?$/i.test(t.path || '') ? String(t.content || '') : '';
+          const upgradeLegacyHtml =
+            Boolean(rawDiskHtml) &&
+            !/<meta\s+name=["']glyph-rich-text["']/i.test(rawDiskHtml) &&
+            !/class=["'][^"']*\b(?:rt-todo|rt-poll|beta-wrap)\b/i.test(rawDiskHtml) &&
+            /<(?:style|script|link|canvas|nav|header|main|footer|section)\b/i.test(rawDiskHtml);
+          const resolvedType = upgradeLegacyHtml
+            ? 'html'
+            : Glyph.Syntax.LANGUAGES[t.type]
+              ? t.type
+              : 'plain';
+          return {
+            id: t.id || genId(),
+            name: t.name || `Untitled-${i + 1}`,
+            path: t.path || null,
+            type: resolvedType,
+            content:
+              resolvedType === 'text' && t.diskLoaded && !/\.html?$/i.test(t.path || '')
+                ? Glyph.RichEditor.plainTextToHtml(t.content || '')
+                : resolvedType === 'text' && t.diskLoaded && /\.html?$/i.test(t.path || '')
+                  ? (() => {
+                      const doc = new DOMParser().parseFromString(t.content || '', 'text/html');
+                      Glyph.Markdown.sanitizeDom(doc.body);
+                      return doc.body.innerHTML;
+                    })()
+                  : normalizeLf(t.content || ''),
+            saved: Boolean(t.saved),
+            pinned: Boolean(t.pinned),
+            readOnly: Boolean(t.readOnly),
+            eol: t.eol || 'LF',
+            mtime: t.mtime || null,
+            view: t.view || null,
+            scrollTop: t.scrollTop || 0,
+            selStart: t.selStart || 0,
+            selEnd: t.selEnd || 0,
+            syncShareCode: t.syncShareCode || null,
+            syncKind: t.syncKind || null,
+            externallyModified: Boolean(t.externallyModified),
+            fileMissing: Boolean(t.fileMissing)
+          };
+        });
       }
     }
 

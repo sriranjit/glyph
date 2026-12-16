@@ -50,7 +50,7 @@
     css: 'css', scss: 'css', less: 'css',
     yml: 'yaml', yaml: 'yaml',
     csv: 'csv', tsv: 'csv',
-    html: 'text', htm: 'text',
+    html: 'html', htm: 'html',
     txt: 'plain', log: 'plain', ini: 'plain', conf: 'plain', env: 'terminal'
   };
 

@@ -791,7 +791,8 @@ function createWindow(opts = {}) {
   });
 
   // Crash-guard: if a hot-patched index.html fails to load, auto-rollback to bundled app.asar cleanly!
-  mainWindow.webContents.on('did-fail-load', (_e, errorCode, errorDesc) => {
+  mainWindow.webContents.on('did-fail-load', (_e, errorCode, errorDesc, _validatedUrl, isMainFrame) => {
+    if (!isMainFrame) return;
     if (hotPatchManager && hotPatchManager.getInfo().isPatched) {
       logCrashDiagnostics(`Patched renderer did-fail-load (${errorCode}: ${errorDesc}) — rolling back`);
       hotPatchManager.rollback('did-fail-load');
@@ -801,8 +802,10 @@ function createWindow(opts = {}) {
     }
   });
 
-  mainWindow.webContents.on('did-start-loading', () => {
-    rendererReady = false;
+  mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      rendererReady = false;
+    }
   });
 
   // Recover gracefully if Chromium's renderer process ever crashes unexpectedly
@@ -1068,6 +1071,104 @@ ipcMain.handle('file:exportHtml', async (_e, defaultName, html) => {
   } catch (err) {
     return { ok: false, error: err.message };
   }
+});
+
+// Safely inline sibling/child relative CSS, JS & images for local HTML files opened from disk
+// so sandboxed HTML Preview renders multi-file local HTML projects faithfully without exposing file:// origin.
+ipcMain.handle('html:inlineLocalAssets', async (_e, opts) => {
+  const rawHtml = String((opts && opts.html) || '');
+  const filePath = String((opts && opts.filePath) || '').trim();
+  if (!rawHtml || !filePath) return { ok: true, html: rawHtml };
+
+  const baseDir = path.dirname(path.resolve(filePath));
+  const basePrefix = baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep;
+  const isRemoteOrSpecial = (ref) =>
+    !ref || /^(?:https?:|data:|blob:|mailto:|tel:|javascript:|#|\/\/)/i.test(ref.trim());
+
+  const resolveSafeLocal = (ref) => {
+    if (isRemoteOrSpecial(ref)) return null;
+    const cleaned = ref.trim().split(/[?#]/)[0];
+    if (!cleaned) return null;
+    try {
+      const decoded = decodeURIComponent(cleaned);
+      const abs = path.resolve(baseDir, decoded);
+      if (abs !== baseDir && !abs.startsWith(basePrefix)) return null;
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
+      return abs;
+    } catch {
+      return null;
+    }
+  };
+
+  const MIME_MAP = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon',
+    '.bmp': 'image/bmp',
+    '.avif': 'image/avif'
+  };
+
+  let out = rawHtml;
+  try {
+    // 1. Inline local <link rel="stylesheet" href="...">
+    out = out.replace(/<link\b([^>]*?)>/gi, (match, attrs) => {
+      if (!/\brel\s*=\s*["']?stylesheet\b/i.test(attrs)) return match;
+      const hm = /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(attrs);
+      const href = hm && (hm[1] || hm[2] || hm[3]);
+      const abs = resolveSafeLocal(href);
+      if (!abs) return match;
+      try {
+        const st = fs.statSync(abs);
+        if (st.size > 512 * 1024) return match;
+        const css = fs.readFileSync(abs, 'utf8').replace(/<\/style/gi, '<\\/style');
+        return `<style data-glyph-inlined="${path.basename(abs)}">\n${css}\n</style>`;
+      } catch {
+        return match;
+      }
+    });
+
+    // 2. Inline local <script src="..."></script>
+    out = out.replace(/<script\b([^>]*?)><\/script>/gi, (match, attrs) => {
+      const sm = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(attrs);
+      const src = sm && (sm[1] || sm[2] || sm[3]);
+      const abs = resolveSafeLocal(src);
+      if (!abs) return match;
+      try {
+        const st = fs.statSync(abs);
+        if (st.size > 512 * 1024) return match;
+        const js = fs.readFileSync(abs, 'utf8').replace(/<\/script/gi, '<\\/script');
+        const typeAttr = /\btype\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)/i.exec(attrs);
+        return `<script${typeAttr ? ' ' + typeAttr[0] : ''}>\n${js}\n</script>`;
+      } catch {
+        return match;
+      }
+    });
+
+    // 3. Inline local <img src="..."> as data URIs
+    out = out.replace(/<img\b([^>]*?)\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')([^>]*?)>/gi, (match, pre, d1, d2, post) => {
+      const src = d1 || d2;
+      const abs = resolveSafeLocal(src);
+      if (!abs) return match;
+      try {
+        const ext = path.extname(abs).toLowerCase();
+        const mime = MIME_MAP[ext];
+        if (!mime) return match;
+        const st = fs.statSync(abs);
+        if (st.size > 2 * 1024 * 1024) return match;
+        const b64 = fs.readFileSync(abs).toString('base64');
+        return `<img${pre}src="data:${mime};base64,${b64}"${post}>`;
+      } catch {
+        return match;
+      }
+    });
+  } catch {
+    return { ok: true, html: rawHtml };
+  }
+  return { ok: true, html: out };
 });
 
 ipcMain.handle('file:printPdf', async (_e, defaultName, html) => {
@@ -3000,6 +3101,9 @@ const INITIAL_LAUNCH_CWD = (() => {
 })();
 const STARTED_STICKY_ONLY = process.argv.includes('--sticky-notes');
 
+// Prevent Chromium 130 / Electron 33 IsolateSandboxedIframes OOPIF gray/blank frame bug in HTML Preview
+// (Blink DOM sandbox without allow-same-origin still strictly isolates opaque origin & blocks window.parent.api)
+const disabledChromiumFeatures = ['IsolateSandboxedIframes'];
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox');
 }
@@ -3007,11 +3111,12 @@ if (process.platform === 'win32') {
   // Prevent Chromium 130 / Electron 33 WDDM GPU-sandbox & native IFileOpenDialog crashes on Windows
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu-sandbox');
-  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  disabledChromiumFeatures.push('CalculateNativeWinOcclusion');
   try {
     process.chdir(path.dirname(process.execPath));
   } catch {}
 }
+app.commandLine.appendSwitch('disable-features', disabledChromiumFeatures.join(','));
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

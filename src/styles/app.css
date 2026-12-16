@@ -2677,6 +2677,7 @@ button {
 .html-pv {
   flex: 1 1 0;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-preview);
@@ -2700,6 +2701,20 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.html-pv-err {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 6px;
+  padding: 1px 7px;
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
 .html-pv-btn {
   height: 22px;
   padding: 0 9px;
@@ -2719,6 +2734,7 @@ button {
 }
 .html-pv-frame {
   flex: 1 1 0;
+  min-height: 0;
   width: 100%;
   height: 100%;
   border: none;
