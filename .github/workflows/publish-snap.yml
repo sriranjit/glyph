@@ -13,12 +13,18 @@ on:
         description: 'Snap Store release channel (stable, candidate, beta, edge)'
         required: false
         default: 'stable'
+      metadata_only:
+        description: 'Sync icon & screenshots to Snap Store only (skip rebuilding .snap)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   build-and-publish-snap:
+    if: ${{ !inputs.metadata_only }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -84,10 +90,28 @@ jobs:
           snap: ${{ steps.snapcraft.outputs.snap }}
           release: ${{ github.event.inputs.channel || 'stable' }}
 
-      - name: Sync Snap Store Listing Icon & Metadata (Ubuntu App Center)
+      - name: Sync Snap Store Listing Icon, Screenshots & Metadata (Ubuntu App Center)
         if: steps.snap_auth.outputs.configured == 'true'
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
           SNAP_FILE: ${{ steps.snapcraft.outputs.snap }}
         run: |
           snapcraft upload-metadata "$SNAP_FILE" --force
+          /snap/snapcraft/current/bin/python3 scripts/sync-snap-screenshots.py glyphbook snap/gui/icon.png snap/screenshots
+
+  sync-snap-media-only:
+    if: ${{ inputs.metadata_only }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Snapcraft
+        run: |
+          sudo snap install snapcraft --classic
+
+      - name: Sync Icon & Screenshots to Ubuntu App Center
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          /snap/snapcraft/current/bin/python3 scripts/sync-snap-screenshots.py glyphbook snap/gui/icon.png snap/screenshots
