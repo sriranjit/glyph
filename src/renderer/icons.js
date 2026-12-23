@@ -7,7 +7,7 @@
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
   Glyph.Icons = {
-    glyphDoc: svg('<path d="M12.5 3H6a2.2 2.2 0 0 0-2.2 2.2v13.6A2.2 2.2 0 0 0 6 21h12a2.2 2.2 0 0 0 2.2-2.2v-6.3"/><path d="M8 16.8h8"/><path d="M18.6 2.4a1.85 1.85 0 1 1 2.62 2.62L13.1 13.14l-3.65.91.91-3.65L18.6 2.4Z"/>', 14),
+    glyphDoc: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7.8" y="2.8" width="11.2" height="14.6" rx="2.3" transform="rotate(7 13.4 10.1)" fill="#ffffff" fill-opacity="0.28"/><rect x="6.2" y="3.6" width="11.5" height="15" rx="2.3" transform="rotate(3 12 11.1)" fill="#ffffff" fill-opacity="0.52"/><rect x="4.6" y="4.5" width="12.2" height="15.4" rx="2.4" fill="#ffffff"/><path d="M13.2 4.5h2.1v4.2l-1.05-.9-1.05.9V4.5Z" fill="#38bdf8"/><rect x="8.2" y="10.4" width="6.2" height="1.35" rx="0.68" fill="#4f46e5"/><rect x="8.2" y="12.8" width="4.6" height="1.35" rx="0.68" fill="#8b7bff"/><rect x="8.2" y="15.2" width="5.5" height="1.2" rx="0.6" fill="#c4b5fd"/></svg>',
     cursor: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 18.5 11.2 12.1 13.1 9.6 19.5 5 3.5Z"/></svg>',
     nib: svg('<path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/>', 14),
     plus: svg('<path d="M12 5v14M5 12h14"/>', 15),

@@ -60,7 +60,7 @@ jobs:
       - name: Upload Snap build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glyphdesk-snap
+          name: glyphbook-snap
           path: ${{ steps.snapcraft.outputs.snap }}
 
       - name: Check Snapcraft Store credentials

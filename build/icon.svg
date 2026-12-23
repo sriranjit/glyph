@@ -1,20 +1,52 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6c5ce7"/>
-      <stop offset="50%" stop-color="#8b7bff"/>
-      <stop offset="100%" stop-color="#a78bfa"/>
+    <linearGradient id="bg" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#8b7bff"/>
+      <stop offset="46%" stop-color="#5e48e8"/>
+      <stop offset="100%" stop-color="#25166b"/>
     </linearGradient>
-    <filter id="ds" x="-50%" y="-50%" width="200%" height="200%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#1b1240" flood-opacity="0.24"/>
-    </filter>
-  </defs>
-  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#bg)"/>
-  <rect x="20" y="20" width="472" height="472" rx="116" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="4"/>
-  <!-- Ultra-clean minimalist white Text Editor emblem (page + angled pen + crisp writing line, zero overlaps) -->
-  <g transform="translate(96, 98) scale(13.3)" filter="url(#ds)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M12.5 3H6a2.2 2.2 0 0 0-2.2 2.2v13.6A2.2 2.2 0 0 0 6 21h12a2.2 2.2 0 0 0 2.2-2.2v-6.3"/>
-    <path d="M8 16.8h8"/>
-    <path d="M18.6 2.4a1.85 1.85 0 1 1 2.62 2.62L13.1 13.14l-3.65.91.91-3.65L18.6 2.4Z"/>
+    <radialGradient id="glow" cx="72%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#d8b4fe" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#7c5cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="s3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#c4b5fd" stop-opacity="0.11"/>
+    </linearGradient>
+    <linearGradient id="s2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#ddd6fe" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="s1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="72%" stop-color="#f5f3ff"/>
+      <stop offset="100%" stop-color="#e4deff"/>
+    </linearGradient>
+    <linearGradient id="rib" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <filter id="sh" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="15" stdDeviation="16" flood-color="#130a3f" flood-opacity="0.44"/>
+    </filter></defs>
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#bg)"/><rect x="20" y="20" width="472" height="472" rx="116" fill="url(#glow)"/><rect x="20" y="20" width="472" height="472" rx="116" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="3.5"/>
+  
+  <g filter="url(#sh)" transform="translate(264, 256) scale(0.86) translate(-256, -256)">
+    <!-- Back frosted glass sheet -->
+    <rect x="172" y="96" width="218" height="286" rx="40" transform="rotate(7 281 239)" fill="url(#s3)" stroke="#ffffff" stroke-opacity="0.28" stroke-width="2.5"/>
+    <!-- Middle frosted lavender sheet -->
+    <rect x="148" y="106" width="222" height="290" rx="40" transform="rotate(3 259 251)" fill="url(#s2)" stroke="#ffffff" stroke-opacity="0.40" stroke-width="2.5"/>
+    <!-- Front satin-white bound page -->
+    <rect x="120" y="120" width="236" height="296" rx="40" fill="url(#s1)"/>
+    <!-- Indigo spine accent -->
+    <path d="M160 120 H176 V416 H160 C138 416 120 398 120 376 V160 C120 138 138 120 160 120 Z" fill="#4f46e5" fill-opacity="0.17"/>
+    <!-- Glowing cyan-indigo bookmark ribbon -->
+    <path d="M286 120 H322 V194 L304 178 L286 194 Z" fill="url(#rib)"/>
+    <!-- Crisp minimalist glyph lines + subtle anchor dot -->
+    <circle cx="212" cy="174" r="14" fill="#6c5ce7" fill-opacity="0.22"/>
+    <circle cx="212" cy="174" r="7" fill="#6c5ce7"/>
+    <rect x="198" y="228" width="118" height="20" rx="10" fill="#4f46e5"/>
+    <rect x="198" y="270" width="90" height="20" rx="10" fill="#8b7bff"/>
+    <rect x="198" y="312" width="106" height="18" rx="9" fill="#c4b5fd"/>
   </g>
 </svg>

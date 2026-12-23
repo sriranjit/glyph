@@ -1,6 +1,6 @@
 {
   "appId": "com.sriranjit.glyph",
-  "appName": "Glyph",
+  "appName": "GlyphBook",
   "webDir": "www",
   "android": {
     "allowMixedContent": false,

@@ -3,21 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GlyphDesk Sticky Notes</title>
+  <title>GlyphBook Sticky Notes</title>
   <link rel="stylesheet" href="styles/theme.css" />
   <link rel="stylesheet" href="styles/sticky.css" />
 </head>
 <body data-mode="card">
   <!-- Floating Orb State (Exact Glyph App Icon & Brand Color with Blurred Glow Halo) -->
-  <div id="sticky-orb-wrap" class="sticky-orb-wrap" title="Click to open GlyphDesk Sticky Notes • Drag to move">
+  <div id="sticky-orb-wrap" class="sticky-orb-wrap" title="Click to open GlyphBook Sticky Notes • Drag to move">
     <div class="sticky-orb-halo" aria-hidden="true"></div>
-    <button id="sticky-orb-btn" class="sticky-orb-btn" type="button" aria-label="Open GlyphDesk Sticky Notes">
+    <button id="sticky-orb-btn" class="sticky-orb-btn" type="button" aria-label="Open GlyphBook Sticky Notes">
       <span class="sticky-orb-ring" aria-hidden="true"></span>
       <span class="sticky-orb-core">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12.5 3H6a2.2 2.2 0 0 0-2.2 2.2v13.6A2.2 2.2 0 0 0 6 21h12a2.2 2.2 0 0 0 2.2-2.2v-6.3"/>
-          <path d="M8 16.8h8"/>
-          <path d="M18.6 2.4a1.85 1.85 0 1 1 2.62 2.62L13.1 13.14l-3.65.91.91-3.65L18.6 2.4Z"/>
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="7.8" y="2.8" width="11.2" height="14.6" rx="2.3" transform="rotate(7 13.4 10.1)" fill="#ffffff" fill-opacity="0.28"/>
+          <rect x="6.2" y="3.6" width="11.5" height="15" rx="2.3" transform="rotate(3 12 11.1)" fill="#ffffff" fill-opacity="0.52"/>
+          <rect x="4.6" y="4.5" width="12.2" height="15.4" rx="2.4" fill="#ffffff"/>
+          <path d="M13.2 4.5h2.1v4.2l-1.05-.9-1.05.9V4.5Z" fill="#38bdf8"/>
+          <rect x="8.2" y="10.4" width="6.2" height="1.35" rx="0.68" fill="#4f46e5"/>
+          <rect x="8.2" y="12.8" width="4.6" height="1.35" rx="0.68" fill="#8b7bff"/>
+          <rect x="8.2" y="15.2" width="5.5" height="1.2" rx="0.6" fill="#c4b5fd"/>
         </svg>
       </span>
       <span id="sticky-orb-badge" class="sticky-orb-badge">1</span>
@@ -36,13 +40,13 @@
           <div id="sticky-tabs" class="sticky-tabs" role="tablist"></div>
         </div>
         <div class="sticky-head-right">
-          <button id="sticky-open-glyph-btn" class="st-btn" type="button" title="Open GlyphDesk main window">
+          <button id="sticky-open-glyph-btn" class="st-btn" type="button" title="Open GlyphBook main window">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 5.5h12"/></svg>
           </button>
-          <button id="sticky-send-btn" class="st-btn" type="button" title="Open note in GlyphDesk main tab">
+          <button id="sticky-send-btn" class="st-btn" type="button" title="Open note in GlyphBook main tab">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h3.5v3.5M13 3L7 9M6.5 4.5H3.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3"/></svg>
           </button>
-          <button id="sticky-collapse-btn" class="st-btn st-btn-orb" type="button" title="Collapse to floating GlyphDesk icon">
+          <button id="sticky-collapse-btn" class="st-btn st-btn-orb" type="button" title="Collapse to floating GlyphBook icon">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg>
           </button>
           <button id="sticky-close-btn" class="st-btn st-btn-close" type="button" title="Close Sticky Notes">
@@ -55,7 +59,7 @@
         <input id="sticky-title" class="sticky-title" type="text" placeholder="Note title…" spellcheck="false" />
       </div>
 
-      <textarea id="sticky-body" class="sticky-body" placeholder="Write a quick note, checklist, or snippet…&#10;&#10;Tip: Click the circle icon top-right to shrink into the floating GlyphDesk icon!" spellcheck="true"></textarea>
+      <textarea id="sticky-body" class="sticky-body" placeholder="Write a quick note, checklist, or snippet…&#10;&#10;Tip: Click the circle icon top-right to shrink into the floating GlyphBook icon!" spellcheck="true"></textarea>
 
       <footer class="sticky-foot">
         <div class="sticky-foot-left">

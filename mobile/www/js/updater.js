@@ -7,8 +7,8 @@
 (function (global) {
   const GM = (global.GlyphMobile = global.GlyphMobile || {});
 
-  const APP_VERSION = '1.0.10';
-  const APP_PATCH = 1;
+  const APP_VERSION = '1.2.0';
+  const APP_PATCH = 0;
   const REPO_OWNER = 'sriranjit';
   const REPO_NAME = 'glyph';
   const DEFAULT_API_BASE = 'https://api.github.com';
@@ -97,6 +97,7 @@
       const latestVersion = String(rel.tag_name || rel.name || '').replace(/^v/i, '').trim();
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const apkAsset =
+        assets.find((a) => /glyphbook-mobile.*\.apk$/i.test(a.name || '')) ||
         assets.find((a) => /glyph-mobile.*\.apk$/i.test(a.name || '')) ||
         assets.find((a) => /\.apk$/i.test(a.name || '')) ||
         null;

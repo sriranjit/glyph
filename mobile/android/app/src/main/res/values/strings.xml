@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Glyph</string>
-    <string name="title_activity_main">Glyph</string>
+    <string name="app_name">GlyphBook</string>
+    <string name="title_activity_main">GlyphBook</string>
     <string name="package_name">com.sriranjit.glyph</string>
     <string name="custom_url_scheme">com.sriranjit.glyph</string>
 </resources>

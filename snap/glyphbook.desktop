@@ -1,17 +1,17 @@
 [Desktop Entry]
-Name=GlyphDesk
+Name=GlyphBook
 Comment=Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync
-Exec=glyphdesk %U
-Icon=${SNAP}/usr/share/icons/hicolor/512x512/apps/glyphdesk.png
+Exec=glyphbook %U
+Icon=${SNAP}/usr/share/icons/hicolor/512x512/apps/glyphbook.png
 Terminal=false
 Type=Application
 Categories=Utility;TextEditor;Office;Development;
 MimeType=text/plain;text/markdown;text/html;text/csv;application/json;application/xml;application/sql;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;message/rfc822;
-StartupWMClass=glyphdesk
+StartupWMClass=glyphbook
 StartupNotify=false
 Actions=open-sticky-notes;
 
 [Desktop Action open-sticky-notes]
 Name=Open Sticky Notes
-Exec=glyphdesk --sticky-notes
-Icon=${SNAP}/usr/share/icons/hicolor/512x512/apps/glyphdesk.png
+Exec=glyphbook --sticky-notes
+Icon=${SNAP}/usr/share/icons/hicolor/512x512/apps/glyphbook.png

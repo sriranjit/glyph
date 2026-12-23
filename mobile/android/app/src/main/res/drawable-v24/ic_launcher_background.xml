@@ -5,17 +5,31 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Full-bleed GlyphBook F1 signature violet-indigo studio gradient -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="0"
+                android:startX="10.8"
                 android:startY="0"
-                android:endX="108"
+                android:endX="97.2"
                 android:endY="108">
-                <item android:offset="0.0" android:color="#FF6C5CE7" />
-                <item android:offset="0.5" android:color="#FF8B7BFF" />
-                <item android:offset="1.0" android:color="#FFA78BFA" />
+                <item android:offset="0.0" android:color="#FF8B7BFF" />
+                <item android:offset="0.46" android:color="#FF5E48E8" />
+                <item android:offset="1.0" android:color="#FF25166B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft lavender studio top-right glow -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="77.76"
+                android:centerY="23.76"
+                android:gradientRadius="62.64">
+                <item android:offset="0.0" android:color="#6BD8B4FE" />
+                <item android:offset="1.0" android:color="#007C5CFF" />
             </gradient>
         </aapt:attr>
     </path>

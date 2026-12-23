@@ -1,4 +1,4 @@
-name: Build Glyph Mobile Android APK
+name: Build GlyphBook Mobile Android APK
 
 on:
   release:
@@ -57,7 +57,7 @@ jobs:
           VER="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "Building Glyph Mobile APK for ${TAG} (version ${VER})"
+          echo "Building GlyphBook Mobile APK for ${TAG} (version ${VER})"
 
       - name: Install Mobile Dependencies & Sync Capacitor Android
         working-directory: mobile
@@ -101,7 +101,7 @@ jobs:
             echo "ERROR: Release APK not found!"
             exit 1
           fi
-          OUT_NAME="Glyph-Mobile-${{ steps.meta.outputs.version }}.apk"
+          OUT_NAME="GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk"
           cp "$APK_SRC" "$RUNNER_TEMP/$OUT_NAME"
           ls -lh "$RUNNER_TEMP/$OUT_NAME"
           # Verify APK signature with apksigner if available
@@ -113,14 +113,14 @@ jobs:
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Glyph-Mobile-${{ steps.meta.outputs.version }}-apk
-          path: ${{ runner.temp }}/Glyph-Mobile-${{ steps.meta.outputs.version }}.apk
+          name: GlyphBook-Mobile-${{ steps.meta.outputs.version }}-apk
+          path: ${{ runner.temp }}/GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk
 
       - name: Attach APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
-          OUT_NAME: Glyph-Mobile-${{ steps.meta.outputs.version }}.apk
+          OUT_NAME: GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$RUNNER_TEMP/$OUT_NAME" --clobber

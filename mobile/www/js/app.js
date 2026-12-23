@@ -5,7 +5,7 @@
   const $ = (s) => document.querySelector(s);
 
   const ICONS = {
-    glyph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3H6a2.2 2.2 0 0 0-2.2 2.2v13.6A2.2 2.2 0 0 0 6 21h12a2.2 2.2 0 0 0 2.2-2.2v-6.3"/><path d="M8 16.8h8"/><path d="M18.6 2.4a1.85 1.85 0 1 1 2.62 2.62L13.1 13.14l-3.65.91.91-3.65L18.6 2.4Z"/></svg>',
+    glyph: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="7.8" y="2.8" width="11.2" height="14.6" rx="2.3" transform="rotate(7 13.4 10.1)" fill="#ffffff" fill-opacity="0.28"/><rect x="6.2" y="3.6" width="11.5" height="15" rx="2.3" transform="rotate(3 12 11.1)" fill="#ffffff" fill-opacity="0.52"/><rect x="4.6" y="4.5" width="12.2" height="15.4" rx="2.4" fill="#ffffff"/><path d="M13.2 4.5h2.1v4.2l-1.05-.9-1.05.9V4.5Z" fill="#38bdf8"/><rect x="8.2" y="10.4" width="6.2" height="1.35" rx="0.68" fill="#4f46e5"/><rect x="8.2" y="12.8" width="4.6" height="1.35" rx="0.68" fill="#8b7bff"/><rect x="8.2" y="15.2" width="5.5" height="1.2" rx="0.6" fill="#c4b5fd"/></svg>',
     back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
     plus: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
     qr: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h3M20 20h0"/></svg>',
@@ -473,7 +473,7 @@
       title: 'Float Sticky Notes Over Apps',
       bodyHtml: `
         <div style="font-size:13.5px;color:var(--fg-secondary);line-height:1.55;margin-bottom:14px">
-          Allow <b>Display over other apps</b> for Glyph so your Sticky Notes can float as a draggable Glyph bubble on top of any app — just like Desktop Glyph.
+          Allow <b>Display over other apps</b> for GlyphBook so your Sticky Notes can float as a draggable GlyphBook bubble on top of any app — just like Desktop GlyphBook.
         </div>
         <div style="font-size:12.5px;color:var(--fg-muted);margin-bottom:14px">
           You can close the floating bubble anytime with <b>×</b> — it never runs in the background once closed.
@@ -813,9 +813,9 @@
       const trk = state.trackers.find((t) => t.id === activeTrackerId);
       $('#top-title').textContent = (trk && trk.data && trk.data.title) || 'Tracker';
     } else {
-      // Show app name "Glyph" cleanly on Home screens (like WhatsApp / Instagram), with subtle tab pill!
+      // Show app name "GlyphBook" cleanly on Home screens (like WhatsApp / Instagram), with subtle tab pill!
       const labels = { notes: 'Notes', todo: 'Todo', tracker: 'Tracker', stickies: 'Stickies' };
-      $('#top-title').textContent = 'Glyph';
+      $('#top-title').textContent = 'GlyphBook';
       if (pill) pill.textContent = labels[activeTab] || 'Notes';
     }
   }
@@ -991,7 +991,7 @@
       : `<div class="empty-state">
            <div class="empty-ico">${ICONS.notes}</div>
            <h3>${q ? 'No matching notes' : viewingArchived ? 'No archived notes' : 'No notes yet'}</h3>
-           <p>${q ? 'Try a different search keyword.' : viewingArchived ? 'Swipe right on any note to archive it here.' : 'Tap + to create a note or Markdown file, or scan a Desktop Glyph QR code to live sync.'}</p>
+           <p>${q ? 'Try a different search keyword.' : viewingArchived ? 'Swipe right on any note to archive it here.' : 'Tap + to create a note or Markdown file, or scan a Desktop GlyphBook QR code to live sync.'}</p>
          </div>`;
 
     const topBarHtml = noteSelectMode
@@ -1506,7 +1506,7 @@
         <div class="empty-state">
           <div class="empty-ico">${ICONS.tracker}</div>
           <h3>${viewingArchived ? 'No Archived Trackers' : 'No Trackers Yet'}</h3>
-          <p>${viewingArchived ? 'Swipe right on any tracker to archive it here.' : 'Create a structured TODO Tracker or scan a QR code from Desktop Glyph to edit a Live Shared Tracker in real time.'}</p>
+          <p>${viewingArchived ? 'Swipe right on any tracker to archive it here.' : 'Create a structured TODO Tracker or scan a QR code from Desktop GlyphBook to edit a Live Shared Tracker in real time.'}</p>
           ${!viewingArchived ? `
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
             <button type="button" class="btn btn-primary" id="btn-trk-create-empty">+ New Tracker</button>
@@ -1809,10 +1809,10 @@
           </div>
           <div class="overlay-banner-sub">${
             overlayActive
-              ? 'Draggable Glyph bubble is active on screen'
+              ? 'Draggable GlyphBook bubble is active on screen'
               : hasOverlayPlug
                 ? 'Keep quick sticky notes floating above any app'
-                : 'Available in Glyph Mobile Android app'
+                : 'Available in GlyphBook Mobile Android app'
           }</div>
         </div>
         <button type="button" class="btn btn-sm ${overlayActive ? 'btn-danger' : 'btn-primary'}" id="btn-toggle-sticky-overlay">${overlayActive ? 'Stop' : 'Float Now'}</button>
@@ -1956,7 +1956,7 @@
         `
         : `
           <p style="margin:0 0 12px;font-size:13.5px;color:var(--fg-secondary);line-height:1.5">
-            Start 1-tap Live Sync to edit this ${label.toLowerCase()} in real time between <b>Desktop Glyph</b> and <b>Glyph Mobile</b>. Everything is encrypted locally (AES-256-GCM) before upload.
+            Start 1-tap Live Sync to edit this ${label.toLowerCase()} in real time between <b>Desktop GlyphBook</b> and <b>GlyphBook Mobile</b>. Everything is encrypted locally (AES-256-GCM) before upload.
           </p>
           <div id="mob-sync-fb" style="font-size:12.5px;color:var(--danger);margin-bottom:8px"></div>
           <button type="button" class="btn btn-primary" id="mob-start-sync" style="width:100%">Start Live Sync &amp; Generate QR</button>
@@ -2133,7 +2133,7 @@
             <div class="scanner-reticle"></div>
           </div>
           <div style="text-align:center;font-size:12px;color:var(--fg-muted);margin-bottom:10px">
-            Point camera at Desktop Glyph's QR code…
+            Point camera at Desktop GlyphBook's QR code…
           </div>
         </div>
         <button type="button" class="btn" id="btn-toggle-qr-cam" style="width:100%;margin-bottom:12px">
@@ -2261,10 +2261,10 @@
         <div class="setting-row" style="flex-direction:column;align-items:stretch">
           <div>
             <div class="setting-name">Custom Firebase URL (Optional)</div>
-            <div class="setting-sub">Leave empty to use Glyph's built-in free Live Sync server</div>
+            <div class="setting-sub">Leave empty to use GlyphBook's built-in free Live Sync server</div>
           </div>
           <div style="display:flex;gap:6px;margin-top:6px">
-            <input type="url" class="text-input" id="set-fb-url" placeholder="Default: Glyph Built-in Cloud Sync" value="${esc(state.settings.firebaseDbUrl || '')}" style="flex:1;height:36px">
+            <input type="url" class="text-input" id="set-fb-url" placeholder="Default: GlyphBook Built-in Cloud Sync" value="${esc(state.settings.firebaseDbUrl || '')}" style="flex:1;height:36px">
             <button type="button" class="btn btn-sm" id="set-fb-save">Save</button>
           </div>
         </div>
@@ -2282,7 +2282,7 @@
 
         <div style="margin-top:12px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div class="setting-name">Glyph Mobile v${esc(GM.Updater.APP_VERSION)}${GM.Updater.APP_PATCH ? ` (Patch ${GM.Updater.APP_PATCH})` : ''}</div>
+            <div class="setting-name">GlyphBook Mobile v${esc(GM.Updater.APP_VERSION)}${GM.Updater.APP_PATCH ? ` (Patch ${GM.Updater.APP_PATCH})` : ''}</div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-check-updates">Check for Updates</button>
           </div>
           <div id="upd-result-area"></div>
@@ -2323,7 +2323,7 @@
           const val = (body.querySelector('#set-fb-url').value || '').trim();
           state.settings.firebaseDbUrl = val;
           persist();
-          toast(val ? 'Saved custom Firebase URL' : 'Using Glyph built-in sync server', 'success');
+          toast(val ? 'Saved custom Firebase URL' : 'Using GlyphBook built-in sync server', 'success');
         });
 
         body.querySelector('#btn-export-bkp').addEventListener('click', () => {

@@ -1,10 +1,10 @@
-name: glyphdesk
-title: GlyphDesk
+name: glyphbook
+title: GlyphBook
 base: core22
 adopt-info: launcher
 summary: Modern workspace for text, Markdown, code, Excel, Draw & live sync
 description: |
-  GlyphDesk is a fast, crash-proof desktop workspace combining:
+  GlyphBook is a fast, crash-proof desktop workspace combining:
   - Plain Text, Rich Text, Markdown (live Mermaid diagrams & PDF/HTML export), HTML Preview, and code syntax highlighting (SQL, Java, Shell, JSON, XML, Python, JS/TS)
   - Google Sheets-style Excel (.xlsx/.csv) viewer & editor with freeze panes, filters, formatting, and dropdown pills
   - Pure-vector Draw & Charts Studio (.gdraw) with interactive Bar, Line, Area, Pie & Donut charts
@@ -25,9 +25,9 @@ architectures:
   - build-on: amd64
 
 apps:
-  glyphdesk:
-    command: bin/glyphdesk-launch
-    desktop: usr/share/applications/glyphdesk.desktop
+  glyphbook:
+    command: bin/glyphbook-launch
+    desktop: usr/share/applications/glyphbook.desktop
     extensions: [gnome]
     plugs:
       - home
@@ -38,11 +38,11 @@ apps:
       - audio-playback
 
 parts:
-  glyphdesk:
+  glyphbook:
     plugin: dump
     source: dist/linux-unpacked
     organize:
-      '*': opt/glyphdesk/
+      '*': opt/glyphbook/
     stage-packages:
       - libnss3
       - libnspr4
@@ -51,18 +51,18 @@ parts:
       - libgbm1
       - libxtst6
     prime:
-      - -opt/glyphdesk/chrome-sandbox
+      - -opt/glyphbook/chrome-sandbox
 
   launcher:
     plugin: nil
-    after: [glyphdesk]
+    after: [glyphbook]
     override-build: |
       VER="$(python3 -c "import json; print(json.load(open('$CRAFT_PROJECT_DIR/package.json'))['version'])")"
       craftctl set version="$VER"
       mkdir -p "$CRAFT_PART_INSTALL/bin"
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/applications"
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps"
-      cp "$CRAFT_PROJECT_DIR/snap/local/glyphdesk-launch" "$CRAFT_PART_INSTALL/bin/glyphdesk-launch"
-      chmod +x "$CRAFT_PART_INSTALL/bin/glyphdesk-launch"
-      cp "$CRAFT_PROJECT_DIR/snap/glyphdesk.desktop" "$CRAFT_PART_INSTALL/usr/share/applications/glyphdesk.desktop"
-      cp "$CRAFT_PROJECT_DIR/build/icon.png" "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/glyphdesk.png"
+      cp "$CRAFT_PROJECT_DIR/snap/local/glyphbook-launch" "$CRAFT_PART_INSTALL/bin/glyphbook-launch"
+      chmod +x "$CRAFT_PART_INSTALL/bin/glyphbook-launch"
+      cp "$CRAFT_PROJECT_DIR/snap/glyphbook.desktop" "$CRAFT_PART_INSTALL/usr/share/applications/glyphbook.desktop"
+      cp "$CRAFT_PROJECT_DIR/build/icon.png" "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/glyphbook.png"

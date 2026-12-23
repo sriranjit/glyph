@@ -3,4 +3,4 @@ set -e
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "${XDG_RUNTIME_DIR}" ]; then
   export TMPDIR="${XDG_RUNTIME_DIR}"
 fi
-exec "$SNAP/opt/glyphdesk/glyphdesk" --no-sandbox --disable-dev-shm-usage "$@"
+exec "$SNAP/opt/glyphbook/glyphbook" --no-sandbox --disable-dev-shm-usage "$@"

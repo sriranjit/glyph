@@ -12,7 +12,7 @@ exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
 
   const exePath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
-  const altExePath = path.join(context.appOutDir, 'glyphdesk.exe');
+  const altExePath = path.join(context.appOutDir, 'glyphbook.exe');
   const legacyExePath = path.join(context.appOutDir, 'glyph.exe');
   const targetExe = fs.existsSync(exePath)
     ? exePath
@@ -50,11 +50,11 @@ exports.default = async function afterPack(context) {
       vi.setStringValues(
         { lang: 1033, codepage: 1200 },
         {
-          ProductName: 'GlyphDesk',
-          FileDescription: 'GlyphDesk - Modern Desktop Text, Code, Excel & Draw Workspace',
+          ProductName: 'GlyphBook',
+          FileDescription: 'GlyphBook - Modern Desktop Text, Code, Excel & Draw Workspace',
           CompanyName: 'Sri Ranjit M',
           LegalCopyright: 'Created by Sri Ranjit M © 2026',
-          InternalName: 'glyphdesk',
+          InternalName: 'glyphbook',
           OriginalFilename: path.basename(targetExe)
         }
       );

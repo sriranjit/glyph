@@ -24,11 +24,11 @@ jobs:
             echo "WINGET_GITHUB_TOKEN secret not set yet — run scripts/generate-winget-manifests.js or set WINGET_GITHUB_TOKEN."
           fi
 
-      - name: Submit SriRanjit.GlyphDesk update PR to microsoft/winget-pkgs
+      - name: Submit SriRanjit.GlyphBook update PR to microsoft/winget-pkgs
         if: steps.winget_auth.outputs.configured == 'true'
         uses: vedantmgoyal9/winget-releaser@main
         with:
-          identifier: SriRanjit.GlyphDesk
+          identifier: SriRanjit.GlyphBook
           version: ${{ github.event.inputs.tag }}
-          installers-regex: 'GlyphDesk-Setup-.*\.exe$'
+          installers-regex: 'GlyphBook-Setup-.*\.exe$'
           token: ${{ secrets.WINGET_GITHUB_TOKEN }}

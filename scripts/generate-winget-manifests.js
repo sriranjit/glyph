@@ -3,11 +3,11 @@
 
 /**
  * Generates official Microsoft WinGet (Schema 1.6.0) multi-file YAML manifests
- * for SriRanjit.GlyphDesk, ready to submit via PR to microsoft/winget-pkgs!
+ * for SriRanjit.GlyphBook, ready to submit via PR to microsoft/winget-pkgs!
  *
  * Usage:
- *   node scripts/generate-winget-manifests.js --version 1.1.0
- *   node scripts/generate-winget-manifests.js --version 1.1.0 --exe dist/GlyphDesk-Setup-1.1.0.exe
+ *   node scripts/generate-winget-manifests.js --version 1.2.0
+ *   node scripts/generate-winget-manifests.js --version 1.2.0 --exe dist/GlyphBook-Setup-1.2.0.exe
  */
 
 const fs = require('fs');
@@ -19,11 +19,11 @@ const PKG = require(path.join(ROOT, 'package.json'));
 
 const OWNER = (PKG.glyphUpdate && PKG.glyphUpdate.owner) || 'sriranjit';
 const REPO = (PKG.glyphUpdate && PKG.glyphUpdate.repo) || 'glyph';
-const PKG_ID = 'SriRanjit.GlyphDesk';
+const PKG_ID = 'SriRanjit.GlyphBook';
 
 function parseArgs(argv) {
   const out = {
-    version: String(PKG.version || '1.1.0').replace(/^v/i, ''),
+    version: String(PKG.version || '1.2.0').replace(/^v/i, ''),
     exe: '',
     url: '',
     sha256: '',
@@ -49,12 +49,12 @@ function sha256File(filePath) {
 async function resolveFromGitHubRelease(version) {
   const tag = `v${version}`;
   const apiUrl = `https://api.github.com/repos/${OWNER}/${REPO}/releases/tags/${tag}`;
-  const res = await fetch(apiUrl, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'GlyphDesk-WinGet-Gen' } });
+  const res = await fetch(apiUrl, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'GlyphBook-WinGet-Gen' } });
   if (!res.ok) throw new Error(`GitHub Release ${tag} not found (HTTP ${res.status})`);
   const rel = await res.json();
   const assets = Array.isArray(rel.assets) ? rel.assets : [];
   const setupAsset =
-    assets.find((a) => /GlyphDesk-Setup-.*\.exe$/i.test(a.name || '')) ||
+    assets.find((a) => /GlyphBook-Setup-.*\.exe$/i.test(a.name || '')) ||
     assets.find((a) => /setup.*\.exe$/i.test(a.name || '')) ||
     assets.find((a) => /\.exe$/i.test(a.name || ''));
   if (!setupAsset || !setupAsset.browser_download_url) {
@@ -72,7 +72,7 @@ async function resolveFromGitHubRelease(version) {
 async function main() {
   const args = parseArgs(process.argv);
   const tag = `v${args.version}`;
-  let installerUrl = args.url || `https://github.com/${OWNER}/${REPO}/releases/download/${tag}/GlyphDesk-Setup-${args.version}.exe`;
+  let installerUrl = args.url || `https://github.com/${OWNER}/${REPO}/releases/download/${tag}/GlyphBook-Setup-${args.version}.exe`;
   let installerSha256 = args.sha256;
   let releaseDate = new Date().toISOString().slice(0, 10);
 
@@ -86,10 +86,10 @@ async function main() {
     releaseDate = info.releaseDate;
   }
 
-  const outDir = path.join(args.outRoot, 's', 'SriRanjit', 'GlyphDesk', args.version);
+  const outDir = path.join(args.outRoot, 's', 'SriRanjit', 'GlyphBook', args.version);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const versionYaml = `# Created with GlyphDesk WinGet manifest generator
+  const versionYaml = `# Created with GlyphBook WinGet manifest generator
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
 
 PackageIdentifier: ${PKG_ID}
@@ -99,7 +99,7 @@ ManifestType: version
 ManifestVersion: 1.6.0
 `;
 
-  const installerYaml = `# Created with GlyphDesk WinGet manifest generator
+  const installerYaml = `# Created with GlyphBook WinGet manifest generator
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: ${PKG_ID}
@@ -114,7 +114,7 @@ InstallerSwitches:
   SilentWithProgress: /S
 UpgradeBehavior: install
 Commands:
-- glyphdesk
+- glyphbook
 ReleaseDate: ${releaseDate}
 Installers:
 - Architecture: x64
@@ -124,7 +124,7 @@ ManifestType: installer
 ManifestVersion: 1.6.0
 `;
 
-  const localeYaml = `# Created with GlyphDesk WinGet manifest generator
+  const localeYaml = `# Created with GlyphBook WinGet manifest generator
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: ${PKG_ID}
@@ -134,14 +134,14 @@ Publisher: Sri Ranjit M
 PublisherUrl: https://github.com/${OWNER}
 PublisherSupportUrl: https://github.com/${OWNER}/${REPO}/issues
 Author: Sri Ranjit M
-PackageName: GlyphDesk
+PackageName: GlyphBook
 PackageUrl: https://${OWNER}.github.io/${REPO}
 License: MIT
 LicenseUrl: https://github.com/${OWNER}/${REPO}/blob/main/LICENSE
 ShortDescription: Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync
 Description: |-
-  GlyphDesk is a fast, crash-proof desktop workspace combining plain text, Rich Text, Markdown with live Mermaid diagrams, HTML preview, code syntax highlighting, a Google Sheets-style Excel (.xlsx/.csv) viewer & editor, pure-vector Draw & Charts Studio, .eml and winmail.dat email viewers, AES-256-GCM password/PIN file vault, floating sticky notes, calendar reminders, diff checker, and encrypted Desktop-to-Mobile Live Sync.
-Moniker: glyphdesk
+  GlyphBook is a fast, crash-proof desktop workspace combining plain text, Rich Text, Markdown with live Mermaid diagrams, HTML preview, code syntax highlighting, a Google Sheets-style Excel (.xlsx/.csv) viewer & editor, pure-vector Draw & Charts Studio, .eml and winmail.dat email viewers, AES-256-GCM password/PIN file vault, floating sticky notes, calendar reminders, diff checker, and encrypted Desktop-to-Mobile Live Sync.
+Moniker: glyphbook
 Tags:
 - editor
 - text-editor

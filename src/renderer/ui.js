@@ -1610,8 +1610,8 @@
     let unsubProgress = null;
 
     const versionBadge = appInfo.patchNumber > 0
-      ? `GlyphDesk v${esc(appInfo.version)} <span class="upd-patch-tag">Patch ${appInfo.patchNumber}</span>`
-      : `GlyphDesk v${esc(appInfo.version)}`;
+      ? `GlyphBook v${esc(appInfo.version)} <span class="upd-patch-tag">Patch ${appInfo.patchNumber}</span>`
+      : `GlyphBook v${esc(appInfo.version)}`;
     const pendingDesc = appInfo.pendingPatchNumber > 0
       ? ` · Patch ${appInfo.pendingPatchNumber} installed (restart to apply)`
       : '';
@@ -1673,7 +1673,7 @@
           if (!global.api || !global.api.rollbackPatchUpdate) return;
           const ok = await confirmModal({
             title: 'Reset to Base Version?',
-            message: `This removes the installed hot patch and restores base GlyphDesk v${appInfo.version} on next restart.`,
+            message: `This removes the installed hot patch and restores base GlyphBook v${appInfo.version} on next restart.`,
             confirmLabel: 'Reset & Restart',
             cancelLabel: 'Cancel',
             danger: true
@@ -1692,11 +1692,11 @@
           const winScript = `https://raw.githubusercontent.com/${owner}/${repo}/main/scripts/install-windows.ps1`;
           aptBox.innerHTML = `
             <div><b>Ubuntu / Linux Snap Store</b>:</div>
-            <code>sudo snap install glyphdesk</code>
+            <code>sudo snap install glyphbook</code>
             <div style="margin-top:8px"><b>Ubuntu / Debian Signed APT Repo</b> (enables <code>sudo apt upgrade</code>):</div>
             <code>curl -fsSL ${esc(base)}/install.sh | sudo bash</code>
             <div style="margin-top:8px"><b>Windows (WinGet / PowerShell)</b>:</div>
-            <code>winget install SriRanjit.GlyphDesk</code>
+            <code>winget install SriRanjit.GlyphBook</code>
             <div style="margin-top:4px"><code>irm ${esc(winScript)} | iex</code></div>
           `;
         };
@@ -1730,7 +1730,7 @@
 
           if (!global.api || !global.api.checkForUpdates) {
             recheckBtn.disabled = false;
-            statusArea.innerHTML = '<div class="ai-error-box">Update checks require the GlyphDesk desktop application.</div>';
+            statusArea.innerHTML = '<div class="ai-error-box">Update checks require the GlyphBook desktop application.</div>';
             return;
           }
 
@@ -1816,7 +1816,7 @@
                 <div class="upd-version-row" style="border-color:rgba(22,163,74,0.45);background:var(--success-soft)">
                   <div style="flex:1">
                     <div class="setting-label" style="color:var(--success)">Patch ${instRes.patchNumber} Installed Successfully!</div>
-                    <div class="setting-desc">Restart GlyphDesk to activate v${esc(res.currentVersion)} (Patch ${instRes.patchNumber}). All open tabs are preserved.</div>
+                    <div class="setting-desc">Restart GlyphBook to activate v${esc(res.currentVersion)} (Patch ${instRes.patchNumber}). All open tabs are preserved.</div>
                   </div>
                   <button type="button" class="btn-primary" id="upd-restart-now-btn" style="height:30px">Restart Now</button>
                 </div>
@@ -1824,7 +1824,7 @@
               statusArea.querySelector('#upd-restart-now-btn')?.addEventListener('click', () => {
                 if (global.api && global.api.relaunchApp) global.api.relaunchApp();
               });
-              toast(`Patch ${instRes.patchNumber} ready — restart GlyphDesk to apply`, 'success');
+              toast(`Patch ${instRes.patchNumber} ready — restart GlyphBook to apply`, 'success');
             });
             return;
           }
@@ -1838,7 +1838,7 @@
               : res.installType === 'appimage'
                 ? 'Download & Update AppImage'
                 : res.installType === 'win-exe' || res.installType === 'win-portable'
-                  ? 'Download & Update GlyphDesk (.exe)'
+                  ? 'Download & Update GlyphBook (.exe)'
                   : 'Download Update';
           const headingText = res.isSameVersionBuild
             ? `Same-Version Update Available: v${esc(res.latestVersion)} (Patch ${res.patchNumber})`
@@ -1849,7 +1849,7 @@
               <div class="upd-version-row" style="border-color:rgba(139,123,255,0.4);background:var(--accent-soft)">
                 <div style="flex:1">
                   <div class="setting-label" style="color:var(--accent)">${headingText}</div>
-                  <div class="setting-desc">${esc(res.releaseName || '')}${isSnap ? ' · Managed by Snap Store — run sudo snap refresh glyphdesk' : asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
+                  <div class="setting-desc">${esc(res.releaseName || '')}${isSnap ? ' · Managed by Snap Store — run sudo snap refresh glyphbook' : asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
                 </div>
               </div>
               ${res.releaseNotes ? `<div class="upd-notes" id="${notesElId}"></div>` : ''}

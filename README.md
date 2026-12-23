@@ -1,4 +1,4 @@
-# GlyphDesk
+# GlyphBook
 
 A fast, crash-proof cross-platform workspace for **Plain Text, Rich Text, Markdown, Code, Excel, Draw & Charts, Email Viewers, Encrypted Vault Files, Sticky Notes, Calendar Reminders & Real-Time Live Sync**.
 
@@ -6,7 +6,7 @@ A fast, crash-proof cross-platform workspace for **Plain Text, Rich Text, Markdo
 
 ### Ubuntu / Linux — Snap Store
 ```bash
-sudo snap install glyphdesk
+sudo snap install glyphbook
 ```
 
 ### Ubuntu / Debian — Signed APT Repository (Auto-Updates via `sudo apt upgrade`)
@@ -16,15 +16,15 @@ curl -fsSL https://sriranjit.github.io/glyph/install.sh | sudo bash
 
 ### Windows 10 / 11 — WinGet or PowerShell
 ```powershell
-winget install SriRanjit.GlyphDesk
+winget install SriRanjit.GlyphBook
 ```
-Or portable PowerShell installer (registers `glyphdesk` & `glyphdesk-update` CLI commands):
+Or portable PowerShell installer (registers `glyphbook` & `glyphbook-update` CLI commands):
 ```powershell
 irm https://raw.githubusercontent.com/sriranjit/glyph/main/scripts/install-windows.ps1 | iex
 ```
 
 ### Direct Downloads
-Grab `.deb`, `.snap`, `.AppImage`, Windows Setup/Portable `.exe`, and Android `.apk` from [GitHub Releases](https://github.com/sriranjit/glyph/releases/latest) or the [GlyphDesk Download Portal](https://sriranjit.github.io/glyph).
+Grab `.deb`, `.snap`, `.AppImage`, Windows Setup/Portable `.exe`, and Android `.apk` from [GitHub Releases](https://github.com/sriranjit/glyph/releases/latest) or the [GlyphBook Download Portal](https://sriranjit.github.io/glyph).
 
 ## Highlights
 - **Crash- & Shutdown-Proof Persistence**: Atomic session + draft persistence (`fsync` + `.bak` recovery) so nothing is lost across restarts.
@@ -38,6 +38,6 @@ Grab `.deb`, `.snap`, `.AppImage`, Windows Setup/Portable `.exe`, and Android `.
 ```bash
 npm install
 npm start
-npm run dist:linux    # -> dist/glyphdesk_*.deb & dist/GlyphDesk-*.AppImage
-npm run dist:win      # -> dist/GlyphDesk-Setup-*.exe & dist/GlyphDesk-Portable-*.exe
+npm run dist:linux    # -> dist/glyphbook_*.deb & dist/GlyphBook-*.AppImage
+npm run dist:win      # -> dist/GlyphBook-Setup-*.exe & dist/GlyphBook-Portable-*.exe
 ```

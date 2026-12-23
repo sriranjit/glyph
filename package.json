@@ -1,8 +1,8 @@
 {
-  "name": "glyphdesk",
-  "version": "1.1.0",
+  "name": "glyphbook",
+  "version": "1.2.0",
   "glyphPatch": 0,
-  "description": "GlyphDesk - Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync",
+  "description": "GlyphBook - Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync",
   "author": { "name": "Sri Ranjit M", "email": "sriranjitmohan26@gmail.com" },
   "homepage": "https://sriranjit.github.io/glyph",
   "license": "MIT",
@@ -23,9 +23,9 @@
   },
   "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.0.0" },
   "build": {
-    "appId": "com.sriranjit.glyphdesk",
-    "productName": "GlyphDesk",
-    "executableName": "glyphdesk",
+    "appId": "com.sriranjit.glyphbook",
+    "productName": "GlyphBook",
+    "executableName": "glyphbook",
     "afterPack": "build/afterPack.js",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["src/**/*", "build/icon.png", "build/icon.svg", "build/icon.ico", "package.json"],
@@ -36,19 +36,19 @@
       "synopsis": "Modern desktop workspace for text, Markdown, code, Excel & Draw",
       "maintainer": "Sri Ranjit M <sriranjitmohan26@gmail.com>",
       "desktop": {
-        "Name": "GlyphDesk",
+        "Name": "GlyphBook",
         "Comment": "Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync",
-        "StartupWMClass": "glyphdesk",
+        "StartupWMClass": "glyphbook",
         "StartupNotify": "false",
         "Actions": "open-sticky-notes;"
       }
     },
     "appImage": {
-      "artifactName": "GlyphDesk-${version}.${ext}"
+      "artifactName": "GlyphBook-${version}.${ext}"
     },
     "deb": {
-      "packageName": "glyphdesk",
-      "artifactName": "glyphdesk_${version}_${arch}.${ext}",
+      "packageName": "glyphbook",
+      "artifactName": "glyphbook_${version}_${arch}.${ext}",
       "afterInstall": "build/afterInstall.sh"
     },
     "win": {
@@ -61,11 +61,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "GlyphDesk",
-      "artifactName": "GlyphDesk-Setup-${version}.${ext}"
+      "shortcutName": "GlyphBook",
+      "artifactName": "GlyphBook-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "GlyphDesk-Portable-${version}.${ext}"
+      "artifactName": "GlyphBook-Portable-${version}.${ext}"
     }
   }
 }

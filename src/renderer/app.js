@@ -1550,7 +1550,7 @@
 
   function updateWindowTitle() {
     const t = curTab();
-    const label = t ? `${t.saved ? '' : '● '}${t.name} — GlyphDesk` : 'GlyphDesk';
+    const label = t ? `${t.saved ? '' : '● '}${t.name} — GlyphBook` : 'GlyphBook';
     document.title = label;
     if (global.api && global.api.setTitle) {
       global.api.setTitle(label);
@@ -3989,14 +3989,14 @@
     if (!els.btnUpdatePill) return;
     if (res && res.ok && res.hasUpdate && res.isHotPatch && res.patchNumber) {
       els.btnUpdatePill.innerHTML = `${Glyph.Icons.update}<span>Patch ${res.patchNumber}</span>`;
-      els.btnUpdatePill.title = `GlyphDesk v${res.currentVersion} (Patch ${res.patchNumber}) is available — instant update`;
+      els.btnUpdatePill.title = `GlyphBook v${res.currentVersion} (Patch ${res.patchNumber}) is available — instant update`;
       els.btnUpdatePill.classList.remove('hide');
     } else if (res && res.ok && res.hasUpdate && res.latestVersion) {
       const label = res.isSameVersionBuild && res.patchNumber
         ? `Update v${res.latestVersion} P${res.patchNumber}`
         : `Update v${res.latestVersion}`;
       els.btnUpdatePill.innerHTML = `${Glyph.Icons.update}<span>${esc(label)}</span>`;
-      els.btnUpdatePill.title = 'A new version of GlyphDesk is available';
+      els.btnUpdatePill.title = 'A new version of GlyphBook is available';
       els.btnUpdatePill.classList.remove('hide');
     } else {
       els.btnUpdatePill.classList.add('hide');

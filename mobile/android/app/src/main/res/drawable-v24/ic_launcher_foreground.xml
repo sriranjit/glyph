@@ -1,57 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Subtle shadow layer -->
+    <!-- GlyphBook F1 Balanced Glass Stack (pure vector, optically centered in 66dp Android safe circle) -->
     <group
-        android:translateX="23.92"
-        android:translateY="28.61"
-        android:scaleX="2.35"
-        android:scaleY="2.35">
+        android:translateX="13.83"
+        android:translateY="11.80"
+        android:scaleX="0.162"
+        android:scaleY="0.162">
+
+        <!-- Soft ambient drop shadow behind front page -->
         <path
-            android:pathData="M12.5,3 H6 A2.2,2.2 0 0,0 3.8,5.2 V18.8 A2.2,2.2 0 0,0 6,21 H18 A2.2,2.2 0 0,0 20.2,18.8 V12.5"
-            android:strokeWidth="2.0"
-            android:strokeColor="#2E1B1240"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:pathData="M160,132 H316 A40,40 0 0,1 356,172 V388 A40,40 0 0,1 316,428 H160 A40,40 0 0,1 120,388 V172 A40,40 0 0,1 160,132 Z"
+            android:fillColor="#48130A3F" />
+
+        <!-- Back frosted glass sheet (rotated +7 deg around 281, 239) -->
+        <group
+            android:rotation="7"
+            android:pivotX="281"
+            android:pivotY="239">
+            <path
+                android:pathData="M212,96 H350 A40,40 0 0,1 390,136 V342 A40,40 0 0,1 350,382 H212 A40,40 0 0,1 172,342 V136 A40,40 0 0,1 212,96 Z"
+                android:fillColor="#3AFFFFFF"
+                android:strokeWidth="2.5"
+                android:strokeColor="#48FFFFFF" />
+        </group>
+
+        <!-- Middle frosted lavender sheet (rotated +3 deg around 259, 251) -->
+        <group
+            android:rotation="3"
+            android:pivotX="259"
+            android:pivotY="251">
+            <path
+                android:pathData="M188,106 H330 A40,40 0 0,1 370,146 V356 A40,40 0 0,1 330,396 H188 A40,40 0 0,1 148,356 V146 A40,40 0 0,1 188,106 Z"
+                android:fillColor="#74FFFFFF"
+                android:strokeWidth="2.5"
+                android:strokeColor="#66FFFFFF" />
+        </group>
+
+        <!-- Front satin-white bound page -->
+        <path android:pathData="M160,120 H316 A40,40 0 0,1 356,160 V376 A40,40 0 0,1 316,416 H160 A40,40 0 0,1 120,376 V160 A40,40 0 0,1 160,120 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="120"
+                    android:startY="120"
+                    android:endX="356"
+                    android:endY="416">
+                    <item android:offset="0.0" android:color="#FFFFFFFF" />
+                    <item android:offset="0.72" android:color="#FFF5F3FF" />
+                    <item android:offset="1.0" android:color="#FFE4DEFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Subtle indigo book spine accent -->
         <path
-            android:pathData="M8,16.8 H16"
-            android:strokeWidth="2.0"
-            android:strokeColor="#2E1B1240"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:pathData="M160,120 H176 V416 H160 C138,416 120,398 120,376 V160 C120,138 138,120 160,120 Z"
+            android:fillColor="#2B4F46E5" />
+
+        <!-- Glowing cyan-to-indigo bookmark ribbon -->
+        <path android:pathData="M286,120 H322 V194 L304,178 L286,194 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="304"
+                    android:startY="120"
+                    android:endX="304"
+                    android:endY="194">
+                    <item android:offset="0.0" android:color="#FF38BDF8" />
+                    <item android:offset="1.0" android:color="#FF6366F1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Soft violet anchor dot -->
         <path
-            android:pathData="M18.6,2.4 A1.85,1.85 0 1,1 21.22,5.02 L13.1,13.14 L9.45,14.05 L10.36,10.4 L18.6,2.4 Z"
-            android:strokeWidth="2.0"
-            android:strokeColor="#2E1B1240"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
-    </group>
-    <!-- Crisp pure-vector white Glyph emblem (scales infinitely with zero blur or gaps) -->
-    <group
-        android:translateX="23.92"
-        android:translateY="27.21"
-        android:scaleX="2.35"
-        android:scaleY="2.35">
+            android:pathData="M212,160 A14,14 0 1,1 211.99,160 Z"
+            android:fillColor="#386C5CE7" />
         <path
-            android:pathData="M12.5,3 H6 A2.2,2.2 0 0,0 3.8,5.2 V18.8 A2.2,2.2 0 0,0 6,21 H18 A2.2,2.2 0 0,0 20.2,18.8 V12.5"
-            android:strokeWidth="2.0"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:pathData="M212,167 A7,7 0 1,1 211.99,167 Z"
+            android:fillColor="#FF6C5CE7" />
+
+        <!-- 3 crisp sculpted violet glyph bars -->
         <path
-            android:pathData="M8,16.8 H16"
-            android:strokeWidth="2.0"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:pathData="M208,228 H306 A10,10 0 0,1 306,248 H208 A10,10 0 0,1 208,228 Z"
+            android:fillColor="#FF4F46E5" />
         <path
-            android:pathData="M18.6,2.4 A1.85,1.85 0 1,1 21.22,5.02 L13.1,13.14 L9.45,14.05 L10.36,10.4 L18.6,2.4 Z"
-            android:strokeWidth="2.0"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:pathData="M208,270 H278 A10,10 0 0,1 278,290 H208 A10,10 0 0,1 208,270 Z"
+            android:fillColor="#FF8B7BFF" />
+        <path
+            android:pathData="M207,312 H295 A9,9 0 0,1 295,330 H207 A9,9 0 0,1 207,312 Z"
+            android:fillColor="#FFC4B5FD" />
     </group>
 </vector>
