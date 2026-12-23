@@ -1602,6 +1602,7 @@
       snap: 'Snap Store (Ubuntu / Linux)',
       deb: 'Debian / Ubuntu (.deb / APT)',
       appimage: 'Linux AppImage',
+      'ms-store': 'Microsoft Store (Windows)',
       'win-exe': 'Windows Installer (.exe / WinGet)',
       'win-portable': 'Windows Portable (.exe)',
       dev: 'Development Build'
@@ -1832,6 +1833,15 @@
           const asset = res.asset;
           const notesElId = 'upd-notes-box';
           const isSnap = res.installType === 'snap';
+          const isMsStore = res.installType === 'ms-store';
+          const isStoreManaged = isSnap || isMsStore;
+          const storeHint = isSnap
+            ? ' · Managed by Snap Store — run sudo snap refresh glyphbook'
+            : isMsStore
+              ? ' · Managed by Microsoft Store — updates install automatically via Microsoft Store → Library'
+              : asset
+                ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})`
+                : '';
           const installBtnLabel =
             res.installType === 'deb'
               ? 'Download & Install .deb'
@@ -1849,13 +1859,13 @@
               <div class="upd-version-row" style="border-color:rgba(139,123,255,0.4);background:var(--accent-soft)">
                 <div style="flex:1">
                   <div class="setting-label" style="color:var(--accent)">${headingText}</div>
-                  <div class="setting-desc">${esc(res.releaseName || '')}${isSnap ? ' · Managed by Snap Store — run sudo snap refresh glyphbook' : asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
+                  <div class="setting-desc">${esc(res.releaseName || '')}${storeHint}</div>
                 </div>
               </div>
               ${res.releaseNotes ? `<div class="upd-notes" id="${notesElId}"></div>` : ''}
               <div style="display:flex;gap:8px;justify-content:flex-end">
                 ${res.releaseUrl ? `<button type="button" class="btn-secondary" id="upd-open-rel">Open Release Page ↗</button>` : ''}
-                ${!isSnap && asset ? `<button type="button" class="btn-primary ai-grad-btn" id="upd-install-btn">${esc(installBtnLabel)}</button>` : ''}
+                ${!isStoreManaged && asset ? `<button type="button" class="btn-primary ai-grad-btn" id="upd-install-btn">${esc(installBtnLabel)}</button>` : ''}
               </div>
             </div>
           `;

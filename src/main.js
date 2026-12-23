@@ -2307,6 +2307,7 @@ ipcMain.handle('ai:generate', async (event, req) => {
 /* ---------- GitHub Releases Auto-Updater & App Metadata IPC ---------- */
 function detectInstallType() {
   if (process.platform === 'win32') {
+    if (process.windowsStore) return 'ms-store';
     return process.env.PORTABLE_EXECUTABLE_FILE ? 'win-portable' : 'win-exe';
   }
   if (process.platform === 'linux') {
@@ -2344,6 +2345,7 @@ function compareSemver(a, b) {
 function pickReleaseAsset(assets, installType) {
   const list = Array.isArray(assets) ? assets : [];
   const findBy = (re) => list.find((a) => a && a.name && re.test(a.name));
+  if (installType === 'ms-store') return null;
   if (installType === 'snap') return findBy(/\.snap$/i) || null;
   if (installType === 'deb') return findBy(/glyphbook.*\.deb$/i) || findBy(/\.deb$/i) || findBy(/\.AppImage$/i) || null;
   if (installType === 'appimage') return findBy(/\.AppImage$/i) || findBy(/\.deb$/i) || null;
@@ -2448,7 +2450,8 @@ ipcMain.handle('update:check', async (_e, override) => {
       : null;
 
     // Same-version Option A Hot Patch / Same-Version Build Detection
-    if (cmp === 0 && Array.isArray(data.assets)) {
+    // Microsoft Store (MSIX/APPX) Policy 10.2.4: updates are delivered strictly through the Store.
+    if (installType !== 'ms-store' && cmp === 0 && Array.isArray(data.assets)) {
       const manifestAsset = data.assets.find((a) => a && a.name === 'patch-manifest.json');
       if (manifestAsset && isAllowedUpdateDownloadUrl(manifestAsset.browser_download_url)) {
         try {
@@ -2548,6 +2551,9 @@ ipcMain.handle('update:check', async (_e, override) => {
 });
 
 ipcMain.handle('update:installPatch', async (_e, opts) => {
+  if (process.windowsStore) {
+    return { ok: false, error: 'Microsoft Store builds are updated automatically via the Microsoft Store.' };
+  }
   const { downloadUrl, expectedSha256, patchNumber } = opts || {};
   if (!isAllowedUpdateDownloadUrl(downloadUrl)) {
     return { ok: false, error: 'Invalid patch download URL' };
@@ -2751,6 +2757,9 @@ ipcMain.handle('sync:push', async (_e, opts) => {
 });
 
 ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
+  if (process.windowsStore) {
+    return { ok: false, error: 'Microsoft Store builds are updated automatically via the Microsoft Store.' };
+  }
   const { downloadUrl, fileName, installType: reqType } = opts || {};
   if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) {
     return { ok: false, error: 'Invalid download URL' };

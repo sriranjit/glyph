@@ -13,6 +13,7 @@
     "dist:linux:dir": "electron-builder --linux dir",
     "dist:win": "electron-builder --win",
     "dist:win:portable": "electron-builder --win portable -c.win.signAndEditExecutable=false",
+    "dist:win:store": "electron-builder --win appx",
     "apt:build": "bash scripts/build-apt-repo.sh",
     "patch:build": "node scripts/build-patch.js",
     "winget:generate": "node scripts/generate-winget-manifests.js"
@@ -52,8 +53,21 @@
       "afterInstall": "build/afterInstall.sh"
     },
     "win": {
-      "target": ["nsis", "portable"],
+      "target": ["nsis", "portable", "appx"],
       "icon": "build/icon.ico"
+    },
+    "appx": {
+      "applicationId": "GlyphBook",
+      "identityName": "SriRanjitM.GlyphBook",
+      "publisher": "CN=17A946CE-78CC-46F4-B871-93B4D35BB9A3",
+      "publisherDisplayName": "Sri Ranjit M",
+      "displayName": "GlyphBook",
+      "backgroundColor": "transparent",
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.22621.0",
+      "languages": ["en-US"],
+      "showNameOnTiles": false,
+      "artifactName": "GlyphBook-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
