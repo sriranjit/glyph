@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   build-and-publish-snap:
-    if: ${{ !inputs.metadata_only }}
+    if: ${{ !inputs.metadata_only && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository

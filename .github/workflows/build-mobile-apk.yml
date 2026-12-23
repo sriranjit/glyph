@@ -51,13 +51,14 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            VER=$(node -p "require('./package.json').version")
-            TAG="v${VER}"
+            VER=$(node -p "require('./mobile/package.json').version")
+            TAG="mobile-v${VER}"
           fi
-          VER="${TAG#v}"
+          VER="${TAG#mobile-v}"
+          VER="${VER#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "Building GlyphBook Mobile APK for ${TAG} (version ${VER})"
+          echo "Building GlyphBook Android APKs for ${TAG} (version ${VER})"
 
       - name: Install Mobile Dependencies & Sync Capacitor Android
         working-directory: mobile
@@ -104,8 +105,8 @@ jobs:
             exit 1
           fi
           VER="${{ steps.meta.outputs.version }}"
-          DIRECT_OUT="$RUNNER_TEMP/GlyphBook-Mobile-${VER}.apk"
-          STORE_OUT="$RUNNER_TEMP/GlyphBook-Mobile-Store-${VER}.apk"
+          DIRECT_OUT="$RUNNER_TEMP/GlyphBook-${VER}.apk"
+          STORE_OUT="$RUNNER_TEMP/GlyphBook-Store-${VER}.apk"
           cp "$DIRECT_APK" "$DIRECT_OUT"
           cp "$STORE_APK" "$STORE_OUT"
           ls -lh "$DIRECT_OUT" "$STORE_OUT"
@@ -130,10 +131,10 @@ jobs:
       - name: Upload APK Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GlyphBook-Mobile-${{ steps.meta.outputs.version }}-apks
+          name: GlyphBook-${{ steps.meta.outputs.version }}-apks
           path: |
-            ${{ runner.temp }}/GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk
-            ${{ runner.temp }}/GlyphBook-Mobile-Store-${{ steps.meta.outputs.version }}.apk
+            ${{ runner.temp }}/GlyphBook-${{ steps.meta.outputs.version }}.apk
+            ${{ runner.temp }}/GlyphBook-Store-${{ steps.meta.outputs.version }}.apk
 
       - name: Attach APKs to GitHub Release
         env:
@@ -143,8 +144,8 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              "$RUNNER_TEMP/GlyphBook-Mobile-${VER}.apk" \
-              "$RUNNER_TEMP/GlyphBook-Mobile-Store-${VER}.apk" \
+              "$RUNNER_TEMP/GlyphBook-${VER}.apk" \
+              "$RUNNER_TEMP/GlyphBook-Store-${VER}.apk" \
               --clobber
             echo "Uploaded Direct & Store APKs to GitHub Release $TAG"
           else

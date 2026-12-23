@@ -7,7 +7,7 @@
 (function (global) {
   const GM = (global.GlyphMobile = global.GlyphMobile || {});
 
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
   const APP_PATCH = 0;
   const REPO_OWNER = 'sriranjit';
   const REPO_NAME = 'glyph';
@@ -84,7 +84,7 @@
     const apiBase = String(opts.apiBase || global.__GLYPH_MOBILE_UPDATE_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
     const currentVersion = String(opts.currentVersion || APP_VERSION);
     const currentPatch = typeof opts.currentPatch === 'number' ? opts.currentPatch : APP_PATCH;
-    const url = `${apiBase}/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
+    const url = `${apiBase}/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=10`;
     try {
       const res = await fetch(url, {
         cache: 'no-store',
@@ -93,16 +93,27 @@
       if (!res.ok) {
         return { ok: false, currentVersion, currentPatch, error: `GitHub returned HTTP ${res.status}` };
       }
-      const rel = await res.json();
-      const latestVersion = String(rel.tag_name || rel.name || '').replace(/^v/i, '').trim();
+      const listRaw = await res.json();
+      const releases = Array.isArray(listRaw) ? listRaw.filter((r) => r && !r.draft && !r.prerelease) : [listRaw];
+      const pickApkFromRelease = (relObj) => {
+        const list = Array.isArray(relObj && relObj.assets) ? relObj.assets : [];
+        const isDirect = (n) => /^(glyphbook|glyphbook-mobile)-[0-9].*\.apk$/i.test(n || '') && !/store/i.test(n || '');
+        return (
+          list.find((a) => isDirect(a.name)) ||
+          list.find((a) => /glyphbook.*\.apk$/i.test(a.name || '') && !/store/i.test(a.name || '')) ||
+          list.find((a) => /glyph-mobile.*\.apk$/i.test(a.name || '')) ||
+          list.find((a) => /\.apk$/i.test(a.name || '') && !/store/i.test(a.name || '')) ||
+          list.find((a) => /\.apk$/i.test(a.name || '')) ||
+          null
+        );
+      };
+      const parseTagVer = (relObj) => String((relObj && (relObj.tag_name || relObj.name)) || '').replace(/^mobile-v/i, '').replace(/^v/i, '').trim();
+      const apkReleases = releases.filter((r) => pickApkFromRelease(r));
+      apkReleases.sort((a, b) => compareVersions(parseTagVer(b), parseTagVer(a)));
+      const rel = apkReleases[0] || releases[0] || {};
+      const latestVersion = parseTagVer(rel);
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
-      const isDirectApk = (name) => /glyphbook-mobile-[0-9].*\.apk$/i.test(name || '') && !/store/i.test(name || '');
-      const apkAsset =
-        assets.find((a) => isDirectApk(a.name)) ||
-        assets.find((a) => /glyphbook-mobile.*\.apk$/i.test(a.name || '') && !/store/i.test(a.name || '')) ||
-        assets.find((a) => /glyph-mobile.*\.apk$/i.test(a.name || '')) ||
-        assets.find((a) => /\.apk$/i.test(a.name || '')) ||
-        null;
+      const apkAsset = pickApkFromRelease(rel);
       const storeBuild = await isStoreBuild();
 
       const cmp = latestVersion ? compareVersions(latestVersion, currentVersion) : 0;
@@ -143,7 +154,7 @@
         isStoreBuild: storeBuild,
         isPatch,
         patchNumber,
-        releaseName: rel.name || `Glyph v${latestVersion}`,
+        releaseName: rel.name || `GlyphBook v${latestVersion}`,
         releaseNotes,
         releaseUrl: rel.html_url || `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`,
         apkAsset: apkAsset

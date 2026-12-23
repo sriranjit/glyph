@@ -1,8 +1,8 @@
 {
-  "name": "glyph-mobile",
-  "version": "1.0.10",
+  "name": "glyphbook-mobile",
+  "version": "1.2.1",
   "private": true,
-  "description": "Glyph Mobile — Portable Notes, Todo, Tracker, Sticky Notes & Live Sync Android App",
+  "description": "GlyphBook Mobile — Portable Notes, Markdown, Todo, Tracker, Draw, Sticky Notes & Live Sync Android App",
   "scripts": {
     "sync": "cap sync android",
     "copy": "cap copy android"

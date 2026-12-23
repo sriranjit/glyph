@@ -1,0 +1,5 @@
+GlyphBook v1.2.1 (Android):
+• Dedicated Store build (GlyphBook-Store-1.2.1.apk) with zero sideload permissions for IzzyOnDroid, Samsung Galaxy Store & OPPO App Market
+• Cleaner APK naming (GlyphBook-1.2.1.apk & GlyphBook-Store-1.2.1.apk)
+• Improved update checker supporting independent mobile releases
+• Includes Markdown preview, Vector Draw Live Sync, multi-select archive/delete & floating sticky notes
