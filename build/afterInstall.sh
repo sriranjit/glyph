@@ -27,9 +27,12 @@ if [ -n "$GLYPH_APT_URL" ] && [ -d /etc/apt/sources.list.d ]; then
   fi
 fi
 
-# Provide convenient 'glyph' CLI alias alongside 'glyphdesk' (without clobbering dpkg /usr/bin)
-if [ -x /usr/bin/glyphdesk ] && [ -d /usr/local/bin ]; then
-  ln -sf /usr/bin/glyphdesk /usr/local/bin/glyph 2>/dev/null || true
+# Register 'glyphdesk' command in /usr/bin and convenient 'glyph' CLI alias in /usr/local/bin
+if [ -x /opt/GlyphDesk/glyphdesk ]; then
+  ln -sf /opt/GlyphDesk/glyphdesk /usr/bin/glyphdesk 2>/dev/null || true
+  if [ -d /usr/local/bin ]; then
+    ln -sf /opt/GlyphDesk/glyphdesk /usr/local/bin/glyph 2>/dev/null || true
+  fi
 fi
 
 # Add native right-click "Open Sticky Notes" taskbar/dock action to glyphdesk.desktop
