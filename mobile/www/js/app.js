@@ -21,6 +21,7 @@
     sync: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>',
     check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
     floatWin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><rect x="11" y="11" width="8" height="8" rx="1.5" fill="currentColor" fill-opacity="0.22"/></svg>',
+    draw: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/></svg>',
     close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
   };
 
@@ -30,6 +31,7 @@
   let activeTab = 'notes'; // notes | todo | tracker | stickies
   let activeNoteId = null;
   let activeTrackerId = null;
+  let activeDrawController = null;
   let noteSearch = '';
   let noteSelectMode = false;
   let selectedNoteIds = new Set();
@@ -92,6 +94,17 @@
 
   function isMarkdownNote(note) {
     return Boolean(note && (note.fileType === 'md' || /\.(md|markdown)$/i.test(note.title || '')));
+  }
+
+  function isDrawNote(note) {
+    return Boolean(note && (note.fileType === 'draw' || /\.gdraw$/i.test(note.title || '')));
+  }
+
+  function cleanupActiveDraw() {
+    if (activeDrawController) {
+      try { activeDrawController.destroy(); } catch {}
+      activeDrawController = null;
+    }
   }
 
   function renderSanitizedMarkdown(mdText) {
@@ -563,6 +576,39 @@
       }
     },
     onRemoteUpdate({ itemId, kind, data }) {
+      if (kind === 'draw' || (data && data.kind === 'glyph-draw')) {
+        const note = state.notes.find((n) => n.id === itemId);
+        if (!note || !note.syncShareCode || !GM.Draw) return;
+        const localScene = GM.Draw.parseOrCreate(note.content, note.title);
+        const mergedScene = GM.Draw.mergeScenes(localScene, data);
+        const mergedJson = GM.Draw.serialize(mergedScene);
+        const remoteNormJson = GM.Draw.serialize(GM.Draw.parseOrCreate(data, note.title));
+        const remoteTitle = String((data && data.title) || '').trim();
+        if (remoteTitle) {
+          const titled = remoteTitle.endsWith('.gdraw') ? remoteTitle : `${remoteTitle}.gdraw`;
+          if (titled !== note.title) {
+            note.title = titled;
+            if (activeNoteId === note.id) {
+              const titleEl = $('#note-editor-title');
+              if (titleEl && document.activeElement !== titleEl) titleEl.value = note.title;
+              $('#top-title').textContent = note.title;
+            }
+          }
+        }
+        if (mergedJson !== note.content) {
+          note.content = mergedJson;
+          note.updatedAt = Date.now();
+          persist();
+          if (activeNoteId === note.id && activeDrawController) {
+            activeDrawController.applyRemoteScene(mergedScene);
+          }
+        }
+        if (mergedJson !== remoteNormJson) {
+          scheduleLivePush('draw', note, 250);
+        }
+        return;
+      }
+
       if (kind === 'file') {
         const note = state.notes.find((n) => n.id === itemId);
         if (!note || !note.syncShareCode) return;
@@ -625,7 +671,12 @@
     syncPushTimer = setTimeout(async () => {
       syncPushTimer = null;
       if (!item.syncShareCode) return;
-      if (kind === 'file') {
+      if (kind === 'draw') {
+        if (!GM.Draw) return;
+        const scene = GM.Draw.parseOrCreate(item.content, item.title);
+        scene.title = String(item.title || scene.title || 'Shared Drawing').replace(/\.gdraw$/i, '');
+        await syncClient.pushPayload(item.id, item.syncShareCode, scene);
+      } else if (kind === 'file') {
         const text = String(item.content || '').replace(/\r\n/g, '\n');
         const isMd = isMarkdownNote(item);
         const res = await syncClient.pushPayload(item.id, item.syncShareCode, {
@@ -788,6 +839,7 @@
       return true;
     }
     if (activeNoteId || activeTrackerId) {
+      cleanupActiveDraw();
       syncClient.unwatch();
       activeNoteId = null;
       activeTrackerId = null;
@@ -800,6 +852,7 @@
   function switchTab(tab) {
     if (noteSelectMode) exitNoteSelectMode(false);
     if (activeNoteId || activeTrackerId) {
+      cleanupActiveDraw();
       syncClient.unwatch();
       activeNoteId = null;
       activeTrackerId = null;
@@ -893,25 +946,40 @@
     const cardsHtml = list.length
       ? `<div class="card-list">${list
           .map((n) => {
-            const snippet = String(n.content || '').replace(/\n\s*\n+/g, '\n').trim().slice(0, 140) || 'Empty note…';
-            const lines = String(n.content || '').split('\n').length;
-            const isMd = isMarkdownNote(n);
+            const isDraw = isDrawNote(n);
+            const isMd = !isDraw && isMarkdownNote(n);
             const isSel = noteSelectMode && selectedNoteIds.has(n.id);
+            let bodySnippetHtml = '';
+            let metaLeft = '';
+            if (isDraw && GM.Draw) {
+              const st = GM.Draw.getStats(n.content);
+              const thumbSvg = GM.Draw.renderThumbnailSvg(n.content);
+              bodySnippetHtml = thumbSvg
+                ? `<div class="draw-card-thumb">${thumbSvg}</div>`
+                : '<div class="card-snippet">Empty drawing canvas — tap to sketch or add charts…</div>';
+              metaLeft = `${st.elements} item${st.elements === 1 ? '' : 's'}${st.charts ? ` · ${st.charts} chart${st.charts === 1 ? '' : 's'}` : ''}`;
+            } else {
+              const snippet = String(n.content || '').replace(/\n\s*\n+/g, '\n').trim().slice(0, 140) || 'Empty note…';
+              const lines = String(n.content || '').split('\n').length;
+              bodySnippetHtml = `<div class="card-snippet">${esc(snippet)}</div>`;
+              metaLeft = `${lines} line${lines === 1 ? '' : 's'} · ${String(n.content || '').length} chars`;
+            }
             const inner = `
               <div class="item-card${noteSelectMode ? ' is-selectable' : ''}${isSel ? ' is-selected' : ''}" data-open-note="${esc(n.id)}">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1">
                     ${noteSelectMode ? `<span class="note-sel-box" aria-hidden="true">${ICONS.check}</span>` : ''}
-                    <div class="card-title">${esc(n.title || 'Untitled Note')}</div>
+                    <div class="card-title">${esc(n.title || (isDraw ? 'Untitled Drawing' : 'Untitled Note'))}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+                    ${isDraw ? '<span class="badge-draw">DRAW</span>' : ''}
                     ${isMd ? '<span class="badge-md">MD</span>' : ''}
                     ${n.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
                   </div>
                 </div>
-                <div class="card-snippet">${esc(snippet)}</div>
+                ${bodySnippetHtml}
                 <div class="card-meta">
-                  <span>${lines} line${lines === 1 ? '' : 's'} · ${String(n.content || '').length} chars</span>
+                  <span>${metaLeft}</span>
                   <span>${esc(formatRelTime(n.updatedAt))}</span>
                 </div>
               </div>
@@ -1040,8 +1108,16 @@
   function openNote(id, initialMdMode = 'preview') {
     const note = state.notes.find((n) => n.id === id);
     if (!note) return;
+    cleanupActiveDraw();
     activeNoteId = id;
     activeTrackerId = null;
+    if (isDrawNote(note)) {
+      updateChrome();
+      renderDrawEditor(note);
+      if (note.syncShareCode) syncClient.watch(note.id, note.syncShareCode);
+      else syncClient.unwatch();
+      return;
+    }
     // Markdown notes ALWAYS open in Preview by default on mobile; user taps Source to edit!
     noteMdView = isMarkdownNote(note) ? initialMdMode : 'source';
     noteHistory = { noteId: id, undo: [note.content || ''], redo: [] };
@@ -1052,6 +1128,76 @@
     } else {
       syncClient.unwatch();
     }
+  }
+
+  function renderDrawEditor(note) {
+    cleanupActiveDraw();
+    if (!GM.Draw) {
+      toast('Draw module unavailable', 'error');
+      return;
+    }
+    $('#main-surface').innerHTML = `
+      <div class="editor-meta-bar">
+        <input type="text" class="editor-title-inp" id="note-editor-title" value="${esc(note.title || '')}" placeholder="Drawing title…">
+        <button type="button" class="sync-pill" id="btn-note-sync"></button>
+        <button type="button" class="mini-del" id="btn-draw-delete" title="Delete Drawing" aria-label="Delete">${ICONS.trash}</button>
+      </div>
+      <div class="mdraw-host" id="mdraw-host"></div>
+    `;
+    updateEditorSyncPill(note);
+
+    const titleInp = $('#note-editor-title');
+    titleInp.addEventListener('input', () => {
+      note.title = titleInp.value;
+      note.updatedAt = Date.now();
+      $('#top-title').textContent = note.title || 'Drawing';
+      persist();
+      if (note.syncShareCode) scheduleLivePush('draw', note, 450);
+    });
+
+    $('#btn-note-sync').addEventListener('click', () => openItemSyncSheet('draw', note));
+    $('#btn-draw-delete').addEventListener('click', () => {
+      cleanupActiveDraw();
+      if (note.syncShareCode) syncClient.unwatch();
+      state.notes = state.notes.filter((n) => n.id !== note.id);
+      persist();
+      activeNoteId = null;
+      render();
+      toast('Drawing deleted', 'info');
+    });
+
+    activeDrawController = GM.Draw.mountStudio($('#mdraw-host'), {
+      initialScene: GM.Draw.parseOrCreate(note.content, note.title),
+      openSheet,
+      onToast: toast,
+      onChange(nextJson) {
+        note.content = nextJson;
+        note.updatedAt = Date.now();
+        persist();
+        if (note.syncShareCode) scheduleLivePush('draw', note, 380);
+      }
+    });
+  }
+
+  function createNewDrawing(name = '') {
+    const count = state.notes.filter((n) => isDrawNote(n)).length + 1;
+    const title = name || `Drawing ${count}.gdraw`;
+    const scene = GM.Draw ? GM.Draw.createDefaultScene(title) : { v: 1, kind: 'glyph-draw', title, width: 1120, height: 680, elements: [], deletedIds: {} };
+    const note = {
+      id: GM.Storage.genId('note'),
+      title,
+      fileType: 'draw',
+      content: JSON.stringify(scene),
+      updatedAt: Date.now(),
+      syncShareCode: null,
+      syncStatus: '',
+      syncBaseContent: null
+    };
+    state.notes.unshift(note);
+    persist();
+    activeTab = 'notes';
+    openNote(note.id);
+    return note;
   }
 
   function bindMarkdownPreviewCheckboxes(pvEl, note) {
@@ -1782,8 +1928,9 @@
   /* ---------- LIVE SYNC SHARE SHEET (QR + Share Code) ---------- */
   function openItemSyncSheet(kind, item) {
     const isFile = kind === 'file';
+    const isDraw = kind === 'draw';
     const isShared = Boolean(item.syncShareCode);
-    const label = isFile ? 'Note' : 'Tracker';
+    const label = isDraw ? 'Drawing' : isFile ? 'Note' : 'Tracker';
     const qrHtml = isShared ? buildQrSvg(item.syncShareCode, 176) : '';
 
     openSheet({
@@ -1815,7 +1962,10 @@
           <button type="button" class="btn btn-primary" id="mob-start-sync" style="width:100%">Start Live Sync &amp; Generate QR</button>
         `,
       onBind(body, close) {
-        const openBig = () => openLargeQrLightbox(item.syncShareCode, isFile ? (item.title || 'Shared Note') : (item.data && item.data.title) || 'Shared Tracker');
+        const openBig = () => openLargeQrLightbox(
+          item.syncShareCode,
+          isDraw ? (item.title || 'Shared Drawing') : isFile ? (item.title || 'Shared Note') : (item.data && item.data.title) || 'Shared Tracker'
+        );
         body.querySelector('#mob-qr-frame')?.addEventListener('click', openBig);
         body.querySelector('#mob-big-qr-btn')?.addEventListener('click', openBig);
 
@@ -1831,7 +1981,7 @@
           if (isFile) item.syncBaseContent = null;
           persist();
           close();
-          if (isFile) updateEditorSyncPill(item);
+          if (isFile || isDraw) updateEditorSyncPill(item);
           else updateTrackerSyncPill(item);
           toast('Stopped Live Sync — local copy kept', 'info');
         });
@@ -1843,17 +1993,23 @@
           btn.textContent = 'Encrypting & creating room…';
           fb.textContent = '';
 
-          const isMd = isFile && isMarkdownNote(item);
-          const payload = isFile
-            ? {
-                v: 1,
-                kind: 'file',
-                fileType: isMd ? 'md' : 'plain',
-                title: item.title || (isMd ? 'Shared Note.md' : 'Shared Note.txt'),
-                content: String(item.content || '').replace(/\r\n/g, '\n'),
-                updatedAt: Date.now()
-              }
-            : item.data;
+          let payload;
+          if (isDraw && GM.Draw) {
+            payload = GM.Draw.parseOrCreate(item.content, item.title);
+            payload.title = String(item.title || payload.title || 'Shared Drawing').replace(/\.gdraw$/i, '');
+          } else if (isFile) {
+            const isMd = isMarkdownNote(item);
+            payload = {
+              v: 1,
+              kind: 'file',
+              fileType: isMd ? 'md' : 'plain',
+              title: item.title || (isMd ? 'Shared Note.md' : 'Shared Note.txt'),
+              content: String(item.content || '').replace(/\r\n/g, '\n'),
+              updatedAt: Date.now()
+            };
+          } else {
+            payload = item.data;
+          }
 
           const res = await syncClient.createRoom({
             itemId: item.id,
@@ -1866,7 +2022,7 @@
             item.syncStatus = 'live';
             if (isFile) item.syncBaseContent = payload.content;
             persist();
-            if (isFile) updateEditorSyncPill(item);
+            if (isFile || isDraw) updateEditorSyncPill(item);
             else updateTrackerSyncPill(item);
             openItemSyncSheet(kind, item);
             toast('Live Sync active!', 'success');
@@ -1890,7 +2046,7 @@
       closeSheet();
       activeTab = 'notes';
       openNote(existingNote.id);
-      return { ok: true, kind: 'file', alreadyOpen: true };
+      return { ok: true, kind: isDrawNote(existingNote) ? 'draw' : 'file', alreadyOpen: true };
     }
     const existingTrk = state.trackers.find((t) => t.syncShareCode === code);
     if (existingTrk) {
@@ -1902,6 +2058,30 @@
 
     const res = await syncClient.joinRoom(code);
     if (!res || !res.ok) return res || { ok: false, error: 'Could not join shared room.' };
+
+    const isDraw = res.kind === 'draw' || (res.data && res.data.kind === 'glyph-draw');
+    if (isDraw && GM.Draw) {
+      const scene = GM.Draw.parseOrCreate(res.data || {}, 'Shared Drawing.gdraw');
+      const rawTitle = String(scene.title || 'Shared Drawing').trim();
+      const title = rawTitle.endsWith('.gdraw') ? rawTitle : `${rawTitle}.gdraw`;
+      const note = {
+        id: GM.Storage.genId('note'),
+        title,
+        fileType: 'draw',
+        content: GM.Draw.serialize(scene),
+        updatedAt: Date.now(),
+        syncShareCode: res.shareCode,
+        syncStatus: 'live',
+        syncBaseContent: null
+      };
+      state.notes.unshift(note);
+      persist();
+      closeSheet();
+      activeTab = 'notes';
+      openNote(note.id);
+      toast('Joined Live Drawing!', 'success');
+      return { ok: true, kind: 'draw', item: note };
+    }
 
     const isFile = res.kind === 'file' || (res.data && res.data.kind === 'file');
     if (isFile) {
@@ -1945,7 +2125,7 @@
 
   function openJoinSyncSheet() {
     openSheet({
-      title: 'Join Live Note or Tracker',
+      title: 'Join Live Note, Drawing or Tracker',
       bodyHtml: `
         <div id="qr-scan-area" class="hide">
           <div class="scanner-box">
@@ -2217,7 +2397,7 @@
   function triggerImportFile(mode) {
     importMode = mode;
     const inp = $('#hidden-file-input');
-    inp.accept = mode === 'json' ? '.json,application/json' : '.txt,.md,.markdown,text/plain,text/markdown';
+    inp.accept = mode === 'json' ? '.json,application/json' : '.txt,.md,.markdown,.gdraw,text/plain,text/markdown,application/json';
     inp.value = '';
     inp.click();
   }
@@ -2239,10 +2419,16 @@
     updateChrome();
     if (activeNoteId) {
       const note = state.notes.find((n) => n.id === activeNoteId);
-      if (note) { renderNoteEditor(note); return; }
+      if (note) {
+        if (isDrawNote(note)) renderDrawEditor(note);
+        else renderNoteEditor(note);
+        return;
+      }
+      cleanupActiveDraw();
       activeNoteId = null;
       updateChrome();
     }
+    cleanupActiveDraw();
     if (activeTrackerId) {
       const trk = state.trackers.find((t) => t.id === activeTrackerId);
       if (trk) { renderTrackerDetail(trk); return; }
@@ -2255,20 +2441,66 @@
     else if (activeTab === 'stickies') renderStickiesTab();
   }
 
+  function openNewNoteChooser() {
+    openSheet({
+      title: 'Create New',
+      bodyHtml: `
+        <div class="new-note-choices">
+          <button type="button" class="new-note-choice" data-new-kind="plain">
+            <span class="nnc-ico">${ICONS.notes}</span>
+            <div class="nnc-txt">
+              <div class="nnc-title">Plain Text Note</div>
+              <div class="nnc-sub">Fast offline note with optional Live Sync (.txt)</div>
+            </div>
+          </button>
+          <button type="button" class="new-note-choice" data-new-kind="md">
+            <span class="nnc-ico"><span class="badge-md" style="font-size:11px;padding:4px 7px">MD</span></span>
+            <div class="nnc-txt">
+              <div class="nnc-title">Markdown Note</div>
+              <div class="nnc-sub">Formatted preview + source toggle (.md)</div>
+            </div>
+          </button>
+          <button type="button" class="new-note-choice" data-new-kind="draw">
+            <span class="nnc-ico nnc-ico-draw">${ICONS.draw}</span>
+            <div class="nnc-txt">
+              <div class="nnc-title">Drawing &amp; Charts</div>
+              <div class="nnc-sub">Sketch, shapes, text &amp; graphs with Live Sync (.gdraw)</div>
+            </div>
+          </button>
+        </div>
+      `,
+      onBind(body, close) {
+        body.querySelectorAll('[data-new-kind]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const k = btn.dataset.newKind;
+            close();
+            if (k === 'draw') {
+              createNewDrawing();
+            } else {
+              const isMd = k === 'md';
+              const note = {
+                id: GM.Storage.genId('note'),
+                title: `Note ${state.notes.length + 1}.${isMd ? 'md' : 'txt'}`,
+                fileType: isMd ? 'md' : 'plain',
+                content: '',
+                updatedAt: Date.now(),
+                syncShareCode: null,
+                syncStatus: '',
+                syncBaseContent: null
+              };
+              state.notes.unshift(note);
+              persist();
+              openNote(note.id, 'source');
+            }
+          });
+        });
+      }
+    });
+  }
+
   function handleFabClick() {
     if (activeTab === 'notes') {
-      const note = {
-        id: GM.Storage.genId('note'),
-        title: `Note ${state.notes.length + 1}.txt`,
-        content: '',
-        updatedAt: Date.now(),
-        syncShareCode: null,
-        syncStatus: '',
-        syncBaseContent: null
-      };
-      state.notes.unshift(note);
-      persist();
-      openNote(note.id);
+      openNewNoteChooser();
     } else if (activeTab === 'tracker') {
       createNewTracker();
     } else if (activeTab === 'stickies') {
@@ -2318,12 +2550,13 @@
           }
         } else {
           const fname = file.name || 'Imported.txt';
-          const isMd = /\.(md|markdown)$/i.test(fname);
+          const isDraw = /\.gdraw$/i.test(fname);
+          const isMd = !isDraw && /\.(md|markdown)$/i.test(fname);
           const note = {
             id: GM.Storage.genId('note'),
             title: fname,
-            fileType: isMd ? 'md' : 'plain',
-            content: text.replace(/\r\n/g, '\n'),
+            fileType: isDraw ? 'draw' : isMd ? 'md' : 'plain',
+            content: isDraw && GM.Draw ? GM.Draw.serialize(GM.Draw.parseOrCreate(text, fname)) : text.replace(/\r\n/g, '\n'),
             updatedAt: Date.now(),
             syncShareCode: null,
             syncStatus: '',
@@ -2388,6 +2621,8 @@
     getState: () => state,
     switchTab,
     openNote,
+    createNewDrawing,
+    openNewNoteChooser,
     openTracker,
     openStickyEditor,
     openJoinSyncSheet,

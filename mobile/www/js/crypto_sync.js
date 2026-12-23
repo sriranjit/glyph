@@ -73,7 +73,12 @@
   }
 
   function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker' }) {
-    const payload = kind === 'file' ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' } : { u: dbUrl, r: roomId, k: keyB64 };
+    const payload =
+      kind === 'file'
+        ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' }
+        : kind === 'draw'
+          ? { u: dbUrl, r: roomId, k: keyB64, t: 'draw' }
+          : { u: dbUrl, r: roomId, k: keyB64 };
     return SHARE_PREFIX + bytesToBase64Url(te.encode(JSON.stringify(payload)));
   }
 
@@ -92,7 +97,7 @@
     const dbUrl = normalizeDbUrl(parsed && parsed.u);
     const roomId = String((parsed && parsed.r) || '').trim();
     const keyB64 = String((parsed && parsed.k) || '').trim();
-    const kind = parsed && parsed.t === 'file' ? 'file' : 'tracker';
+    const kind = parsed && parsed.t === 'file' ? 'file' : parsed && parsed.t === 'draw' ? 'draw' : 'tracker';
     if (!dbUrl) throw new Error('Share Code contains an invalid database URL.');
     if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) throw new Error('Share Code contains an invalid room ID.');
     const keyBytes = base64UrlToBytes(keyB64);
@@ -324,7 +329,7 @@
       const dbUrl = normalizeDbUrl(chosenUrl);
       if (!dbUrl) return { ok: false, error: 'Invalid Firebase Realtime Database URL.' };
 
-      const prefix = kind === 'file' ? 'txt_' : 'trk_';
+      const prefix = kind === 'file' ? 'txt_' : kind === 'draw' ? 'drw_' : 'trk_';
       const roomId = prefix + bytesToBase64Url(randomBytes(12));
       const keyBytes = randomBytes(32);
       const keyB64 = bytesToBase64Url(keyBytes);
