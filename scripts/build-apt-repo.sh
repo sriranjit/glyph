@@ -151,11 +151,13 @@ if [ "\$(id -u)" -ne 0 ]; then
 fi
 
 echo "==> Setting up GlyphDesk APT repository..."
-apt-get update -qq
-apt-get install -y -qq curl ca-certificates gnupg >/dev/null 2>&1 || true
-
 mkdir -p /usr/share/keyrings /etc/apt/sources.list.d
 rm -f "\$LEGACY_LIST"
+
+if ! command -v curl >/dev/null 2>&1 || ! command -v gpg >/dev/null 2>&1; then
+  apt-get update -qq --allow-releaseinfo-change || apt-get update -qq || true
+  apt-get install -y -qq curl ca-certificates gnupg >/dev/null 2>&1 || true
+fi
 
 if [ "${IS_SIGNED}" = "true" ] && curl -fsSL "\${SITE_URL}/glyphdesk.gpg" | gpg --dearmor --yes -o "\$KEYRING"; then
   chmod 644 "\$KEYRING"
@@ -166,7 +168,7 @@ else
 fi
 
 echo "==> Installing GlyphDesk..."
-apt-get update
+apt-get update --allow-releaseinfo-change
 apt-get install -y glyphdesk
 
 echo ""
