@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies & build Linux .deb and .AppImage
         run: |
           npm ci
-          npm run dist:linux
+          npx electron-builder --linux --publish never
           ls -lh dist/*.deb dist/*.AppImage
 
       - name: Upload Linux installers to GitHub Release
@@ -54,7 +54,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           npm ci
-          npm run dist:win
+          npx electron-builder --win --publish never
           Get-ChildItem dist\*.exe | Format-Table Name, Length
 
       - name: Upload Windows installers to GitHub Release
