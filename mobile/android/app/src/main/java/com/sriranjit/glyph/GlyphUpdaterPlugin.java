@@ -14,11 +14,13 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Native Android APK Self-Updater Plugin for Glyph Mobile.
@@ -35,6 +37,93 @@ public class GlyphUpdaterPlugin extends Plugin {
             || lower.startsWith("https://objects.githubusercontent.com/")
             || lower.startsWith("https://release-assets.githubusercontent.com/")
             || lower.startsWith("https://github-releases.githubusercontent.com/");
+    }
+
+    private static boolean isAllowedMetaUrl(String url) {
+        if (isAllowedDownloadUrl(url)) return true;
+        if (url == null) return false;
+        String lower = url.trim().toLowerCase();
+        return lower.startsWith("https://api.github.com/repos/sriranjit/glyph/")
+            || lower.startsWith("https://raw.githubusercontent.com/sriranjit/glyph/");
+    }
+
+    /**
+     * Fetches small JSON/text metadata (such as patch-manifest.json from GitHub Releases)
+     * natively so Android WebView CORS does not block github.com -> release-assets redirects.
+     */
+    @PluginMethod
+    public void fetchText(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        if (!isAllowedMetaUrl(rawUrl)) {
+            call.reject("Untrusted metadata URL.");
+            return;
+        }
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = rawUrl;
+                int redirects = 0;
+                while (redirects < 6) {
+                    if (!currentUrl.toLowerCase().startsWith("https://")) {
+                        call.reject("Only HTTPS URLs are allowed.");
+                        return;
+                    }
+                    URL u = new URL(currentUrl);
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setUseCaches(false);
+                    conn.setConnectTimeout(12000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestProperty("User-Agent", "Glyph-Mobile-Updater/1.0");
+                    conn.setRequestProperty("Cache-Control", "no-cache");
+                    conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.isEmpty()) {
+                            call.reject("Redirect missing Location header.");
+                            return;
+                        }
+                        currentUrl = loc;
+                        redirects++;
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        call.reject("Metadata fetch failed with HTTP " + code);
+                        return;
+                    }
+                    break;
+                }
+                if (conn == null) {
+                    call.reject("Too many redirects while fetching metadata.");
+                    return;
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    int total = 0;
+                    while ((read = in.read(buf)) != -1) {
+                        total += read;
+                        if (total > 512 * 1024) {
+                            call.reject("Metadata response too large.");
+                            return;
+                        }
+                        baos.write(buf, 0, read);
+                    }
+                }
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                res.put("text", new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Metadata fetch failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
     }
 
     @PluginMethod

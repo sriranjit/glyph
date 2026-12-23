@@ -40,6 +40,46 @@
     return `${(b / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  function parsePatchMetaFromBody(body) {
+    const raw = String(body || '');
+    const m = raw.match(/<!--\s*glyph-patch-meta:\s*(\{[\s\S]*?\})\s*-->/i);
+    if (!m) return null;
+    try {
+      const parsed = JSON.parse(m[1]);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function stripPatchMetaFromBody(body) {
+    return String(body || '')
+      .replace(/<!--\s*glyph-patch-meta:\s*\{[\s\S]*?\}\s*-->/gi, '')
+      .trim();
+  }
+
+  async function fetchManifestJson(manifestUrl) {
+    if (!manifestUrl) return null;
+    const plugin = getNativeUpdaterPlugin();
+    // 1) Native Android bridge avoids WebView CORS blocks on github.com -> release-assets redirects
+    if (plugin && typeof plugin.fetchText === 'function') {
+      try {
+        const res = await plugin.fetchText({ url: manifestUrl });
+        if (res && typeof res.text === 'string' && res.text.trim()) {
+          return JSON.parse(res.text);
+        }
+      } catch {}
+    }
+    // 2) Standard fetch fallback (works in Node/Electron or CORS-allowed origins)
+    try {
+      const mRes = await fetch(manifestUrl, { cache: 'no-store' });
+      if (mRes.ok) {
+        return await mRes.json();
+      }
+    } catch {}
+    return null;
+  }
+
   async function checkForUpdates(opts = {}) {
     const apiBase = String(opts.apiBase || global.__GLYPH_MOBILE_UPDATE_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
     const currentVersion = String(opts.currentVersion || APP_VERSION);
@@ -47,6 +87,7 @@
     const url = `${apiBase}/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
     try {
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: { Accept: 'application/vnd.github+json' }
       });
       if (!res.ok) {
@@ -64,26 +105,28 @@
       let hasUpdate = cmp > 0;
       let isPatch = false;
       let patchNumber = 0;
-      let releaseNotes = String(rel.body || '').trim();
+      let releaseNotes = stripPatchMetaFromBody(rel.body);
 
-      // Same-version Patch Update detection via patch-manifest.json
+      // Same-version Patch Update detection:
+      // 1) Native Android fetch of patch-manifest.json (zero CORS) -> 2) browser fetch -> 3) embedded release body metadata (CORS-free via api.github.com)
       if (cmp === 0 && apkAsset) {
         const manifestAsset = assets.find((a) => a && a.name === 'patch-manifest.json');
+        let mJson = null;
         if (manifestAsset && manifestAsset.browser_download_url) {
-          try {
-            const mRes = await fetch(manifestAsset.browser_download_url);
-            if (mRes.ok) {
-              const mJson = await mRes.json();
-              const targetVer = String((mJson && mJson.version) || latestVersion).replace(/^v/i, '').trim();
-              const remoteMobilePatch = Number(mJson && (mJson.mobilePatch !== undefined ? mJson.mobilePatch : mJson.patch)) || 0;
-              if (targetVer === currentVersion && remoteMobilePatch > currentPatch) {
-                hasUpdate = true;
-                isPatch = true;
-                patchNumber = remoteMobilePatch;
-                if (mJson && mJson.notes) releaseNotes = String(mJson.notes).trim();
-              }
-            }
-          } catch {}
+          mJson = await fetchManifestJson(manifestAsset.browser_download_url);
+        }
+        if (!mJson) {
+          mJson = parsePatchMetaFromBody(rel.body);
+        }
+        if (mJson) {
+          const targetVer = String((mJson && mJson.version) || latestVersion).replace(/^v/i, '').trim();
+          const remoteMobilePatch = Number(mJson && (mJson.mobilePatch !== undefined ? mJson.mobilePatch : mJson.patch)) || 0;
+          if (targetVer === currentVersion && remoteMobilePatch > currentPatch) {
+            hasUpdate = true;
+            isPatch = true;
+            patchNumber = remoteMobilePatch;
+            if (mJson && mJson.notes) releaseNotes = String(mJson.notes).trim();
+          }
         }
       }
 
