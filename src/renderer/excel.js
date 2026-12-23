@@ -97,6 +97,23 @@
     { label: 'Clear Fill', bg: '', fg: '' }
   ];
 
+  const STATUS_DROPDOWN_OPTIONS = [
+    { value: 'Working Fine', bg: '#b6d7a8', fg: '#14532d' },
+    { value: 'Pending', bg: '#fff2cc', fg: '#78350f' },
+    { value: 'Not Working', bg: '#fecaca', fg: '#7f1d1d' },
+    { value: 'Already Went', bg: '#a4c2f4', fg: '#1e3a8a' },
+    { value: 'SQL Fix', bg: '#e0e7ff', fg: '#3730a3' },
+    { value: 'Verified by Dev', bg: '#dcfce7', fg: '#166534' },
+    { value: 'No Need', bg: '#e2e8f0', fg: '#334155' },
+    { value: 'Issue / Revert', bg: '#f6b26b', fg: '#7c2d12' }
+  ];
+
+  const KNOWN_STATUS_KEYS = new Set([
+    'working fine', 'not working', 'already went', 'pending', 'no need',
+    'sql fix', 'verified by dev', 'issue / revert', 'already verified',
+    'working fine(issue)', 'working fine (issue)', 'done', 'in progress', 'blocked'
+  ]);
+
   const DEFAULT_ROW_H = 28;
   const VIRT_THRESHOLD = 160;
   const VIRT_OVERSCAN = 36;
@@ -125,6 +142,8 @@
   let cachedFrozenRows = [];
   let cachedBodyRows = [];
   let cachedVisCols = [];
+  let cachedStatusCols = new Set();
+  let cachedBetaDates = null;
   let virtStart = 0;
   let virtEnd = 0;
   let scrollRaf = 0;
@@ -225,6 +244,8 @@
         frozenCols: Math.max(0, Math.min(maxCols, Number(s.frozenCols) || 0)),
         hiddenRows,
         hiddenCols,
+        statusCols: Array.isArray(s.statusCols) ? [...new Set(s.statusCols.map(Number).filter((n) => Number.isInteger(n) && n >= 0))] : [],
+        disabledStatusCols: Array.isArray(s.disabledStatusCols) ? [...new Set(s.disabledStatusCols.map(Number).filter((n) => Number.isInteger(n) && n >= 0))] : [],
         tableTheme: String(s.tableTheme || 'default'),
         rows
       };
@@ -292,6 +313,8 @@
       frozenCols: sh.frozenCols || 0,
       hiddenRows: (sh.hiddenRows || []).slice(),
       hiddenCols: (sh.hiddenCols || []).slice(),
+      statusCols: (sh.statusCols || []).slice(),
+      disabledStatusCols: (sh.disabledStatusCols || []).slice(),
       tableTheme: sh.tableTheme || 'default',
       rows: sh.rows.map((r) => (Array.isArray(r) ? r.map((c) => (c && typeof c === 'object' ? { ...c } : c)) : []))
     };
@@ -624,6 +647,305 @@
     const b = parseInt(m[3], 16);
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     return lum > 0.58 ? '#111827' : '#ffffff';
+  }
+
+  /* ---------- Status Column Detection & Google Sheets Status Dropdown ---------- */
+  function detectStatusColumns(sh) {
+    const out = new Set(Array.isArray(sh.statusCols) ? sh.statusCols : []);
+    const disabled = new Set(Array.isArray(sh.disabledStatusCols) ? sh.disabledStatusCols : []);
+    const row0 = (sh.rows && sh.rows[0]) || [];
+    let foundHeaderMatch = false;
+    for (let c = 0; c < sh.colWidths.length; c++) {
+      if (disabled.has(c)) continue;
+      const raw = row0[c];
+      const txt = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+      if (/\bstatus\b/i.test(txt)) {
+        out.add(c);
+        foundHeaderMatch = true;
+      }
+    }
+
+    // Legacy Beta Update.xlsx heuristic (when row 0 has no explicit Status header):
+    // require a strong status-value ratio so Accounts/Notes columns aren't falsely flagged!
+    if (!foundHeaderMatch && sh.rows.length > 2) {
+      const hits = new Map();
+      const totals = new Map();
+      const maxC = Math.min(sh.colWidths.length, 12);
+      const step = sh.rows.length > 3000 ? Math.floor(sh.rows.length / 2000) : 1;
+      for (let r = 0; r < sh.rows.length; r += step) {
+        const row = sh.rows[r];
+        if (!row) continue;
+        for (let c = 0; c < maxC; c++) {
+          if (disabled.has(c)) continue;
+          const raw = row[c];
+          if (!raw) continue;
+          const v = String(typeof raw === 'object' ? (raw.v ?? '') : raw).trim().toLowerCase();
+          if (!v) continue;
+          totals.set(c, (totals.get(c) || 0) + 1);
+          if (KNOWN_STATUS_KEYS.has(v)) {
+            hits.set(c, (hits.get(c) || 0) + 1);
+          }
+        }
+      }
+      hits.forEach((cnt, colIdx) => {
+        const tot = totals.get(colIdx) || 1;
+        if (cnt >= 3 && cnt / tot >= 0.35) out.add(colIdx);
+      });
+    }
+
+    disabled.forEach((c) => out.delete(c));
+    return out;
+  }
+
+  function isStatusEligibleRow(sh, r) {
+    if (r === 0) {
+      // Skip header row if row 0 contains a Status header label
+      const row0 = sh.rows[0] || [];
+      for (let c = 0; c < row0.length; c++) {
+        const raw = row0[c];
+        const txt = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+        if (/\bstatus\b/i.test(txt)) return false;
+      }
+    }
+    const row = sh.rows[r] || [];
+    const c0 = String(typeof row[0] === 'object' && row[0] ? (row[0].v ?? '') : (row[0] ?? '')).trim();
+    const c1 = String(typeof row[1] === 'object' && row[1] ? (row[1].v ?? '') : (row[1] ?? '')).trim();
+    const c2 = String(typeof row[2] === 'object' && row[2] ? (row[2].v ?? '') : (row[2] ?? '')).trim();
+    // Skip BETA UPDATE date banner rows & standalone date/section headers
+    if (c1.toUpperCase() === 'BETA UPDATE') return false;
+    const dateRe = /^(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})(?:\s*[-—].*)?$/;
+    if ((dateRe.test(c0) && !c1 && !c2) || (dateRe.test(c1) && !c0 && !c2)) return false;
+    if (!c0 && !c2 && /^(?:beta|legacy|ui|master|spring):?$/i.test(c1)) return false;
+    return true;
+  }
+
+  function rowHasAnyText(sh, r, skipCol) {
+    const row = sh.rows[r];
+    if (!row) return false;
+    const lim = Math.min(row.length, 10);
+    for (let c = 0; c < lim; c++) {
+      if (c === skipCol) continue;
+      const raw = row[c];
+      if (!raw) continue;
+      const v = String(typeof raw === 'object' ? (raw.v ?? '') : raw).trim();
+      if (v) return true;
+    }
+    return false;
+  }
+
+  function resolveStatusColors(val, cellBg, cellFg) {
+    const low = String(val || '').trim().toLowerCase();
+    const match = STATUS_DROPDOWN_OPTIONS.find((o) => o.value.toLowerCase() === low);
+    if (match) return { bg: match.bg, fg: match.fg };
+    if (low.startsWith('working')) return { bg: '#b6d7a8', fg: '#14532d' };
+    if (low.includes('not working') || low.includes('fail')) return { bg: '#fecaca', fg: '#7f1d1d' };
+    if (low.includes('already')) return { bg: '#a4c2f4', fg: '#1e3a8a' };
+    if (low.includes('sql')) return { bg: '#e0e7ff', fg: '#3730a3' };
+    if (low.includes('pending')) return { bg: '#fff2cc', fg: '#78350f' };
+    if (cellBg) return { bg: cellBg, fg: cellFg || autoContrastFg(cellBg) };
+    return { bg: 'var(--bg-subtle)', fg: 'var(--fg-primary)' };
+  }
+
+  function toggleStatusColumn(colIdx) {
+    if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
+    const sh = currentSheet();
+    pushUndo();
+    const isCurrently = cachedStatusCols.has(colIdx);
+    sh.statusCols = Array.isArray(sh.statusCols) ? sh.statusCols.filter((c) => c !== colIdx) : [];
+    sh.disabledStatusCols = Array.isArray(sh.disabledStatusCols) ? sh.disabledStatusCols.filter((c) => c !== colIdx) : [];
+    if (isCurrently) {
+      sh.disabledStatusCols.push(colIdx);
+    } else {
+      sh.statusCols.push(colIdx);
+    }
+    emitChange();
+    renderGrid(true);
+    if (opts.onToast) {
+      opts.onToast(isCurrently ? `Disabled Status dropdown on column ${colLabel(colIdx)}` : `Enabled Status dropdown on column ${colLabel(colIdx)}`, 'info');
+    }
+  }
+
+  function openStatusDropdown(anchorEl, r, c) {
+    if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
+    const sh = currentSheet();
+    const curCell = getCellObj(sh, r, c);
+    const curVal = curCell.v.trim();
+
+    // Merge standard options + any unique non-empty values already used in this Status column
+    const options = STATUS_DROPDOWN_OPTIONS.map((o) => ({ ...o }));
+    const seen = new Set(options.map((o) => o.value.toLowerCase()));
+    const scanStart = Math.max(0, sh.rows.length - 500);
+    for (let ri = scanStart; ri < sh.rows.length; ri++) {
+      if (ri === 0) continue;
+      const v = getCellObj(sh, ri, c).v.trim();
+      if (!v || v.length > 36) continue;
+      const low = v.toLowerCase();
+      if (!seen.has(low) && options.length < 16) {
+        seen.add(low);
+        const col = resolveStatusColors(v, getCellObj(sh, ri, c).bg, getCellObj(sh, ri, c).fg);
+        options.push({ value: v, bg: col.bg, fg: col.fg });
+      }
+    }
+
+    const html = `
+      <div class="popover-title">Status</div>
+      <div class="xls-status-pop-list">
+        ${options
+          .map((opt) => {
+            const active = curVal.toLowerCase() === opt.value.toLowerCase();
+            return `<button type="button" class="popover-menu-item xls-status-opt${active ? ' active' : ''}" data-st-val="${esc(opt.value)}" data-st-bg="${esc(opt.bg)}" data-st-fg="${esc(opt.fg)}">
+              <span class="xls-status-chip" style="background:${esc(opt.bg)};color:${esc(opt.fg)}">${esc(opt.value)}</span>
+              ${active ? '<span class="shortcut">✓</span>' : ''}
+            </button>`;
+          })
+          .join('')}
+      </div>
+      <div class="popover-divider"></div>
+      <button type="button" class="popover-menu-item" data-st-act="custom"><span>Type custom value…</span></button>
+      ${curVal ? '<button type="button" class="popover-menu-item" data-st-act="clear"><span>Clear status</span></button>' : ''}
+    `;
+
+    Glyph.UI.openPopover(anchorEl, html, (pop, close) => {
+      pop.addEventListener('click', (ev) => {
+        const optBtn = ev.target.closest('[data-st-val]');
+        if (optBtn) {
+          const nextVal = optBtn.dataset.stVal;
+          const nextBg = optBtn.dataset.stBg || '';
+          const nextFg = optBtn.dataset.stFg || '';
+          close();
+          pushUndo();
+          const cell = getCellObj(sh, r, c);
+          cell.f = '';
+          cell.v = nextVal;
+          if (nextBg && nextBg.startsWith('#')) {
+            cell.bg = nextBg;
+            cell.fg = nextFg;
+          }
+          writeCellObj(sh, r, c, cell);
+          selAnchor = { r, c };
+          selFocus = { r, c };
+          selMode = 'cell';
+          emitChange();
+          renderBodyRowsOnly(true);
+          syncToolbarState();
+          return;
+        }
+        const actBtn = ev.target.closest('[data-st-act]');
+        if (!actBtn) return;
+        const act = actBtn.dataset.stAct;
+        close();
+        if (act === 'custom') {
+          startEditCell(r, c);
+        } else if (act === 'clear') {
+          pushUndo();
+          const cell = getCellObj(sh, r, c);
+          cell.v = '';
+          cell.f = '';
+          writeCellObj(sh, r, c, cell);
+          emitChange();
+          renderBodyRowsOnly(true);
+          syncToolbarState();
+        }
+      });
+    });
+  }
+
+  /* ---------- BETA Sheet Previous Date Toggle Controls ---------- */
+  function computeBetaDateToggleState(sh) {
+    if (!sh || !Glyph.BetaTemplate || typeof Glyph.BetaTemplate.findBetaDateSections !== 'function') {
+      return null;
+    }
+    const { sections, hasHeaderRow0 } = Glyph.BetaTemplate.findBetaDateSections(sh);
+    if (!sections || sections.length < 2) return null;
+
+    const latestSec = sections[sections.length - 1];
+    const prevSec = sections[sections.length - 2];
+    const startData = hasHeaderRow0 ? 1 : 0;
+    const hiddenSet = new Set(sh.hiddenRows || []);
+
+    // Is the immediately previous date section currently visible?
+    let prevHiddenCount = 0;
+    const prevLen = Math.max(1, prevSec.endRow - prevSec.startRow + 1);
+    for (let r = prevSec.startRow; r <= prevSec.endRow; r++) {
+      if (hiddenSet.has(r)) prevHiddenCount++;
+    }
+    const prevDateVisible = prevHiddenCount < Math.ceil(prevLen / 2);
+
+    // Are ALL earlier date rows currently visible (i.e., zero hidden rows before latestSec)?
+    let olderHiddenCount = 0;
+    for (let r = startData; r < latestSec.startRow; r++) {
+      if (hiddenSet.has(r)) olderHiddenCount++;
+    }
+    const allPrevVisible = olderHiddenCount === 0;
+
+    return {
+      sections,
+      hasHeaderRow0,
+      startData,
+      latestSec,
+      prevSec,
+      prevDateVisible,
+      allPrevVisible,
+      olderHiddenCount
+    };
+  }
+
+  function shortDateTag(lbl) {
+    const s = String(lbl || '').trim();
+    const m = s.match(/^(\d{1,2}\/\d{1,2})\/\d{2,4}/);
+    if (m) return m[1];
+    return s.length > 10 ? s.slice(0, 10) : s;
+  }
+
+  function toggleBetaPrevDateAlone() {
+    const sh = currentSheet();
+    const info = computeBetaDateToggleState(sh);
+    if (!info || !info.prevSec) return;
+    pushUndo();
+    const hiddenSet = new Set(sh.hiddenRows || []);
+    const { startRow, endRow, label } = info.prevSec;
+    if (info.prevDateVisible) {
+      for (let r = startRow; r <= endRow; r++) hiddenSet.add(r);
+    } else {
+      for (let r = startRow; r <= endRow; r++) hiddenSet.delete(r);
+    }
+    sh.hiddenRows = [...hiddenSet].sort((a, b) => a - b);
+    emitChange();
+    renderGrid(true);
+    if (!info.prevDateVisible) {
+      scrollToRow(workbook.activeSheet, startRow, true);
+    }
+    if (opts.onToast) {
+      opts.onToast(
+        info.prevDateVisible ? `Hidden previous date (${label})` : `Showing previous date (${label})`,
+        'info'
+      );
+    }
+  }
+
+  function toggleBetaAllPrevDates() {
+    const sh = currentSheet();
+    const info = computeBetaDateToggleState(sh);
+    if (!info) return;
+    pushUndo();
+    const hiddenSet = new Set(sh.hiddenRows || []);
+    const { startData, latestSec, allPrevVisible } = info;
+    if (allPrevVisible) {
+      for (let r = startData; r < latestSec.startRow; r++) hiddenSet.add(r);
+    } else {
+      for (let r = startData; r < latestSec.startRow; r++) hiddenSet.delete(r);
+    }
+    sh.hiddenRows = [...hiddenSet].sort((a, b) => a - b);
+    emitChange();
+    renderGrid(true);
+    if (opts.onToast) {
+      opts.onToast(
+        allPrevVisible
+          ? `Hidden all previous dates (showing ${latestSec.label} only)`
+          : 'Showing all previous dates',
+        'info'
+      );
+    }
   }
 
   /* ---------- Styling, Freeze & Hide/Unhide Mutations ---------- */
@@ -1213,6 +1535,7 @@
       <button type="button" class="popover-menu-item" data-xcm="hideCol"><span>Hide column ${colName}</span></button>
       ${hiddenCCount ? `<button type="button" class="popover-menu-item" data-xcm="unhideCols"><span>Unhide all columns (${hiddenCCount})</span></button>` : ''}
       <div class="popover-divider"></div>
+      <button type="button" class="popover-menu-item" data-xcm="toggleStatus"><span>${cachedStatusCols.has(colIdx) ? 'Disable' : 'Enable'} Status dropdown</span></button>
       <button type="button" class="popover-menu-item" data-xcm="freezeCol"><span>Freeze up to column ${colName}</span></button>
       ${sh.frozenCols > 0 ? '<button type="button" class="popover-menu-item" data-xcm="unfreezeCols"><span>Unfreeze columns</span></button>' : ''}
       <button type="button" class="popover-menu-item" data-xcm="autofit"><span>Auto-fit column width</span></button>
@@ -1231,6 +1554,7 @@
         else if (act === 'delCol') { selAnchor = { r: 0, c: colIdx }; selFocus = { r: sh.rows.length - 1, c: colIdx }; deleteSelectedColumns(); }
         else if (act === 'hideCol') { selAnchor = { r: 0, c: colIdx }; selFocus = { r: sh.rows.length - 1, c: colIdx }; hideSelectedCols(); }
         else if (act === 'unhideCols') unhideCols();
+        else if (act === 'toggleStatus') toggleStatusColumn(colIdx);
         else if (act === 'freezeCol') setFreezeCols(colIdx + 1);
         else if (act === 'unfreezeCols') setFreezeCols(0);
         else if (act === 'autofit') autoFitColumn(colIdx);
@@ -1389,6 +1713,8 @@
         <div class="xls-tb-spacer"></div>
 
         <div class="xls-tb-grp">
+          <button type="button" class="xls-beta-toggle-pill hide" id="xls-btn-beta-prev-one" title="Show or hide the immediately previous date alone"></button>
+          <button type="button" class="xls-beta-toggle-pill hide" id="xls-btn-beta-prev-all" title="Show or hide all previous dates"></button>
           <button type="button" class="xls-unhide-pill hide" id="xls-btn-unhide-all" title="Show all hidden rows &amp; columns"></button>
           <span class="xls-meta-count" id="xls-meta-count"></span>
         </div>
@@ -1448,6 +1774,8 @@
       filterWrap: rootEl.querySelector('#xls-filter-wrap'),
       filterInput: rootEl.querySelector('#xls-filter-input'),
       resetView: rootEl.querySelector('#xls-reset-view'),
+      btnBetaPrevOne: rootEl.querySelector('#xls-btn-beta-prev-one'),
+      btnBetaPrevAll: rootEl.querySelector('#xls-btn-beta-prev-all'),
       btnUnhideAll: rootEl.querySelector('#xls-btn-unhide-all'),
       metaCount: rootEl.querySelector('#xls-meta-count'),
       cellRef: rootEl.querySelector('#xls-cell-ref'),
@@ -1553,9 +1881,24 @@
       const wrapCls = cell.wrap === 'wrap' ? ' xls-wrap' : cell.wrap === 'overflow' ? ' xls-overflow' : '';
       const fColCls = isFCol ? (c === lastFrozenCol ? ' xls-frozen-col xls-freeze-col-edge' : ' xls-frozen-col') : '';
       const stAttr = styleBits.length ? ` style="${styleBits.join(';')}"` : '';
-      const cls = `xls-td${wrapCls}${fColCls}${inSel ? ' xls-sel' : ''}${isActive ? ' xls-active' : ''}${isFrozenHeader ? ' xls-frozen-td' : ''}`;
+      const isStatusCell = !isFrozenHeader && cachedStatusCols.has(c) && isStatusEligibleRow(sh, r);
       const displayVal = formatDisplayValue(cell.v, cell.fmt);
-      cellsHtml[ci] = `<td class="${cls}" data-r="${r}" data-c="${c}"${stAttr}>${esc(displayVal)}</td>`;
+
+      let innerHtml;
+      let extraStatusCls = '';
+      if (isStatusCell && (displayVal || rowHasAnyText(sh, r, c))) {
+        extraStatusCls = ' xls-td-status';
+        if (displayVal) {
+          const pillCol = resolveStatusColors(displayVal, cell.bg, cell.fg);
+          innerHtml = `<div class="xls-status-cell" data-status-r="${r}" data-status-c="${c}" title="Click to change status"><span class="xls-status-chip" style="background:${esc(pillCol.bg)};color:${esc(pillCol.fg)}">${esc(displayVal)}</span>${!isReadOnly ? '<span class="xls-status-chev">▾</span>' : ''}</div>`;
+        } else {
+          innerHtml = `<div class="xls-status-cell is-empty" data-status-r="${r}" data-status-c="${c}" title="Select status">${!isReadOnly ? '<span class="xls-status-ph">Status ▾</span>' : ''}</div>`;
+        }
+      } else {
+        innerHtml = esc(displayVal);
+      }
+      const cls = `xls-td${extraStatusCls}${wrapCls}${fColCls}${inSel ? ' xls-sel' : ''}${isActive ? ' xls-active' : ''}${isFrozenHeader ? ' xls-frozen-td' : ''}`;
+      cellsHtml[ci] = `<td class="${cls}" data-r="${r}" data-c="${c}"${stAttr}>${innerHtml}</td>`;
     }
 
     const rowUnhideChip =
@@ -1642,6 +1985,8 @@
     const prevScrollLeft = preserveScroll && dom.gridWrap ? dom.gridWrap.scrollLeft : 0;
 
     cachedVisCols = getVisibleColIndices(sh);
+    cachedStatusCols = detectStatusColumns(sh);
+    cachedBetaDates = computeBetaDateToggleState(sh);
     const split = computeVisibleRowsSplit(sh);
     cachedFrozenRows = split.frozenList;
     cachedBodyRows = split.bodyList;
@@ -1773,14 +2118,39 @@
 
     const hr = (sh.hiddenRows || []).length;
     const hc = (sh.hiddenCols || []).length;
+    const betaInfo = cachedBetaDates;
+
+    // Dedicated BETA Date Toggles (Prev Date Alone + All Prev Dates)
+    if (dom.btnBetaPrevOne && dom.btnBetaPrevAll) {
+      if (betaInfo) {
+        const prevTag = shortDateTag(betaInfo.prevSec.label);
+        dom.btnBetaPrevOne.classList.remove('hide');
+        dom.btnBetaPrevOne.classList.toggle('active', betaInfo.prevDateVisible);
+        dom.btnBetaPrevOne.textContent = betaInfo.prevDateVisible ? `Hide Prev (${prevTag})` : `Show Prev (${prevTag})`;
+        dom.btnBetaPrevOne.title = betaInfo.prevDateVisible
+          ? `Hide previous date alone (${betaInfo.prevSec.label})`
+          : `Show previous date alone (${betaInfo.prevSec.label})`;
+
+        dom.btnBetaPrevAll.classList.remove('hide');
+        dom.btnBetaPrevAll.classList.toggle('active', betaInfo.allPrevVisible);
+        dom.btnBetaPrevAll.textContent = betaInfo.allPrevVisible ? 'Hide Prev Dates' : 'Show Prev Dates';
+        dom.btnBetaPrevAll.title = betaInfo.allPrevVisible
+          ? `Hide all previous dates (keep ${betaInfo.latestSec.label} only)`
+          : `Show all previous dates (${betaInfo.olderHiddenCount} rows hidden)`;
+      } else {
+        dom.btnBetaPrevOne.classList.add('hide');
+        dom.btnBetaPrevAll.classList.add('hide');
+      }
+    }
+
     const hidBits = [];
-    if (hr) hidBits.push(`${hr} row${hr === 1 ? '' : 's'}`);
+    if (hr && !betaInfo) hidBits.push(`${hr} row${hr === 1 ? '' : 's'}`);
     if (hc) hidBits.push(`${hc} col${hc === 1 ? '' : 's'}`);
     if (dom.btnUnhideAll) {
       dom.btnUnhideAll.classList.toggle('hide', !hidBits.length);
       if (hidBits.length) dom.btnUnhideAll.textContent = `Show ${hidBits.join(' & ')} hidden`;
     }
-    dom.btnHide?.classList.toggle('active', hidBits.length > 0);
+    dom.btnHide?.classList.toggle('active', hr > 0 || hc > 0);
 
     const isFilteredOrSorted = Boolean(filterQuery.trim() || sortCol >= 0);
     dom.btnFilter?.classList.toggle('active', filterOpen || isFilteredOrSorted);
@@ -2088,12 +2458,25 @@
       });
     });
 
-    // Hide / Unhide Rows & Columns popover
+    // Hide / Unhide Rows & Columns popover (includes BETA previous dates toggles when applicable!)
     dom.btnHide.addEventListener('click', (e) => {
       const sh = currentSheet();
       const hr = (sh.hiddenRows || []).length;
       const hc = (sh.hiddenCols || []).length;
+      const betaInfo = cachedBetaDates;
+      const betaHtml = betaInfo
+        ? `
+        <div class="popover-title">BETA Previous Dates</div>
+        <button type="button" class="popover-menu-item" data-hs="betaPrevOne">
+          <span>${betaInfo.prevDateVisible ? 'Hide' : 'Show'} previous date alone (${esc(betaInfo.prevSec.label)})</span>
+        </button>
+        <button type="button" class="popover-menu-item" data-hs="betaPrevAll">
+          <span>${betaInfo.allPrevVisible ? 'Hide all previous dates' : `Show all previous dates (${betaInfo.olderHiddenCount} hidden)`}</span>
+        </button>
+        <div class="popover-divider"></div>`
+        : '';
       const html = `
+        ${betaHtml}
         <div class="popover-title">Hide / Show</div>
         <button type="button" class="popover-menu-item" data-hs="hideRows"><span>Hide selected row(s)</span></button>
         <button type="button" class="popover-menu-item" data-hs="hideCols"><span>Hide selected column(s)</span></button>
@@ -2106,13 +2489,18 @@
           const b = ev.target.closest('[data-hs]');
           if (!b) return;
           close();
-          if (b.dataset.hs === 'hideRows') hideSelectedRows();
+          if (b.dataset.hs === 'betaPrevOne') toggleBetaPrevDateAlone();
+          else if (b.dataset.hs === 'betaPrevAll') toggleBetaAllPrevDates();
+          else if (b.dataset.hs === 'hideRows') hideSelectedRows();
           else if (b.dataset.hs === 'hideCols') hideSelectedCols();
           else if (b.dataset.hs === 'unhideRows') unhideRows();
           else if (b.dataset.hs === 'unhideCols') unhideCols();
         });
       });
     });
+
+    dom.btnBetaPrevOne?.addEventListener('click', toggleBetaPrevDateAlone);
+    dom.btnBetaPrevAll?.addEventListener('click', toggleBetaAllPrevDates);
 
     // Insert / Delete Rows & Columns popover
     dom.btnGridOps.addEventListener('click', (e) => {
@@ -2419,6 +2807,21 @@
         return;
       }
 
+      // Status column interactive dropdown pill click (Shift+Click still extends range selection!)
+      const statusCellBtn = e.target.closest('[data-status-r]');
+      if (statusCellBtn && !isReadOnly && !e.shiftKey) {
+        const sr = Number(statusCellBtn.dataset.statusR);
+        const sc = Number(statusCellBtn.dataset.statusC);
+        selAnchor = { r: sr, c: sc };
+        selFocus = { r: sr, c: sc };
+        selMode = 'cell';
+        paintSelectionClasses();
+        e.preventDefault();
+        e.stopPropagation();
+        openStatusDropdown(statusCellBtn, sr, sc);
+        return;
+      }
+
       // Cell selection
       const td = e.target.closest('td.xls-td');
       if (!td || td.classList.contains('editing')) return;
@@ -2691,6 +3094,9 @@
     unhideRows,
     hideSelectedCols,
     unhideCols,
+    toggleBetaPrevDateAlone,
+    toggleBetaAllPrevDates,
+    toggleStatusColumn,
     parseOrCreate,
     createDefaultWorkbook,
     serialize,

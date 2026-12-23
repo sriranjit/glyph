@@ -9575,6 +9575,92 @@ body.zen-mode .statusbar {
 .xls-unhide-pill:hover {
   background: rgba(245, 158, 11, 0.22);
 }
+.xls-beta-toggle-pill {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.xls-beta-toggle-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.xls-beta-toggle-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.xls-td.xls-td-status {
+  padding: 2px 5px;
+}
+.xls-status-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 6px 0 2px;
+  border-radius: 99px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.xls-status-cell.is-empty {
+  width: 100%;
+  justify-content: flex-end;
+  padding: 0 4px;
+}
+.xls-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 11.3px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+.xls-status-chev {
+  font-size: 10px;
+  color: inherit;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+.xls-status-cell:hover .xls-status-chev {
+  opacity: 1;
+}
+.xls-status-ph {
+  font-size: 11px;
+  color: var(--fg-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.xls-td-status:hover .xls-status-ph,
+.xls-td-status.xls-active .xls-status-ph {
+  opacity: 0.85;
+}
+.xls-status-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.xls-status-opt {
+  padding: 5px 8px !important;
+}
 .xls-meta-count {
   font-size: 11px;
   color: var(--fg-muted);

@@ -81,6 +81,66 @@
   }
 
   /**
+   * Detect all chronological date sections inside a BETA sheet (works for both refined
+   * `Beta Updates` sheets with `BETA UPDATE` banner rows and legacy `Beta Update.xlsx` sheets
+   * with standalone `MM/DD/YYYY` date banner rows).
+   * Returns `{ sections: [{ label, startRow, endRow }], hasHeaderRow0 }`.
+   */
+  function findBetaDateSections(sheet) {
+    const rows = sheet && Array.isArray(sheet.rows) ? sheet.rows : [];
+    if (rows.length <= 1) return { sections: [], hasHeaderRow0: false };
+
+    const cellText = (r, c) => {
+      const raw = rows[r] && rows[r][c];
+      return String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+    };
+
+    const mergeSameDate = (rawList) => {
+      const merged = [];
+      for (const item of rawList) {
+        const prev = merged[merged.length - 1];
+        if (prev && prev.label.toLowerCase() === item.label.toLowerCase()) continue;
+        merged.push(item);
+      }
+      return merged.map((item, idx) => ({
+        label: item.label,
+        startRow: item.startRow,
+        endRow: idx + 1 < merged.length ? merged[idx + 1].startRow - 1 : rows.length - 1
+      }));
+    };
+
+    // 1. Check refined `BETA UPDATE` banner rows first
+    const refinedStarts = [];
+    for (let r = 1; r < rows.length; r++) {
+      if (cellText(r, 1).toUpperCase() === 'BETA UPDATE') {
+        refinedStarts.push({ label: cellText(r, 0) || `Row ${r + 1}`, startRow: r });
+      }
+    }
+    if (refinedStarts.length) {
+      return { sections: mergeSameDate(refinedStarts), hasHeaderRow0: true };
+    }
+
+    // 2. Fallback for legacy `Beta Update.xlsx` sheets: standalone MM/DD/YYYY or YYYY-MM-DD banner rows
+    const dateRe = /^(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})(?:\s*[-—].*)?$/;
+    const legacyStarts = [];
+    for (let r = 0; r < rows.length; r++) {
+      const c0 = cellText(r, 0);
+      const c1 = cellText(r, 1);
+      const c2 = cellText(r, 2);
+      if (dateRe.test(c0) && !c1 && !c2) {
+        legacyStarts.push({ label: c0, startRow: r });
+      } else if (dateRe.test(c1) && !c0 && !c2) {
+        legacyStarts.push({ label: c1, startRow: r });
+      }
+    }
+    if (legacyStarts.length) {
+      return { sections: mergeSameDate(legacyStarts), hasHeaderRow0: false };
+    }
+
+    return { sections: [], hasHeaderRow0: false };
+  }
+
+  /**
    * Locate the latest date section row in a BETA sheet and hide all earlier rows by default
    * (keeping Row 0 header visible when present). Users can unhide previous dates in 1 click!
    */
@@ -89,50 +149,21 @@
       return { latestStartRow: 0, hiddenCount: 0 };
     }
     const sheet = wb.sheets[sheetIndex];
-    const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
-    if (rows.length <= 2) return { latestStartRow: 0, hiddenCount: 0 };
+    const { sections, hasHeaderRow0 } = findBetaDateSections(sheet);
+    if (!sections.length) return { latestStartRow: 0, hiddenCount: 0 };
 
-    const cellText = (r, c) => {
-      const raw = rows[r] && rows[r][c];
-      return String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
-    };
-
-    // 1. Check for our refined BETA UPDATE banner rows first
-    let latestStartRow = -1;
-    let keepHeaderRow0 = false;
-    for (let r = rows.length - 1; r >= 1; r--) {
-      if (cellText(r, 1).toUpperCase() === 'BETA UPDATE') {
-        latestStartRow = r;
-        keepHeaderRow0 = true;
-        break;
-      }
-    }
-
-    // 2. Fallback for legacy Beta Update.xlsx sheets: find last standalone date banner row (MM/DD/YYYY or YYYY-MM-DD)
-    if (latestStartRow < 0) {
-      const dateRe = /^(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})(?:\s*[-—].*)?$/;
-      for (let r = rows.length - 1; r >= 0; r--) {
-        const c0 = cellText(r, 0);
-        const c1 = cellText(r, 1);
-        const c2 = cellText(r, 2);
-        if ((dateRe.test(c0) && !c1 && !c2) || (dateRe.test(c1) && !c0 && !c2)) {
-          latestStartRow = r;
-          break;
-        }
-      }
-    }
-
-    if (latestStartRow <= (keepHeaderRow0 ? 1 : 0)) {
+    const latestStartRow = sections[sections.length - 1].startRow;
+    const startHide = hasHeaderRow0 ? 1 : 0;
+    if (latestStartRow <= startHide) {
       return { latestStartRow: Math.max(0, latestStartRow), hiddenCount: 0 };
     }
 
-    const startHide = keepHeaderRow0 ? 1 : 0;
     const hidden = [];
     for (let r = startHide; r < latestStartRow; r++) {
       hidden.push(r);
     }
     sheet.hiddenRows = hidden;
-    if (keepHeaderRow0) {
+    if (hasHeaderRow0) {
       sheet.frozenRows = Math.max(1, Number(sheet.frozenRows) || 1);
     }
     return { latestStartRow, hiddenCount: hidden.length };
@@ -1093,6 +1124,7 @@
     parseBetaInput,
     generateRichHtml,
     appendParsedToWorkbook,
+    findBetaDateSections,
     hideAllExceptLatestDate,
     formatGreetingDate,
     formatSheetDate,

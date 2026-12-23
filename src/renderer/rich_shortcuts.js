@@ -4,13 +4,14 @@
  * Glyph Rich Text Custom Shortcuts & BETA Default Snippets
  *
  * - Empty by default for normal users (users can add any custom formatted shortcut + keybinding).
- * - When BETA Template configuration (`S.betaTemplate`) is enabled, provides the 5 exact
+ * - When BETA Template configuration (`S.betaTemplate`) is enabled, provides the 6 exact
  *   pre-formatted BETA verification shortcuts matching "Re_ Reg__Beta update (Nov 18).eml":
- *     1. Alt+1 -> -- Working fine - Verified in ACCOUNT_1 (US1) & ACCOUNT_2 (US2) Account
- *     2. Alt+2 -> - Verified by DEV_NAME
- *     3. Alt+3 -> -- Not Working
- *     4. Alt+4 -> - SQL Fix
+ *     1. Alt+1 ->  -- Working fine - Verified in ACCOUNT_1 (US1) & ACCOUNT_2 (US2) Account
+ *     2. Alt+2 ->  - Verified by DEV_NAME
+ *     3. Alt+3 ->  -- Not Working
+ *     4. Alt+4 ->  - SQL Fix
  *     5. Alt+5 -> Note: TYPE_SOMETHING
+ *     6. Alt+6 ->  - Already Went
  */
 
 (function (global) {
@@ -22,8 +23,8 @@
       isBetaDefault: true,
       label: 'Working Fine (US1 & US2)',
       combo: 'Alt+1',
-      plainPreview: '-- Working fine - Verified in ACCOUNT_1 (US1) & ACCOUNT_2 (US2) Account',
-      html: '<span data-ink-color="custom" style="color: #037d0b; font-weight: bold;">-- Working fine</span><b> - Verified in ACCOUNT_1 (US1) &amp; ACCOUNT_2 (US2) Account</b>',
+      plainPreview: ' -- Working fine - Verified in ACCOUNT_1 (US1) & ACCOUNT_2 (US2) Account',
+      html: ' <span data-ink-color="custom" style="color: #037d0b; font-weight: bold;">-- Working fine</span><b> - Verified in ACCOUNT_1 (US1) &amp; ACCOUNT_2 (US2) Account</b>',
       selectPlaceholder: 'ACCOUNT_1'
     },
     {
@@ -31,8 +32,8 @@
       isBetaDefault: true,
       label: 'Verified by Dev',
       combo: 'Alt+2',
-      plainPreview: '- Verified by DEV_NAME',
-      html: '<b>- Verified by DEV_NAME</b>',
+      plainPreview: ' - Verified by DEV_NAME',
+      html: '<b> - Verified by DEV_NAME</b>',
       selectPlaceholder: 'DEV_NAME'
     },
     {
@@ -40,8 +41,8 @@
       isBetaDefault: true,
       label: 'Not Working',
       combo: 'Alt+3',
-      plainPreview: '-- Not Working',
-      html: '<span data-ink-color="custom" style="color: #a40000; font-weight: bold;">-- Not Working</span>',
+      plainPreview: ' -- Not Working',
+      html: ' <span data-ink-color="custom" style="color: #a40000; font-weight: bold;">-- Not Working</span>',
       selectPlaceholder: ''
     },
     {
@@ -49,8 +50,8 @@
       isBetaDefault: true,
       label: 'SQL Fix',
       combo: 'Alt+4',
-      plainPreview: '- SQL Fix',
-      html: '<b>- SQL Fix</b>',
+      plainPreview: ' - SQL Fix',
+      html: '<b> - SQL Fix</b>',
       selectPlaceholder: ''
     },
     {
@@ -61,6 +62,15 @@
       plainPreview: 'Note: TYPE_SOMETHING',
       html: '<span data-ink-color="custom" style="color: #a40000;"><b>Note:</b> TYPE_SOMETHING</span>',
       selectPlaceholder: 'TYPE_SOMETHING'
+    },
+    {
+      id: 'beta_sc_6',
+      isBetaDefault: true,
+      label: 'Already Went',
+      combo: 'Alt+6',
+      plainPreview: ' - Already Went',
+      html: '<b> - Already Went</b>',
+      selectPlaceholder: ''
     }
   ]);
 
