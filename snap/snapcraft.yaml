@@ -1,0 +1,68 @@
+name: glyphdesk
+title: GlyphDesk
+base: core22
+adopt-info: launcher
+summary: Modern workspace for text, Markdown, code, Excel, Draw & live sync
+description: |
+  GlyphDesk is a fast, crash-proof desktop workspace combining:
+  - Plain Text, Rich Text, Markdown (live Mermaid diagrams & PDF/HTML export), HTML Preview, and code syntax highlighting (SQL, Java, Shell, JSON, XML, Python, JS/TS)
+  - Google Sheets-style Excel (.xlsx/.csv) viewer & editor with freeze panes, filters, formatting, and dropdown pills
+  - Pure-vector Draw & Charts Studio (.gdraw) with interactive Bar, Line, Area, Pie & Donut charts
+  - Native .eml and winmail.dat email viewers
+  - Password/PIN AES-256-GCM encrypted vault files (.gsec) with customizable auto-lock
+  - Always-on-top Floating Sticky Notes, Calendar/Event Reminders, Diff Checker, and Desktop ↔ Mobile Encrypted Live Sync
+
+license: MIT
+website: https://sriranjit.github.io/glyph
+source-code: https://github.com/sriranjit/glyph
+issues: https://github.com/sriranjit/glyph/issues
+icon: build/icon.png
+grade: stable
+confinement: strict
+compression: lzo
+
+architectures:
+  - build-on: amd64
+
+apps:
+  glyphdesk:
+    command: bin/glyphdesk-launch
+    desktop: usr/share/applications/glyphdesk.desktop
+    extensions: [gnome]
+    plugs:
+      - home
+      - removable-media
+      - network
+      - network-bind
+      - browser-support
+      - audio-playback
+
+parts:
+  glyphdesk:
+    plugin: dump
+    source: dist/linux-unpacked
+    organize:
+      '*': opt/glyphdesk/
+    stage-packages:
+      - libnss3
+      - libnspr4
+      - libasound2
+      - libxss1
+      - libgbm1
+      - libxtst6
+    prime:
+      - -opt/glyphdesk/chrome-sandbox
+
+  launcher:
+    plugin: nil
+    after: [glyphdesk]
+    override-build: |
+      VER="$(python3 -c "import json; print(json.load(open('$CRAFT_PROJECT_DIR/package.json'))['version'])")"
+      craftctl set version="$VER"
+      mkdir -p "$CRAFT_PART_INSTALL/bin"
+      mkdir -p "$CRAFT_PART_INSTALL/usr/share/applications"
+      mkdir -p "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps"
+      cp "$CRAFT_PROJECT_DIR/snap/local/glyphdesk-launch" "$CRAFT_PART_INSTALL/bin/glyphdesk-launch"
+      chmod +x "$CRAFT_PART_INSTALL/bin/glyphdesk-launch"
+      cp "$CRAFT_PROJECT_DIR/snap/glyphdesk.desktop" "$CRAFT_PART_INSTALL/usr/share/applications/glyphdesk.desktop"
+      cp "$CRAFT_PROJECT_DIR/build/icon.png" "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/glyphdesk.png"

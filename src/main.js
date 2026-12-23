@@ -27,13 +27,55 @@ function ensureSessionDirs() {
   fs.mkdirSync(DRAFTS_DIR(), { recursive: true });
 }
 
-/** One-time seamless migration if user had previous drafts under legacy Inkwell userData */
+/** One-time seamless migration if user had previous drafts/stickies/schedule under legacy Glyph or Inkwell userData */
 function migrateLegacySessionIfNeeded() {
   if (fs.existsSync(META_PATH())) return;
+  const userDataDir = app.getPath('userData');
+  const parentDir = path.dirname(userDataDir);
+
+  // 1) Migrate full Glyph -> GlyphDesk workspace data (session, drafts, AI key, stickies, schedule)
+  const legacyGlyphRoots = [
+    path.join(parentDir, 'Glyph'),
+    path.join(parentDir, 'glyph')
+  ].filter((d) => path.resolve(d) !== path.resolve(userDataDir));
+
+  for (const oldRoot of legacyGlyphRoots) {
+    try {
+      const oldSessionDir = path.join(oldRoot, 'glyph-session');
+      const oldMeta = path.join(oldSessionDir, 'session.json');
+      if (!fs.existsSync(oldMeta)) continue;
+      ensureSessionDirs();
+      fs.copyFileSync(oldMeta, META_PATH());
+      const oldDrafts = path.join(oldSessionDir, 'drafts');
+      if (fs.existsSync(oldDrafts)) {
+        for (const f of fs.readdirSync(oldDrafts)) {
+          if (f.endsWith('.draft')) {
+            fs.copyFileSync(path.join(oldDrafts, f), path.join(DRAFTS_DIR(), f));
+          }
+        }
+      }
+      const oldAi = path.join(oldSessionDir, 'gemini-ai.dat');
+      if (fs.existsSync(oldAi) && !fs.existsSync(AI_KEY_PATH())) {
+        fs.copyFileSync(oldAi, AI_KEY_PATH());
+      }
+      const oldStickies = path.join(oldRoot, 'glyph-stickies.json');
+      if (fs.existsSync(oldStickies) && !fs.existsSync(STICKIES_PATH())) {
+        fs.copyFileSync(oldStickies, STICKIES_PATH());
+      }
+      const oldSchedule = path.join(oldRoot, 'schedule.json');
+      const newSchedule = path.join(userDataDir, 'schedule.json');
+      if (fs.existsSync(oldSchedule) && !fs.existsSync(newSchedule)) {
+        fs.copyFileSync(oldSchedule, newSchedule);
+      }
+      return;
+    } catch {}
+  }
+
+  // 2) Legacy Inkwell fallback
   const candidates = [
     LEGACY_SESSION_DIR(),
-    path.join(path.dirname(app.getPath('userData')), 'inkwell', 'inkwell-session'),
-    path.join(path.dirname(app.getPath('userData')), 'Inkwell', 'inkwell-session')
+    path.join(parentDir, 'inkwell', 'inkwell-session'),
+    path.join(parentDir, 'Inkwell', 'inkwell-session')
   ];
   for (const oldDir of candidates) {
     try {
@@ -698,7 +740,7 @@ function registerTaskbarJumpList() {
           iconPath: process.execPath,
           iconIndex: 0,
           title: 'Open Sticky Notes',
-          description: 'Open Glyph floating Sticky Notes'
+          description: 'Open GlyphDesk floating Sticky Notes'
         }
       ]);
     } catch {}
@@ -723,7 +765,7 @@ function emitNativeScheduleNotification(item) {
       if (evt.notes && evt.notes.trim()) bodyParts.push(evt.notes.trim().slice(0, 140));
 
       const notif = new Notification({
-        title: `Glyph Reminder: ${evt.title}`,
+        title: `GlyphDesk Reminder: ${evt.title}`,
         body: bodyParts.join(' — '),
         icon: fs.existsSync(iconPath) ? iconPath : undefined,
         silent: prefs.soundEnabled === false,
@@ -831,7 +873,7 @@ function createWindow(opts = {}) {
     minHeight: 500,
     backgroundColor: ws.theme === 'light' ? '#eef0f5' : '#0d0f14',
     autoHideMenuBar: true,
-    title: 'Glyph',
+    title: 'GlyphDesk',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1504,7 +1546,7 @@ ipcMain.handle('tnef:saveAttachment', async (_e, srcPath, defaultName) => {
 
 ipcMain.handle('window:setTitle', (_e, title) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setTitle(String(title || 'Glyph'));
+    mainWindow.setTitle(String(title || 'GlyphDesk'));
   }
 });
 
@@ -2262,8 +2304,11 @@ ipcMain.handle('ai:generate', async (event, req) => {
 
 /* ---------- GitHub Releases Auto-Updater & App Metadata IPC ---------- */
 function detectInstallType() {
-  if (process.platform === 'win32') return 'win-exe';
+  if (process.platform === 'win32') {
+    return process.env.PORTABLE_EXECUTABLE_FILE ? 'win-portable' : 'win-exe';
+  }
   if (process.platform === 'linux') {
+    if (process.env.SNAP) return 'snap';
     if (process.env.APPIMAGE) return 'appimage';
     if (app.isPackaged) return 'deb';
     return 'dev';
@@ -2297,9 +2342,11 @@ function compareSemver(a, b) {
 function pickReleaseAsset(assets, installType) {
   const list = Array.isArray(assets) ? assets : [];
   const findBy = (re) => list.find((a) => a && a.name && re.test(a.name));
-  if (installType === 'deb') return findBy(/\.deb$/i) || findBy(/\.AppImage$/i) || null;
+  if (installType === 'snap') return findBy(/\.snap$/i) || null;
+  if (installType === 'deb') return findBy(/glyphdesk.*\.deb$/i) || findBy(/\.deb$/i) || findBy(/\.AppImage$/i) || null;
   if (installType === 'appimage') return findBy(/\.AppImage$/i) || findBy(/\.deb$/i) || null;
-  if (installType === 'win-exe') return findBy(/\.exe$/i) || null;
+  if (installType === 'win-portable') return findBy(/portable.*\.exe$/i) || findBy(/\.exe$/i) || null;
+  if (installType === 'win-exe') return findBy(/setup.*\.exe$/i) || findBy(/\.exe$/i) || null;
   return findBy(/\.deb$/i) || findBy(/\.AppImage$/i) || findBy(/\.exe$/i) || null;
 }
 
@@ -2433,7 +2480,7 @@ ipcMain.handle('update:check', async (_e, override) => {
                   patchSize: Number(manifest.bundleSize) || (bundleAsset && bundleAsset.size) || 0,
                   patchSha256: String(manifest.bundleSha256 || ''),
                   patchDownloadUrl,
-                  releaseName: `Glyph v${currentVersion} (Patch ${remotePatch})`,
+                  releaseName: `GlyphDesk v${currentVersion} (Patch ${remotePatch})`,
                   releaseNotes: String(manifest.notes || data.body || ''),
                   publishedAt: manifest.releasedAt || data.published_at || '',
                   releaseUrl: data.html_url || `https://github.com/${owner}/${repo}/releases`,
@@ -2453,7 +2500,7 @@ ipcMain.handle('update:check', async (_e, override) => {
                 latestVersion,
                 installedPatch,
                 patchNumber: remotePatch,
-                releaseName: `Glyph v${currentVersion} (Patch ${remotePatch} — Full Update)`,
+                releaseName: `GlyphDesk v${currentVersion} (Patch ${remotePatch} — Full Update)`,
                 releaseNotes: String(manifest.notes || data.body || ''),
                 publishedAt: manifest.releasedAt || data.published_at || '',
                 releaseUrl: data.html_url || `https://github.com/${owner}/${repo}/releases`,
@@ -2478,7 +2525,7 @@ ipcMain.handle('update:check', async (_e, override) => {
       currentVersion,
       installedPatch,
       latestVersion,
-      releaseName: data.name || `Glyph v${latestVersion}`,
+      releaseName: data.name || `GlyphDesk v${latestVersion}`,
       releaseNotes: data.body || '',
       publishedAt: data.published_at || '',
       releaseUrl: data.html_url || `https://github.com/${owner}/${repo}/releases`,
@@ -2755,7 +2802,7 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
         }
         return { ok: false, error: `dpkg installation exited with code ${exitCode}` };
       }
-      sendUpdateProgress({ phase: 'done', percent: 100, message: 'Update installed! Restarting Glyph…' });
+      sendUpdateProgress({ phase: 'done', percent: 100, message: 'Update installed! Restarting GlyphDesk…' });
       isQuitting = true;
       setTimeout(() => {
         if (syncManager) syncManager.disposeAll();
@@ -2776,7 +2823,7 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
         fs.chmodSync(target, 0o755);
         try { fs.unlinkSync(tmpFile); } catch {}
       }
-      sendUpdateProgress({ phase: 'done', percent: 100, message: 'AppImage updated! Restarting Glyph…' });
+      sendUpdateProgress({ phase: 'done', percent: 100, message: 'AppImage updated! Restarting GlyphDesk…' });
       isQuitting = true;
       setTimeout(() => {
         if (syncManager) syncManager.disposeAll();
@@ -2786,12 +2833,32 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
       return { ok: true, relaunching: true };
     }
 
-    // Windows .exe: replace running executable IN PLACE (preserving all Desktop, Start Menu, Taskbar & PATH shortcuts!)
+    // Windows Setup installer (.exe NSIS): launch installer directly & exit cleanly
+    if (process.platform === 'win32' && /setup.*\.exe$/i.test(safeName)) {
+      sendUpdateProgress({ phase: 'done', percent: 100, message: 'Launching GlyphDesk Setup installer…' });
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('app:request-flush', getWindowBoundsSnapshot());
+        }
+      } catch {}
+      isQuitting = true;
+      setTimeout(() => {
+        if (syncManager) syncManager.disposeAll();
+        try {
+          const child = spawn(tmpFile, [], { detached: true, stdio: 'ignore' });
+          child.unref();
+        } catch {}
+        app.exit(0);
+      }, 450);
+      return { ok: true, relaunching: true };
+    }
+
+    // Windows Portable .exe: replace running executable IN PLACE (preserving all Desktop, Start Menu, Taskbar & PATH shortcuts!)
     if (process.platform === 'win32' && /\.exe$/i.test(safeName)) {
       const runningExe = process.env.PORTABLE_EXECUTABLE_FILE || (app.isPackaged ? process.execPath : '');
-      const defaultInstallDir = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Glyph');
+      const defaultInstallDir = path.join(process.env.LOCALAPPDATA || os.homedir(), 'GlyphDesk');
       const isTempLaunch = !runningExe || runningExe.toLowerCase().startsWith(os.tmpdir().toLowerCase());
-      const targetExe = isTempLaunch ? path.join(defaultInstallDir, 'Glyph.exe') : runningExe;
+      const targetExe = isTempLaunch ? path.join(defaultInstallDir, 'GlyphDesk.exe') : runningExe;
       const targetDir = path.dirname(targetExe);
 
       try {
@@ -2834,7 +2901,7 @@ ipcMain.handle('update:downloadAndInstall', async (_e, opts) => {
         ].join('\r\n') + '\r\n';
 
         fs.writeFileSync(batPath, batBody, 'ascii');
-        sendUpdateProgress({ phase: 'done', percent: 100, message: 'Applying update in place & restarting Glyph…' });
+        sendUpdateProgress({ phase: 'done', percent: 100, message: 'Applying update in place & restarting GlyphDesk…' });
 
         // Flush session before exiting so zero unsaved drafts are lost
         try {
@@ -3058,7 +3125,7 @@ function createOrShowStickyWindow(opts) {
     skipTaskbar: true,
     focusable: true,
     backgroundColor: '#00000000',
-    title: 'Glyph Sticky Notes',
+    title: 'GlyphDesk Sticky Notes',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -3335,9 +3402,9 @@ process.on('unhandledRejection', (reason) => {
 });
 
 /* ---------- App lifecycle & Single-Instance Lock ---------- */
-app.setName('Glyph');
+app.setName('GlyphDesk');
 if (process.platform === 'win32') {
-  try { app.setAppUserModelId('com.glyph.editor'); } catch {}
+  try { app.setAppUserModelId('com.sriranjit.glyphdesk'); } catch {}
 }
 const INITIAL_LAUNCH_CWD = (() => {
   try { return process.cwd(); } catch { return ''; }

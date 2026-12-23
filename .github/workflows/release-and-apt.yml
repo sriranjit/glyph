@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish to APT (defaults to latest release)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -21,17 +26,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install dpkg-dev
-        run: sudo apt-get update && sudo apt-get install -y dpkg-dev
+      - name: Install dpkg-dev & gnupg
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev gnupg
 
-      - name: Download .deb asset from latest GitHub Release
+      - name: Download .deb asset from GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           mkdir -p release-debs
-          gh release download --repo "${{ github.repository }}" --pattern "*.deb" --dir release-debs --clobber
+          if [ -n "$INPUT_TAG" ]; then
+            gh release download "$INPUT_TAG" --repo "${{ github.repository }}" --pattern "*.deb" --dir release-debs --clobber
+          else
+            gh release download --repo "${{ github.repository }}" --pattern "*.deb" --dir release-debs --clobber
+          fi
+          ls -lh release-debs/
 
-      - name: Optional GPG Key Import (if configured)
+      - name: Import GPG Signing Key (if configured)
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
@@ -39,11 +50,12 @@ jobs:
             echo "$GPG_PRIVATE_KEY" | gpg --batch --import
             KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}')
             echo "GPG_KEY_ID=$KEY_ID" >> "$GITHUB_ENV"
+            echo "Imported GPG key: $KEY_ID"
           else
             echo "No GPG_PRIVATE_KEY configured; publishing unsigned APT metadata."
           fi
 
-      - name: Build static APT repository
+      - name: Build static GPG-signed APT repository
         env:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
@@ -51,6 +63,7 @@ jobs:
           REPO="${{ github.event.repository.name }}"
           SITE_URL="https://${OWNER}.github.io/${REPO}"
           bash scripts/build-apt-repo.sh release-debs apt-repo "$SITE_URL" "${{ github.repository }}"
+          ls -lh apt-repo/ apt-repo/pool/
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

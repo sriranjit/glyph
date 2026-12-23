@@ -1,10 +1,10 @@
 {
-  "name": "glyph",
-  "version": "1.0.10",
-  "glyphPatch": 1,
-  "description": "Glyph - a modern desktop text editor",
-  "author": { "name": "Sri Ranjit M", "email": "sri@example.com" },
-  "homepage": "https://github.com/sriranjit/glyph",
+  "name": "glyphdesk",
+  "version": "1.1.0",
+  "glyphPatch": 0,
+  "description": "GlyphDesk - Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync",
+  "author": { "name": "Sri Ranjit M", "email": "sriranjitmohan26@gmail.com" },
+  "homepage": "https://sriranjit.github.io/glyph",
   "license": "MIT",
   "main": "src/main.js",
   "scripts": {
@@ -14,7 +14,8 @@
     "dist:win": "electron-builder --win",
     "dist:win:portable": "electron-builder --win portable -c.win.signAndEditExecutable=false",
     "apt:build": "bash scripts/build-apt-repo.sh",
-    "patch:build": "node scripts/build-patch.js"
+    "patch:build": "node scripts/build-patch.js",
+    "winget:generate": "node scripts/generate-winget-manifests.js"
   },
   "glyphUpdate": {
     "owner": "sriranjit",
@@ -22,9 +23,9 @@
   },
   "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.0.0" },
   "build": {
-    "appId": "com.glyph.editor",
-    "productName": "Glyph",
-    "executableName": "glyph",
+    "appId": "com.sriranjit.glyphdesk",
+    "productName": "GlyphDesk",
+    "executableName": "glyphdesk",
     "afterPack": "build/afterPack.js",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["src/**/*", "build/icon.png", "build/icon.svg", "build/icon.ico", "package.json"],
@@ -32,17 +33,22 @@
       "target": ["AppImage", "deb"],
       "category": "Utility",
       "icon": "build/icon.png",
-      "synopsis": "Modern desktop text editor",
-      "maintainer": "Sri Ranjit M <sri@example.com>",
+      "synopsis": "Modern desktop workspace for text, Markdown, code, Excel & Draw",
+      "maintainer": "Sri Ranjit M <sriranjitmohan26@gmail.com>",
       "desktop": {
-        "Name": "Glyph",
-        "Comment": "Modern desktop text, Markdown & code editor",
-        "StartupWMClass": "glyph",
+        "Name": "GlyphDesk",
+        "Comment": "Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync",
+        "StartupWMClass": "glyphdesk",
         "StartupNotify": "false",
         "Actions": "open-sticky-notes;"
       }
     },
+    "appImage": {
+      "artifactName": "GlyphDesk-${version}.${ext}"
+    },
     "deb": {
+      "packageName": "glyphdesk",
+      "artifactName": "glyphdesk_${version}_${arch}.${ext}",
       "afterInstall": "build/afterInstall.sh"
     },
     "win": {
@@ -51,7 +57,15 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "GlyphDesk",
+      "artifactName": "GlyphDesk-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "GlyphDesk-Portable-${version}.${ext}"
     }
   }
 }

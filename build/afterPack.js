@@ -12,8 +12,15 @@ exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
 
   const exePath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
-  const altExePath = path.join(context.appOutDir, 'glyph.exe');
-  const targetExe = fs.existsSync(exePath) ? exePath : fs.existsSync(altExePath) ? altExePath : null;
+  const altExePath = path.join(context.appOutDir, 'glyphdesk.exe');
+  const legacyExePath = path.join(context.appOutDir, 'glyph.exe');
+  const targetExe = fs.existsSync(exePath)
+    ? exePath
+    : fs.existsSync(altExePath)
+      ? altExePath
+      : fs.existsSync(legacyExePath)
+        ? legacyExePath
+        : null;
   const icoPath = path.join(context.packager.projectDir, 'build', 'icon.ico');
 
   if (!targetExe || !fs.existsSync(icoPath)) return;
@@ -43,11 +50,11 @@ exports.default = async function afterPack(context) {
       vi.setStringValues(
         { lang: 1033, codepage: 1200 },
         {
-          ProductName: 'Glyph',
-          FileDescription: 'Glyph - Modern Desktop Text Editor',
+          ProductName: 'GlyphDesk',
+          FileDescription: 'GlyphDesk - Modern Desktop Text, Code, Excel & Draw Workspace',
           CompanyName: 'Sri Ranjit M',
           LegalCopyright: 'Created by Sri Ranjit M © 2026',
-          InternalName: 'glyph',
+          InternalName: 'glyphdesk',
           OriginalFilename: path.basename(targetExe)
         }
       );

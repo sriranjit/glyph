@@ -1599,17 +1599,19 @@
     const initRepo = (activeOverride && activeOverride.repo) || (appInfo.updateRepo && appInfo.updateRepo.repo) || 'glyph';
 
     const installLabels = {
-      deb: 'Debian / Ubuntu (.deb)',
+      snap: 'Snap Store (Ubuntu / Linux)',
+      deb: 'Debian / Ubuntu (.deb / APT)',
       appimage: 'Linux AppImage',
-      'win-exe': 'Windows Executable (.exe)',
+      'win-exe': 'Windows Installer (.exe / WinGet)',
+      'win-portable': 'Windows Portable (.exe)',
       dev: 'Development Build'
     };
 
     let unsubProgress = null;
 
     const versionBadge = appInfo.patchNumber > 0
-      ? `Glyph v${esc(appInfo.version)} <span class="upd-patch-tag">Patch ${appInfo.patchNumber}</span>`
-      : `Glyph v${esc(appInfo.version)}`;
+      ? `GlyphDesk v${esc(appInfo.version)} <span class="upd-patch-tag">Patch ${appInfo.patchNumber}</span>`
+      : `GlyphDesk v${esc(appInfo.version)}`;
     const pendingDesc = appInfo.pendingPatchNumber > 0
       ? ` · Patch ${appInfo.pendingPatchNumber} installed (restart to apply)`
       : '';
@@ -1671,7 +1673,7 @@
           if (!global.api || !global.api.rollbackPatchUpdate) return;
           const ok = await confirmModal({
             title: 'Reset to Base Version?',
-            message: `This removes the installed hot patch and restores base Glyph v${appInfo.version} on next restart.`,
+            message: `This removes the installed hot patch and restores base GlyphDesk v${appInfo.version} on next restart.`,
             confirmLabel: 'Reset & Restart',
             cancelLabel: 'Cancel',
             danger: true
@@ -1689,10 +1691,13 @@
           const base = `https://${owner}.github.io/${repo}`;
           const winScript = `https://raw.githubusercontent.com/${owner}/${repo}/main/scripts/install-windows.ps1`;
           aptBox.innerHTML = `
-            <div><b>Ubuntu / Debian APT Auto-Updates</b> (via GitHub Pages):</div>
-            <code>echo "deb [trusted=yes] ${esc(base)} ./" | sudo tee /etc/apt/sources.list.d/glyph.list &amp;&amp; sudo apt update &amp;&amp; sudo apt install glyph</code>
-            <div style="margin-top:8px"><b>Windows Install / Update Command</b> (adds <code>glyph</code> &amp; <code>glyph-update</code> commands + keeps shortcuts fixed):</div>
-            <code>irm ${esc(winScript)} | iex</code>
+            <div><b>Ubuntu / Linux Snap Store</b>:</div>
+            <code>sudo snap install glyphdesk</code>
+            <div style="margin-top:8px"><b>Ubuntu / Debian Signed APT Repo</b> (enables <code>sudo apt upgrade</code>):</div>
+            <code>curl -fsSL ${esc(base)}/install.sh | sudo bash</code>
+            <div style="margin-top:8px"><b>Windows (WinGet / PowerShell)</b>:</div>
+            <code>winget install SriRanjit.GlyphDesk</code>
+            <div style="margin-top:4px"><code>irm ${esc(winScript)} | iex</code></div>
           `;
         };
         renderAptSnippet(initOwner, initRepo);
@@ -1725,7 +1730,7 @@
 
           if (!global.api || !global.api.checkForUpdates) {
             recheckBtn.disabled = false;
-            statusArea.innerHTML = '<div class="ai-error-box">Update checks require the Glyph desktop application.</div>';
+            statusArea.innerHTML = '<div class="ai-error-box">Update checks require the GlyphDesk desktop application.</div>';
             return;
           }
 
@@ -1811,7 +1816,7 @@
                 <div class="upd-version-row" style="border-color:rgba(22,163,74,0.45);background:var(--success-soft)">
                   <div style="flex:1">
                     <div class="setting-label" style="color:var(--success)">Patch ${instRes.patchNumber} Installed Successfully!</div>
-                    <div class="setting-desc">Restart Glyph to activate v${esc(res.currentVersion)} (Patch ${instRes.patchNumber}). All open tabs are preserved.</div>
+                    <div class="setting-desc">Restart GlyphDesk to activate v${esc(res.currentVersion)} (Patch ${instRes.patchNumber}). All open tabs are preserved.</div>
                   </div>
                   <button type="button" class="btn-primary" id="upd-restart-now-btn" style="height:30px">Restart Now</button>
                 </div>
@@ -1819,20 +1824,21 @@
               statusArea.querySelector('#upd-restart-now-btn')?.addEventListener('click', () => {
                 if (global.api && global.api.relaunchApp) global.api.relaunchApp();
               });
-              toast(`Patch ${instRes.patchNumber} ready — restart Glyph to apply`, 'success');
+              toast(`Patch ${instRes.patchNumber} ready — restart GlyphDesk to apply`, 'success');
             });
             return;
           }
 
           const asset = res.asset;
           const notesElId = 'upd-notes-box';
+          const isSnap = res.installType === 'snap';
           const installBtnLabel =
             res.installType === 'deb'
               ? 'Download & Install .deb'
               : res.installType === 'appimage'
                 ? 'Download & Update AppImage'
-                : res.installType === 'win-exe'
-                  ? 'Download & Update Glyph (.exe)'
+                : res.installType === 'win-exe' || res.installType === 'win-portable'
+                  ? 'Download & Update GlyphDesk (.exe)'
                   : 'Download Update';
           const headingText = res.isSameVersionBuild
             ? `Same-Version Update Available: v${esc(res.latestVersion)} (Patch ${res.patchNumber})`
@@ -1843,13 +1849,13 @@
               <div class="upd-version-row" style="border-color:rgba(139,123,255,0.4);background:var(--accent-soft)">
                 <div style="flex:1">
                   <div class="setting-label" style="color:var(--accent)">${headingText}</div>
-                  <div class="setting-desc">${esc(res.releaseName || '')}${asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
+                  <div class="setting-desc">${esc(res.releaseName || '')}${isSnap ? ' · Managed by Snap Store — run sudo snap refresh glyphdesk' : asset ? ` · ${esc(asset.name)} (${formatBytes(asset.size)})` : ''}</div>
                 </div>
               </div>
               ${res.releaseNotes ? `<div class="upd-notes" id="${notesElId}"></div>` : ''}
               <div style="display:flex;gap:8px;justify-content:flex-end">
                 ${res.releaseUrl ? `<button type="button" class="btn-secondary" id="upd-open-rel">Open Release Page ↗</button>` : ''}
-                ${asset ? `<button type="button" class="btn-primary ai-grad-btn" id="upd-install-btn">${esc(installBtnLabel)}</button>` : ''}
+                ${!isSnap && asset ? `<button type="button" class="btn-primary ai-grad-btn" id="upd-install-btn">${esc(installBtnLabel)}</button>` : ''}
               </div>
             </div>
           `;

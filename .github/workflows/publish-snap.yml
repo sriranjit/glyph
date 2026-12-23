@@ -1,0 +1,73 @@
+name: Build & Publish Snap Package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional GitHub Release tag to attach .snap asset (e.g. v1.1.0)'
+        required: false
+        default: ''
+      channel:
+        description: 'Snap Store release channel (stable, candidate, beta, edge)'
+        required: false
+        default: 'stable'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-snap:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies & build Linux unpacked app
+        run: |
+          npm ci
+          npm run dist:linux:dir
+          ls -lh dist/linux-unpacked/
+
+      - name: Build Snap package (strict confinement)
+        uses: snapcore/action-build@v1
+        id: snapcraft
+
+      - name: Inspect built Snap package
+        run: |
+          ls -lh "${{ steps.snapcraft.outputs.snap }}"
+
+      - name: Attach .snap asset to GitHub Release (if release or tag provided)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SNAP_FILE: ${{ steps.snapcraft.outputs.snap }}
+          TARGET_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+        run: |
+          if [ -n "$TARGET_TAG" ]; then
+            gh release upload "$TARGET_TAG" "$SNAP_FILE" --repo "${{ github.repository }}" --clobber
+            echo "Uploaded $SNAP_FILE to release $TARGET_TAG"
+          else
+            echo "No target release tag specified; skipping GitHub Release attachment."
+          fi
+
+      - name: Upload Snap build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glyphdesk-snap
+          path: ${{ steps.snapcraft.outputs.snap }}
+
+      - name: Publish to Ubuntu Snap Store (when SNAPCRAFT_STORE_CREDENTIALS secret is configured)
+        if: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS != '' }}
+        uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.snapcraft.outputs.snap }}
+          release: ${{ github.event.inputs.channel || 'stable' }}

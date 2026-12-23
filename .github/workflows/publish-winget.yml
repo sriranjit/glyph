@@ -1,0 +1,22 @@
+name: Publish to Microsoft WinGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to submit to microsoft/winget-pkgs (e.g. v1.1.0)'
+        required: true
+        type: string
+
+jobs:
+  publish-winget:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.WINGET_GITHUB_TOKEN != '' }}
+    steps:
+      - name: Submit SriRanjit.GlyphDesk update PR to microsoft/winget-pkgs
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: SriRanjit.GlyphDesk
+          version: ${{ github.event.inputs.tag }}
+          installers-regex: 'GlyphDesk-Setup-.*\.exe$'
+          token: ${{ secrets.WINGET_GITHUB_TOKEN }}

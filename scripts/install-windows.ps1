@@ -1,8 +1,8 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Installs or updates Glyph on Windows to a fixed path (%LOCALAPPDATA%\Glyph\Glyph.exe),
-  registers 'glyph' and 'glyph-update' terminal commands in User PATH, and creates
+  Installs or updates GlyphDesk on Windows to a fixed path (%LOCALAPPDATA%\GlyphDesk\GlyphDesk.exe),
+  registers 'glyphdesk', 'glyph', and 'glyphdesk-update' terminal commands in User PATH, and creates
   permanent Desktop & Start Menu shortcuts that NEVER break on updates.
 
 .EXAMPLE
@@ -12,26 +12,34 @@
 $ErrorActionPreference = 'Stop'
 $Owner = 'sriranjit'
 $Repo  = 'glyph'
-$InstallDir = Join-Path $env:LOCALAPPDATA 'Glyph'
-$ExePath    = Join-Path $InstallDir 'Glyph.exe'
-$CliCmd     = Join-Path $InstallDir 'glyph.cmd'
-$UpdCmd     = Join-Path $InstallDir 'glyph-update.cmd'
-$VerFile    = Join-Path $InstallDir 'version.txt'
-$ScriptUrl  = "https://raw.githubusercontent.com/$Owner/$Repo/main/scripts/install-windows.ps1"
+$InstallDir   = Join-Path $env:LOCALAPPDATA 'GlyphDesk'
+$ExePath      = Join-Path $InstallDir 'GlyphDesk.exe'
+$CliCmd       = Join-Path $InstallDir 'glyphdesk.cmd'
+$AliasCmd     = Join-Path $InstallDir 'glyph.cmd'
+$UpdCmd       = Join-Path $InstallDir 'glyphdesk-update.cmd'
+$LegacyUpdCmd = Join-Path $InstallDir 'glyph-update.cmd'
+$VerFile      = Join-Path $InstallDir 'version.txt'
+$ScriptUrl    = "https://raw.githubusercontent.com/$Owner/$Repo/main/scripts/install-windows.ps1"
 
 Write-Host ''
-Write-Host '=== Glyph for Windows — Installer & Updater ===' -ForegroundColor Cyan
+Write-Host '=== GlyphDesk for Windows — Installer & Updater ===' -ForegroundColor Cyan
 
 # Ensure TLS 1.2 for PowerShell 5.1
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-# 1. Query GitHub Releases for latest version & .exe asset
+# 1. Query GitHub Releases for latest version & portable .exe asset
 $ApiUrl = "https://api.github.com/repos/$Owner/$Repo/releases/latest"
 Write-Host "Checking latest release at $Owner/$Repo..." -ForegroundColor Gray
-$Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ 'User-Agent' = 'Glyph-Windows-Installer' }
+$Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ 'User-Agent' = 'GlyphDesk-Windows-Installer' }
 $Tag = [string]$Release.tag_name
 $LatestVer = $Tag.TrimStart('v', 'V')
-$Asset = $Release.assets | Where-Object { $_.name -match '\.exe$' } | Select-Object -First 1
+$Asset = $Release.assets | Where-Object { $_.name -match 'Portable.*\.exe$' } | Select-Object -First 1
+if (-not $Asset) {
+  $Asset = $Release.assets | Where-Object { $_.name -match '\.exe$' -and $_.name -notmatch 'Setup' } | Select-Object -First 1
+}
+if (-not $Asset) {
+  $Asset = $Release.assets | Where-Object { $_.name -match '\.exe$' } | Select-Object -First 1
+}
 
 if (-not $Asset) {
   throw "No Windows .exe asset found in release $Tag."
@@ -45,7 +53,7 @@ Write-Host "Latest release    : v$LatestVer ($($Asset.name))" -ForegroundColor G
 
 # 2. Download to temporary file first (atomic swap)
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-$TmpExe = Join-Path $env:TEMP "glyph-download-$LatestVer-$(Get-Random).exe"
+$TmpExe = Join-Path $env:TEMP "glyphdesk-download-$LatestVer-$(Get-Random).exe"
 
 Write-Host "Downloading $($Asset.name)..." -ForegroundColor Yellow
 $ProgressPreference = 'SilentlyContinue'
@@ -56,22 +64,22 @@ if (-not (Test-Path $TmpExe) -or ((Get-Item $TmpExe).Length -lt 1000000)) {
   throw 'Downloaded executable appears incomplete or corrupted.'
 }
 
-# 3. Stop any running Glyph.exe pointing to our install folder before replacing
-$Running = Get-Process -Name 'Glyph' -ErrorAction SilentlyContinue
-if ($Running) {
-  Write-Host 'Closing running Glyph instance to apply update...' -ForegroundColor Yellow
-  $Running | ForEach-Object {
-    try { $_.CloseMainWindow() | Out-Null } catch {}
-  }
-  Start-Sleep -Milliseconds 1200
-  $StillRunning = Get-Process -Name 'Glyph' -ErrorAction SilentlyContinue
-  if ($StillRunning) {
-    $StillRunning | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 800
+# 3. Stop any running GlyphDesk / Glyph instance before replacing
+foreach ($procName in @('GlyphDesk', 'Glyph')) {
+  $Running = Get-Process -Name $procName -ErrorAction SilentlyContinue
+  if ($Running) {
+    Write-Host "Closing running $procName instance to apply update..." -ForegroundColor Yellow
+    $Running | ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }
+    Start-Sleep -Milliseconds 1200
+    $Still = Get-Process -Name $procName -ErrorAction SilentlyContinue
+    if ($Still) {
+      $Still | Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 800
+    }
   }
 }
 
-# 4. Replace fixed Glyph.exe in place with NTFS retry
+# 4. Replace fixed GlyphDesk.exe in place with NTFS retry
 $Replaced = $false
 for ($try = 1; $try -le 12; $try++) {
   try {
@@ -84,17 +92,18 @@ for ($try = 1; $try -le 12; $try++) {
 }
 if (-not $Replaced) {
   Remove-Item -Path $TmpExe -Force -ErrorAction SilentlyContinue
-  throw "Could not replace $ExePath (file is locked). Close Glyph and re-run."
+  throw "Could not replace $ExePath (file is locked). Close GlyphDesk and re-run."
 }
 Set-Content -Path $VerFile -Value $LatestVer -Encoding ASCII
 
-# 5. Install CLI shims: 'glyph' and 'glyph-update'
-$GlyphCmdBody = @"
+# 5. Install CLI shims: 'glyphdesk', 'glyph', and 'glyphdesk-update'
+$CliBody = @"
 @echo off
 setlocal
-start "" "%~dp0Glyph.exe" %*
+start "" "%~dp0GlyphDesk.exe" %*
 "@
-Set-Content -Path $CliCmd -Value $GlyphCmdBody -Encoding ASCII
+Set-Content -Path $CliCmd -Value $CliBody -Encoding ASCII
+Set-Content -Path $AliasCmd -Value $CliBody -Encoding ASCII
 
 $UpdateCmdBody = @"
 @echo off
@@ -102,8 +111,9 @@ setlocal
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm '$ScriptUrl' | iex"
 "@
 Set-Content -Path $UpdCmd -Value $UpdateCmdBody -Encoding ASCII
+Set-Content -Path $LegacyUpdCmd -Value $UpdateCmdBody -Encoding ASCII
 
-# 6. Add %LOCALAPPDATA%\Glyph to User PATH (idempotent)
+# 6. Add %LOCALAPPDATA%\GlyphDesk to User PATH (idempotent)
 $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $PathParts = @()
 if ($UserPath) {
@@ -115,34 +125,33 @@ if (-not $AlreadyInPath) {
   [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')
   Write-Host "Added $InstallDir to your User PATH." -ForegroundColor Green
 }
-# Refresh current session PATH immediately so 'glyph' works right away
 if ($env:Path -notlike "*$InstallDir*") {
   $env:Path = "$env:Path;$InstallDir"
 }
 
-# 7. Create/refresh permanent Desktop & Start Menu shortcuts pointing to fixed Glyph.exe
+# 7. Create/refresh permanent Desktop & Start Menu shortcuts pointing to fixed GlyphDesk.exe
 try {
   $WshShell = New-Object -ComObject WScript.Shell
   $ShortcutTargets = @(
-    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Glyph.lnk'),
-    (Join-Path ([Environment]::GetFolderPath('Programs')) 'Glyph.lnk')
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'GlyphDesk.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Programs')) 'GlyphDesk.lnk')
   )
   foreach ($LnkPath in $ShortcutTargets) {
     $Sc = $WshShell.CreateShortcut($LnkPath)
     $Sc.TargetPath = $ExePath
     $Sc.WorkingDirectory = $InstallDir
     $Sc.IconLocation = "$ExePath,0"
-    $Sc.Description = 'Glyph - Modern Desktop Text, Markdown & Code Editor'
+    $Sc.Description = 'GlyphDesk - Modern Desktop Workspace for Text, Code, Excel & Draw'
     $Sc.Save()
   }
-  Write-Host 'Desktop & Start Menu shortcuts updated (permanent path: Glyph.exe).' -ForegroundColor Green
+  Write-Host 'Desktop & Start Menu shortcuts updated (permanent path: GlyphDesk.exe).' -ForegroundColor Green
 } catch {
   Write-Warning "Could not update shortcuts automatically: $($_.Exception.Message)"
 }
 
 Write-Host ''
-Write-Host "Glyph v$LatestVer is ready!" -ForegroundColor Green
-Write-Host '  Launch from terminal : glyph   (or: glyph myfile.txt)' -ForegroundColor Cyan
-Write-Host '  Update anytime       : glyph-update' -ForegroundColor Cyan
+Write-Host "GlyphDesk v$LatestVer is ready!" -ForegroundColor Green
+Write-Host '  Launch from terminal : glyphdesk   (or: glyph myfile.txt)' -ForegroundColor Cyan
+Write-Host '  Update anytime       : glyphdesk-update' -ForegroundColor Cyan
 Write-Host "  Install location     : $ExePath" -ForegroundColor Gray
 Write-Host ''

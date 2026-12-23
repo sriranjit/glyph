@@ -1,22 +1,43 @@
-# Glyph
+# GlyphDesk
 
-A modern desktop text, Markdown, rich-text, and code editor built with Electron.
+A fast, crash-proof cross-platform workspace for **Plain Text, Rich Text, Markdown, Code, Excel, Draw & Charts, Email Viewers, Encrypted Vault Files, Sticky Notes, Calendar Reminders & Real-Time Live Sync**.
+
+## Install
+
+### Ubuntu / Linux — Snap Store
+```bash
+sudo snap install glyphdesk
+```
+
+### Ubuntu / Debian — Signed APT Repository (Auto-Updates via `sudo apt upgrade`)
+```bash
+curl -fsSL https://sriranjit.github.io/glyph/install.sh | sudo bash
+```
+
+### Windows 10 / 11 — WinGet or PowerShell
+```powershell
+winget install SriRanjit.GlyphDesk
+```
+Or portable PowerShell installer (registers `glyphdesk` & `glyphdesk-update` CLI commands):
+```powershell
+irm https://raw.githubusercontent.com/sriranjit/glyph/main/scripts/install-windows.ps1 | iex
+```
+
+### Direct Downloads
+Grab `.deb`, `.snap`, `.AppImage`, Windows Setup/Portable `.exe`, and Android `.apk` from [GitHub Releases](https://github.com/sriranjit/glyph/releases/latest) or the [GlyphDesk Download Portal](https://sriranjit.github.io/glyph).
 
 ## Highlights
-- **Crash- & Shutdown-Proof Persistence**: Every open tab, unsaved draft, cursor/scroll position, theme, custom shortcut, and setting is atomically persisted to disk (`fsync` + atomic rename + `.bak` recovery + OS shutdown listener) so content survives closing the app or sudden system shutdown—just like Notepad, without size limits.
-- **Plain Text Default + Rich Text Mode**: New tabs start clean and fast in **Plain Text** (top of the language menu), with one-click switching to **Rich Text** for direct **Bold**, *Italic*, Underline, Strikethrough, Headings, Text & Highlight color swatches, Bulleted/Numbered/Checklists, Blockquotes, and theme-safe smart paste.
-- **Markdown Studio**: Live **Source**, resizable **Split**, and **Preview** modes, synchronized scrolling, GFM tables, GitHub-style alerts, clickable task-list checkboxes, syntax-highlighted copyable code blocks, live Document Outline, and **Export to HTML / PDF**.
-- **Syntax Highlighting & Custom Syntax Colors**: Viewport-virtualized tokenization for **SQL**, **Java**, **Terminal / Shell**, **Markdown**, **JSON**, **JS/TS**, **Python**, **HTML/XML**, **CSS**, and **YAML**—with 6 curated light/dark palettes plus live per-token color customization.
-- **Power Features**: Floating **Find & Replace** (Match Case, Whole Word, Regex, live highlights in both Code and Rich Text), **Customizable Keyboard Shortcuts (`F1`)**, **Command Palette (`Ctrl+K`)**, **Light & Dark Modes**, Line Numbers, Word Wrap (`Alt+Z`), Format JSON / SQL / HTML, Sort / Dedup / Case transforms, Go to Line (`Ctrl+G`), Zoom, and Focus / Zen Mode (`F11`).
+- **Crash- & Shutdown-Proof Persistence**: Atomic session + draft persistence (`fsync` + `.bak` recovery) so nothing is lost across restarts.
+- **Plain Text, Rich Text & Markdown Studio**: Live Source/Split/Preview, Mermaid diagrams with scroll-zoom modal, tables, custom shortcuts, HTML Preview, and HTML/PDF export.
+- **Google Sheets-Style Excel Viewer & Editor**: Fast `.xlsx`/`.csv` editing, freeze rows/columns, column/row selection, filters, fills, borders, word wrap, and color-coded Status dropdown pills.
+- **Draw & Charts Studio (`.gdraw`)**: Pure-vector sketching, shapes, text, and interactive Bar/H-Bar/Line/Area/Pie/Donut charts — synced live between Desktop & Android.
+- **File Security (`.gsec`)**: AES-256-GCM password/PIN encryption with customizable auto-lock timer.
+- **Email Viewers & Productivity**: Native `.eml` and `winmail.dat` viewers, Always-on-Top Floating Sticky Notes, Calendar/Event Reminders, Diff Checker, SQL INSERT column↔value highlighter, and Free Gemini AI Refine/Summary.
 
-## Run
+## Local Development & Packaging
 ```bash
 npm install
 npm start
-```
-
-## Build
-```bash
-npm run dist:linux   # -> dist/*.AppImage and dist/*.deb
-npm run dist:win     # run on Windows -> dist/*.exe
+npm run dist:linux    # -> dist/glyphdesk_*.deb & dist/GlyphDesk-*.AppImage
+npm run dist:win      # -> dist/GlyphDesk-Setup-*.exe & dist/GlyphDesk-Portable-*.exe
 ```
