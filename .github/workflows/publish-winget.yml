@@ -11,9 +11,21 @@ on:
 jobs:
   publish-winget:
     runs-on: ubuntu-latest
-    if: ${{ secrets.WINGET_GITHUB_TOKEN != '' }}
     steps:
+      - name: Check WinGet GitHub token
+        id: winget_auth
+        env:
+          WG_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$WG_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "WINGET_GITHUB_TOKEN secret not set yet — run scripts/generate-winget-manifests.js or set WINGET_GITHUB_TOKEN."
+          fi
+
       - name: Submit SriRanjit.GlyphDesk update PR to microsoft/winget-pkgs
+        if: steps.winget_auth.outputs.configured == 'true'
         uses: vedantmgoyal9/winget-releaser@main
         with:
           identifier: SriRanjit.GlyphDesk
