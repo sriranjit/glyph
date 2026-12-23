@@ -2,7 +2,7 @@
   "name": "glyphbook",
   "version": "1.2.0",
   "glyphPatch": 0,
-  "description": "GlyphBook - Modern desktop workspace for text, Markdown, code, Excel, Draw & live sync",
+  "description": "GlyphBook - Modern desktop workspace for text, Markdown, code, Excel, Draw, and live sync",
   "author": { "name": "Sri Ranjit M", "email": "sriranjitmohan26@gmail.com" },
   "homepage": "https://sriranjit.github.io/glyph",
   "license": "MIT",
