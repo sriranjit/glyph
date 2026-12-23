@@ -81,8 +81,8 @@ jobs:
           APPX_ONLY: ${{ inputs.appx_only }}
         run: |
           if ($env:APPX_ONLY -eq 'true') {
-            $files = Get-ChildItem dist\*.appx | ForEach-Object { $_.FullName }
+            $files = @(Get-ChildItem dist\*.appx | ForEach-Object { $_.FullName })
           } else {
-            $files = Get-ChildItem dist\*.exe, dist\*.appx | ForEach-Object { $_.FullName }
+            $files = @(Get-ChildItem dist\*.exe, dist\*.appx | ForEach-Object { $_.FullName })
           }
           gh release upload "$env:TAG" @files --repo "${{ github.repository }}" --clobber
