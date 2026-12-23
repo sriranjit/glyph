@@ -129,9 +129,23 @@ if ($env:Path -notlike "*$InstallDir*") {
   $env:Path = "$env:Path;$InstallDir"
 }
 
-# 7. Create/refresh permanent Desktop & Start Menu shortcuts pointing to fixed GlyphBook.exe
+# 7. Remove legacy Glyph / GlyphDesk shortcuts and create/refresh permanent GlyphBook shortcuts
 try {
   $WshShell = New-Object -ComObject WScript.Shell
+  foreach ($oldName in @('Glyph.lnk', 'GlyphDesk.lnk')) {
+    foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+      $oldLnk = Join-Path $dir $oldName
+      if (Test-Path $oldLnk) { Remove-Item -Path $oldLnk -Force -ErrorAction SilentlyContinue }
+    }
+  }
+  # Redirect legacy %LOCALAPPDATA%\Glyph\glyph.cmd shim if present so old PATH entries launch GlyphBook
+  foreach ($oldDirName in @('Glyph', 'GlyphDesk')) {
+    $oldDir = Join-Path $env:LOCALAPPDATA $oldDirName
+    if (Test-Path $oldDir) {
+      Set-Content -Path (Join-Path $oldDir 'glyph.cmd') -Value "@echo off`r`nstart `"`" `"$ExePath`" %*`r`n" -Encoding ASCII -ErrorAction SilentlyContinue
+      Set-Content -Path (Join-Path $oldDir 'glyph-update.cmd') -Value $UpdateCmdBody -Encoding ASCII -ErrorAction SilentlyContinue
+    }
+  }
   $ShortcutTargets = @(
     (Join-Path ([Environment]::GetFolderPath('Desktop')) 'GlyphBook.lnk'),
     (Join-Path ([Environment]::GetFolderPath('Programs')) 'GlyphBook.lnk')

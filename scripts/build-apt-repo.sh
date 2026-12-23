@@ -173,10 +173,46 @@ fi
 
 echo "==> Installing GlyphBook..."
 apt-get update --allow-releaseinfo-change
+
+# Seamlessly replace legacy 'glyph' or 'glyphdesk' packages if present (no duplicate apps or leftover 200MB folder!)
+LEGACY_PKGS=""
+for old_pkg in glyph glyphdesk; do
+  if dpkg-query -W -f='\${Status}' "\$old_pkg" 2>/dev/null | grep -qE "install ok|deinstall ok"; then
+    LEGACY_PKGS="\$LEGACY_PKGS \$old_pkg"
+  fi
+done
+if [ -n "\$LEGACY_PKGS" ]; then
+  echo "==> Upgrading legacy package(s):\$LEGACY_PKGS -> glyphbook (your notes & settings are preserved automatically)..."
+  apt-get purge -y \$LEGACY_PKGS >/dev/null 2>&1 || dpkg --purge \$LEGACY_PKGS >/dev/null 2>&1 || true
+fi
+
 apt-get install -y glyphbook
 
+# If user had legacy glyph.desktop pinned in Ubuntu GNOME Dock, swap it cleanly to glyphbook.desktop
+if [ -n "\${SUDO_USER:-}" ] && command -v gsettings >/dev/null 2>&1; then
+  USER_UID="\$(id -u "\$SUDO_USER" 2>/dev/null || true)"
+  if [ -n "\$USER_UID" ] && [ -S "/run/user/\$USER_UID/bus" ]; then
+    FAVS="\$(sudo -u "\$SUDO_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/\$USER_UID/bus" gsettings get org.gnome.shell favorite-apps 2>/dev/null || true)"
+    case "\$FAVS" in
+      *"'glyph.desktop'"*|*"'glyphdesk.desktop'"*)
+        NEW_FAVS="\$(python3 -c 'import ast, sys
+arr = ast.literal_eval(sys.argv[1])
+out = []
+for x in arr:
+    y = "glyphbook.desktop" if x in ("glyph.desktop", "glyphdesk.desktop") else x
+    if y not in out:
+        out.append(y)
+print(repr(out))' "\$FAVS" 2>/dev/null || true)"
+        if [ -n "\$NEW_FAVS" ]; then
+          sudo -u "\$SUDO_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/\$USER_UID/bus" gsettings set org.gnome.shell favorite-apps "\$NEW_FAVS" 2>/dev/null || true
+        fi
+        ;;
+    esac
+  fi
+fi
+
 echo ""
-echo "GlyphBook is installed! Launch with 'glyphbook' (or from your Applications menu)."
+echo "GlyphBook is installed! Launch with 'glyphbook' (or 'glyph') or from your Applications menu."
 echo "Future updates arrive automatically via: sudo apt update && sudo apt upgrade"
 INST
 chmod +x install.sh
