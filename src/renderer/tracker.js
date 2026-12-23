@@ -1486,10 +1486,12 @@
 
   function openShareModal({ tab, modeKind = 'tracker', firebaseDbUrl = '', defaultDbUrl = '', rulesJson = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
     const isMd = Boolean(tab && tab.type === 'md');
+    const isDraw = modeKind === 'draw' || Boolean(tab && tab.type === 'draw');
     const isFile = modeKind === 'file' || Boolean(tab && (tab.type === 'plain' || tab.type === 'md'));
-    const itemWord = isMd ? 'Markdown File' : isFile ? 'Note' : 'Tracker';
-    const itemWordLower = isMd ? 'Markdown file' : isFile ? 'plain text note' : 'tracker';
-    const canShare = Boolean(tab && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md'));
+    const itemWord = isDraw ? 'Drawing' : isMd ? 'Markdown File' : isFile ? 'Note' : 'Tracker';
+    const itemWordLower = isDraw ? 'drawing' : isMd ? 'Markdown file' : isFile ? 'plain text note' : 'tracker';
+    const isSecured = Boolean(tab && tab.security && tab.security.enabled);
+    const canShare = Boolean(tab && !isSecured && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md' || tab.type === 'draw'));
     const isShared = Boolean(canShare && tab.syncShareCode);
     const hasCustomUrl = Boolean(firebaseDbUrl && firebaseDbUrl.trim() && firebaseDbUrl.trim() !== defaultDbUrl);
     let activePane = !canShare || initialMode === 'join' ? 'join' : 'share';
@@ -1754,7 +1756,7 @@
             // Re-open directly on the Share Code + QR view so user can copy or scan immediately!
             openShareModal({
               tab,
-              modeKind: isFile ? 'file' : 'tracker',
+              modeKind: isDraw ? 'draw' : isFile ? 'file' : 'tracker',
               firebaseDbUrl: raw && !res.isDefault ? (res.dbUrl || raw) : '',
               defaultDbUrl,
               rulesJson,

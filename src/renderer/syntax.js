@@ -25,6 +25,8 @@
     text:     { label: 'Rich Text', badge: 'DOC',  ext: 'html', comment: null,    badgeColor: 'var(--badge-text)' },
     md:       { label: 'Markdown',  badge: 'MD',   ext: 'md',   comment: '<!-- -->', badgeColor: 'var(--badge-md)' },
     tracker:  { label: 'Tracker',   badge: 'TRK',  ext: 'tracker', comment: null, badgeColor: 'var(--badge-tracker)' },
+    excel:    { label: 'Excel Sheet', badge: 'XLS', ext: 'xlsx',   comment: null, badgeColor: 'var(--badge-excel)' },
+    draw:     { label: 'Draw & Charts', badge: 'DRAW', ext: 'gdraw', comment: null, badgeColor: 'var(--badge-draw)' },
     sql:      { label: 'SQL',       badge: 'SQL',  ext: 'sql',  comment: '-- ',   badgeColor: 'var(--badge-sql)' },
     java:     { label: 'Java',      badge: 'JAVA', ext: 'java', comment: '// ',   badgeColor: 'var(--badge-java)' },
     terminal: { label: 'Terminal',  badge: 'SH',   ext: 'sh',   comment: '# ',    badgeColor: 'var(--badge-terminal)' },
@@ -40,6 +42,8 @@
   const EXT_TO_LANG = {
     md: 'md', markdown: 'md', mdx: 'md',
     tracker: 'tracker',
+    xlsx: 'excel',
+    gdraw: 'draw',
     sql: 'sql', ddl: 'sql', dml: 'sql',
     java: 'java',
     sh: 'terminal', bash: 'terminal', zsh: 'terminal', fish: 'terminal', ps1: 'terminal', bat: 'terminal', cmd: 'terminal',

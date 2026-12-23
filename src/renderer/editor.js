@@ -969,11 +969,15 @@
     return Math.max(0, hi);
   }
 
+  function lineStartOf(v, pos) {
+    return pos > 0 ? v.lastIndexOf('\n', pos - 1) + 1 : 0;
+  }
+
   function getUrlAtCursor() {
     if (!ed) return '';
     const v = ed.value;
     const pos = ed.selectionStart || 0;
-    const ls = v.lastIndexOf('\n', pos - 1) + 1;
+    const ls = lineStartOf(v, pos);
     let le = v.indexOf('\n', pos);
     if (le < 0) le = v.length;
     const line = v.slice(ls, le);
@@ -2551,7 +2555,7 @@
       selEnd--;
     }
 
-    const lineStart = v.lastIndexOf('\n', selStart - 1) + 1;
+    const lineStart = lineStartOf(v, selStart);
     const col = selStart - lineStart;
     let lineEnd = v.indexOf('\n', selEnd);
     if (lineEnd < 0) lineEnd = v.length;
@@ -2569,7 +2573,7 @@
     } else if (lineStart > 0) {
       // Last line in file: also remove preceding newline so no phantom empty line stays
       delStart = lineStart - 1;
-      const prevLineStart = v.lastIndexOf('\n', delStart - 1) + 1;
+      const prevLineStart = lineStartOf(v, delStart);
       const prevLineLen = delStart - prevLineStart;
       nextCaret = prevLineStart + Math.min(col, prevLineLen);
     } else {
@@ -2589,7 +2593,7 @@
     const v = ed.value;
     const s = ed.selectionStart || 0;
     const e = ed.selectionEnd || 0;
-    const ls = v.lastIndexOf('\n', s - 1) + 1;
+    const ls = lineStartOf(v, s);
     let le = v.indexOf('\n', e);
     if (le < 0) le = v.length;
 
@@ -2638,7 +2642,7 @@
   function toggleLineList(kind) {
     ed.focus();
     const v = ed.value;
-    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    const s = lineStartOf(v, ed.selectionStart);
     let e = v.indexOf('\n', ed.selectionEnd);
     if (e < 0) e = v.length;
 
@@ -2668,7 +2672,7 @@
   function toggleBlockquote() {
     ed.focus();
     const v = ed.value;
-    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    const s = lineStartOf(v, ed.selectionStart);
     let e = v.indexOf('\n', ed.selectionEnd);
     if (e < 0) e = v.length;
     const lines = v.slice(s, e).split('\n');
@@ -2682,7 +2686,7 @@
   function setHeadingPrefix(level) {
     ed.focus();
     const v = ed.value;
-    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    const s = lineStartOf(v, ed.selectionStart);
     let e = v.indexOf('\n', ed.selectionEnd);
     if (e < 0) e = v.length;
     const line = v.slice(s, e);
@@ -2697,7 +2701,7 @@
     if (!token) return;
     ed.focus();
     const v = ed.value;
-    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    const s = lineStartOf(v, ed.selectionStart);
     let e = v.indexOf('\n', ed.selectionEnd);
     if (e < 0) e = v.length;
     const lines = v.slice(s, e).split('\n');
@@ -2746,7 +2750,7 @@
       return;
     }
 
-    const s = v.lastIndexOf('\n', selStart - 1) + 1;
+    const s = lineStartOf(v, selStart);
     let e = v.indexOf('\n', selEnd);
     if (e < 0) e = v.length;
     if (selEnd > selStart && v[selEnd - 1] === '\n') {
@@ -2762,13 +2766,13 @@
   function moveLines(dir) {
     ed.focus();
     const v = ed.value;
-    const s = v.lastIndexOf('\n', ed.selectionStart - 1) + 1;
+    const s = lineStartOf(v, ed.selectionStart);
     let e = v.indexOf('\n', ed.selectionEnd);
     if (e < 0) e = v.length;
 
     if (dir < 0) {
       if (s === 0) return;
-      const prevStart = v.lastIndexOf('\n', s - 2) + 1;
+      const prevStart = lineStartOf(v, s - 1);
       const prevLine = v.slice(prevStart, s - 1);
       const block = v.slice(s, e);
       const out = block + '\n' + prevLine;
@@ -2801,7 +2805,7 @@
       }
       return;
     }
-    const ls = v.lastIndexOf('\n', s - 1) + 1;
+    const ls = lineStartOf(v, s);
     let le = v.indexOf('\n', s);
     if (le < 0) le = v.length;
     const line = v.slice(ls, le);
@@ -3330,7 +3334,7 @@
 
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && ed.selectionStart === ed.selectionEnd) {
       const p = ed.selectionStart;
-      const ls = ed.value.lastIndexOf('\n', p - 1) + 1;
+      const ls = lineStartOf(ed.value, p);
       const lineBefore = ed.value.slice(ls, p);
       const nextChar = ed.value[p] || '';
 

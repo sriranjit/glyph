@@ -43,6 +43,7 @@
     showWhitespace: false,
     betaTemplate: false,
     betaTemplateConfig: null,
+    richShortcuts: [],
     firebaseDbUrl: '',
     splitTabId: null,
     csvView: 'source', // source | table
@@ -61,8 +62,13 @@
   let lastTextColor = '';
   let lastHighlightColor = '#fef08a';
   let diskSaveTimer = null;
+  let encDraftTimer = null;
   let draggingTabId = null;
   let isSyncingScroll = false;
+  // In-memory unlocked secrets & last activity timestamps ONLY (NEVER persisted!)
+  const tabSecrets = new Map();
+  const tabLastActivity = new Map();
+  let autoLockInterval = null;
 
   // Performance timers (prevent typing lags on large documents)
   let mdRenderRaf = 0;
@@ -105,6 +111,7 @@
       btnOpen: $('#btn-open'),
       btnSave: $('#btn-save'),
       btnSaveAs: $('#btn-save-as'),
+      btnSecurity: $('#btn-security'),
       btnUndo: $('#btn-undo'),
       btnRedo: $('#btn-redo'),
       selType: $('#sel-type'),
@@ -119,6 +126,8 @@
       btnCheck: $('#btn-check'),
       btnPoll: $('#btn-poll'),
       btnTable: $('#btn-table'),
+      btnDraw: $('#btn-draw'),
+      btnRtSnippets: $('#btn-rt-snippets'),
       btnQuote: $('#btn-quote'),
       btnColor: $('#btn-color'),
       colorBar: $('#color-bar'),
@@ -167,6 +176,9 @@
       rt: $('#rt'),
       trk: $('#trk'),
       csvView: $('#csv-view'),
+      excelView: $('#excel-view'),
+      drawView: $('#draw-view'),
+      lockOverlay: $('#lock-overlay'),
       splitHandle: $('#split-handle'),
       pv: $('#pv'),
       htmlPv: $('#html-pv'),
@@ -254,6 +266,24 @@
   function isTracker() {
     const t = curTab();
     return Boolean(t && t.type === 'tracker');
+  }
+
+  function isExcel() {
+    const t = curTab();
+    return Boolean(t && t.type === 'excel');
+  }
+
+  function isDraw() {
+    const t = curTab();
+    return Boolean(t && t.type === 'draw');
+  }
+
+  function isSpecialSurface(t = curTab()) {
+    return Boolean(t && (t.type === 'tracker' || t.type === 'excel' || t.type === 'draw'));
+  }
+
+  function isSecuredTab(t = curTab()) {
+    return Boolean(t && t.security && t.security.enabled);
   }
 
   function currentMdView(tab = curTab()) {
@@ -409,7 +439,7 @@
     els.selFont.value = activeFont;
     els.selSize.value = String(S.fsize);
     els.sbZoom.textContent = (S.zoom || 100) + '%';
-    if (!isRich() && !isTracker()) {
+    if (!isRich() && !isSpecialSurface()) {
       const typoKey = `${effectiveSize}|${lineHeightPx}|${activeFont}`;
       if (typoKey !== lastAppliedCodeTypoKey) {
         lastAppliedCodeTypoKey = typoKey;
@@ -471,6 +501,26 @@
     });
   }
 
+  function createExcelTab(name = '') {
+    const label = name || `Sheet-${S.tabs.filter((t) => t.type === 'excel').length + 1}.xlsx`;
+    return createTab({
+      name: label,
+      type: 'excel',
+      content: Glyph.ExcelView.serialize(Glyph.ExcelView.createDefaultWorkbook(label)),
+      saved: false
+    });
+  }
+
+  function createDrawTab(name = '') {
+    const label = name || `Drawing-${S.tabs.filter((t) => t.type === 'draw').length + 1}.gdraw`;
+    return createTab({
+      name: label,
+      type: 'draw',
+      content: Glyph.DrawStudio.serialize(Glyph.DrawStudio.createDefaultScene(label)),
+      saved: false
+    });
+  }
+
   function setBetaTemplate(on) {
     S.betaTemplate = Boolean(on);
     Glyph.Storage.scheduleMeta(S);
@@ -501,10 +551,80 @@
     });
   }
 
+  async function syncBetaParsedToCommonExcel(parsed, dateObj, cfg) {
+    if (!Glyph.BetaTemplate || !Glyph.ExcelView || !global.api || !global.api.excel) return null;
+    try {
+      const defaultPath = await global.api.excel.getDefaultBetaPath();
+      const targetPath = (cfg && cfg.excelPath && cfg.excelPath.trim()) || defaultPath;
+      if (!targetPath) return null;
+
+      let existingTab = S.tabs.find((t) => t.path && t.path === targetPath && t.type === 'excel');
+      let existingWb = null;
+      if (existingTab && !existingTab.isLocked) {
+        existingWb = Glyph.ExcelView.parseOrCreate(existingTab.content, existingTab.name);
+      } else {
+        const readRes = await global.api.excel.readWorkbook(targetPath);
+        if (readRes && readRes.ok && readRes.exists && readRes.workbook) {
+          existingWb = readRes.workbook;
+        }
+      }
+
+      const appended = Glyph.BetaTemplate.appendParsedToWorkbook(existingWb, parsed, dateObj);
+      const writeRes = await global.api.excel.writeWorkbook({
+        filePath: targetPath,
+        workbook: appended.workbook
+      });
+      if (!writeRes || !writeRes.ok) {
+        Glyph.UI.toast(`Could not update BETA Excel sheet: ${(writeRes && writeRes.error) || 'Write error'}`, 'error');
+        return null;
+      }
+
+      const nextJson = Glyph.ExcelView.serialize(appended.workbook);
+      if (existingTab) {
+        existingTab.content = nextJson;
+        existingTab.saved = true;
+        existingTab.mtime = writeRes.mtime || Date.now();
+        existingTab.externallyModified = false;
+        existingTab.fileMissing = false;
+        existingTab.pendingScrollRow = { sheetIndex: appended.sheetIndex, rowIndex: appended.insertedRowIndex, pulse: true };
+        Glyph.Storage.scheduleDraft(existingTab, S);
+      } else {
+        existingTab = {
+          id: genId(),
+          name: writeRes.name || 'Beta Update.xlsx',
+          path: writeRes.path || targetPath,
+          type: 'excel',
+          content: nextJson,
+          saved: true,
+          pinned: false,
+          readOnly: false,
+          eol: 'LF',
+          mtime: writeRes.mtime || Date.now(),
+          view: null,
+          scrollTop: 0,
+          selStart: 0,
+          selEnd: 0,
+          pendingScrollRow: { sheetIndex: appended.sheetIndex, rowIndex: appended.insertedRowIndex, pulse: true }
+        };
+        S.tabs.push(existingTab);
+        addRecentFile(existingTab.path, existingTab.name);
+        Glyph.Storage.scheduleDraft(existingTab, S);
+      }
+      renderTabs();
+      renderSidebar();
+      return { tab: existingTab, ...appended };
+    } catch (err) {
+      Glyph.UI.toast(`BETA Excel update warning: ${(err && err.message) || 'Unknown error'}`, 'warning');
+      return null;
+    }
+  }
+
   function openBetaTemplate() {
     if (!Glyph.BetaTemplate || typeof Glyph.BetaTemplate.openModal !== 'function') return;
     Glyph.BetaTemplate.openModal(
-      ({ html, parsed }) => {
+      async ({ html, parsed }) => {
+        const now = new Date();
+        const cfg = getBetaTemplateConfig();
         const existingCount = S.tabs.filter((t) => /^BETA Notes/i.test(t.name || '')).length;
         const tabName = existingCount ? `BETA Notes (${existingCount + 1})` : 'BETA Notes';
         createTab({
@@ -514,10 +634,22 @@
           saved: false
         });
         const stats = (parsed && parsed.stats) || { repoCount: 0, commitCount: 0 };
-        Glyph.UI.toast(
-          `Generated BETA notes (${stats.repoCount} repo${stats.repoCount === 1 ? '' : 's'}, ${stats.commitCount} item${stats.commitCount === 1 ? '' : 's'})`,
-          'success'
-        );
+        let excelInfo = null;
+        if (cfg.syncToExcel !== false) {
+          excelInfo = await syncBetaParsedToCommonExcel(parsed, now, cfg);
+        }
+        if (excelInfo && excelInfo.addedCount > 0) {
+          Glyph.UI.toast(
+            `Generated BETA notes & stored ${excelInfo.addedCount} item${excelInfo.addedCount === 1 ? '' : 's'} in "${excelInfo.tab.name}" (click tab to auto-scroll to today's entries)`,
+            'success',
+            4500
+          );
+        } else {
+          Glyph.UI.toast(
+            `Generated BETA notes (${stats.repoCount} repo${stats.repoCount === 1 ? '' : 's'}, ${stats.commitCount} item${stats.commitCount === 1 ? '' : 's'})`,
+            'success'
+          );
+        }
       },
       {
         getConfig: getBetaTemplateConfig,
@@ -528,11 +660,13 @@
 
   function captureCurrentTabCursor() {
     const t = curTab();
-    if (!t) return;
+    if (!t || t.isLocked) return;
     if (t.type === 'text') {
       t.scrollTop = els.rt.scrollTop;
     } else if (t.type === 'tracker') {
       t.scrollTop = els.trk.scrollTop;
+    } else if (t.type === 'excel' || t.type === 'draw') {
+      // Content is already synced on every edit
     } else {
       t.content = Glyph.CodeEditor.getUnfoldedValue();
       t.scrollTop = els.ed.scrollTop;
@@ -586,7 +720,7 @@
       if (!ok) return;
     }
 
-    if (hasContent || tab.path) {
+    if ((hasContent || tab.path) && !isSecuredTab(tab)) {
       S.closedTabs.unshift({
         name: tab.name,
         path: tab.path,
@@ -597,6 +731,8 @@
     }
 
     S.tabs.splice(idx, 1);
+    tabSecrets.delete(tab.id);
+    tabLastActivity.delete(tab.id);
     if (tab.syncShareCode && global.api && global.api.sync && global.api.sync.unsubscribe) {
       global.api.sync.unsubscribe({ tabId: tab.id }).catch(() => {});
     }
@@ -606,6 +742,7 @@
     Glyph.CodeEditor.clearTabHistory(tab.id);
     Glyph.Tracker.clearTabHistory(tab.id);
     Glyph.RichEditor.clearHistoryForTab(tab.id);
+    if (Glyph.ExcelView && Glyph.ExcelView.clearTabHistory) Glyph.ExcelView.clearTabHistory(tab.id);
 
     if (S.splitTabId === id) {
       S.splitTabId = null;
@@ -721,31 +858,43 @@
     const lang = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
     const active = t.id === S.activeId;
     const dirty = !t.saved;
+    const sec = isSecuredTab(t);
+    const secIconHtml = sec
+      ? `<span class="tab-sec-icon${t.isLocked ? ' locked' : ''}" title="${t.isLocked ? 'Locked Encrypted File' : t.security.mode === 'pin' ? 'Password / PIN Protected' : 'AES-256 Encrypted'}">${Glyph.Icons.shieldLock}</span>`
+      : '';
     const lockHtml = t.readOnly ? `<span class="tab-lock-icon" title="Read-Only Locked">${Glyph.Icons.lock}</span>` : '';
+    const syncLabel =
+      t.type === 'draw'
+        ? 'Live Shared Drawing (Real-Time Sync)'
+        : t.type === 'md'
+          ? 'Live Shared Markdown (Real-Time Sync)'
+          : t.type === 'plain'
+            ? 'Live Shared Note (Real-Time Sync)'
+            : 'Live Shared Tracker (Real-Time Sync)';
     if (t.pinned) {
       const initials = getPinnedInitials(t.name);
-      const tip = `${t.name} (${lang.label})${t.readOnly ? ' [Read-Only]' : ''}${t.syncShareCode ? ' [Live Shared]' : ''}${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin or close`;
-      const syncLabel = t.type === 'md' ? 'Live Shared Markdown (Real-Time Sync)' : t.type === 'plain' ? 'Live Shared Note (Real-Time Sync)' : 'Live Shared Tracker (Real-Time Sync)';
+      const tip = `${t.name} (${lang.label})${sec ? ' [Encrypted/Protected]' : ''}${t.readOnly ? ' [Read-Only]' : ''}${t.syncShareCode ? ' [Live Shared]' : ''}${t.path ? '\n' + t.path : ''}\nPinned — right-click to unpin or close`;
       const dotHtml = t.syncShareCode
         ? `<span class="tab-live-dot" title="${syncLabel}"></span>`
         : `<span class="tab-lang-dot" style="--badge-color:${lang.badgeColor}"></span>`;
       return `
         <div class="tab pinned${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc(tip)}">
           <span class="tab-pin-icon">${Glyph.Icons.pin}</span>
-          ${lockHtml}${dotHtml}
+          ${secIconHtml}${lockHtml}${dotHtml}
           <span class="tab-initials">${esc(initials)}</span>
           ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
         </div>
       `;
     }
-    const syncLabel = t.type === 'md' ? 'Live Shared Markdown (Real-Time Sync)' : t.type === 'plain' ? 'Live Shared Note (Real-Time Sync)' : 'Live Shared Tracker (Real-Time Sync)';
-    const badgeHtml = t.syncShareCode
-      ? `<span class="tab-badge tab-badge-live" title="${syncLabel}">LIVE</span>`
-      : `<span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>`;
+    const badgeHtml = t.isLocked
+      ? `<span class="tab-badge tab-badge-locked" title="Encrypted File — Unlock Required">LOCK</span>`
+      : t.syncShareCode
+        ? `<span class="tab-badge tab-badge-live" title="${syncLabel}">LIVE</span>`
+        : `<span class="tab-badge" style="--badge-color:${lang.badgeColor}">${lang.badge}</span>`;
     return `
-      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc((t.path || t.name) + (t.readOnly ? ' [Read-Only]' : '') + (t.syncShareCode ? ' [Live Shared]' : ''))}">
+      <div class="tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}" data-id="${t.id}" draggable="true" title="${esc((t.path || t.name) + (sec ? ' [Encrypted/Protected]' : '') + (t.readOnly ? ' [Read-Only]' : '') + (t.syncShareCode ? ' [Live Shared]' : ''))}">
         ${badgeHtml}
-        ${lockHtml}
+        ${secIconHtml}${lockHtml}
         <span class="tab-title">${esc(t.name)}</span>
         <span class="tab-end">
           ${dirty ? '<span class="tab-dot" title="Unsaved edits"></span>' : ''}
@@ -769,7 +918,13 @@
     if (scrollActive) {
       requestAnimationFrame(() => {
         const activeEl = els.tabsScroll.querySelector('.tab.active');
-        if (activeEl) activeEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        if (activeEl) {
+          if (activeEl === els.tabsScroll.lastElementChild) {
+            els.tabsScroll.scrollLeft = els.tabsScroll.scrollWidth;
+          } else {
+            activeEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+          }
+        }
         updateTabScrollArrows();
       });
     } else {
@@ -780,14 +935,20 @@
   function updateTabScrollArrows() {
     if (!els.tabsScroll || !els.btnTabsLeft || !els.btnTabsRight) return;
     const sc = els.tabsScroll;
-    const overflows = sc.scrollWidth > sc.clientWidth + 2;
-    if (els.tabsScrollWrap) els.tabsScrollWrap.classList.toggle('has-overflow', overflows);
+    const overflows = sc.scrollWidth > sc.clientWidth + 4;
+    const canLeft = overflows && sc.scrollLeft > 2;
+    const canRight = overflows && sc.scrollLeft + sc.clientWidth < sc.scrollWidth - 4;
+    if (els.tabsScrollWrap) {
+      els.tabsScrollWrap.classList.toggle('has-overflow', overflows);
+      els.tabsScrollWrap.classList.toggle('can-scroll-left', canLeft);
+      els.tabsScrollWrap.classList.toggle('can-scroll-right', canRight);
+    }
     els.btnTabsLeft.classList.toggle('hide', !overflows);
     els.btnTabsRight.classList.toggle('hide', !overflows);
-    if (overflows) {
-      els.btnTabsLeft.disabled = sc.scrollLeft <= 1;
-      els.btnTabsRight.disabled = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 2;
-    }
+    els.btnTabsLeft.disabled = !canLeft;
+    els.btnTabsRight.disabled = !canRight;
+    els.btnTabsLeft.setAttribute('aria-hidden', canLeft ? 'false' : 'true');
+    els.btnTabsRight.setAttribute('aria-hidden', canRight ? 'false' : 'true');
   }
 
   /* ---------- Responsive Single-Row Toolbar Grouping (No Wrapping on Narrow Windows!) ---------- */
@@ -973,6 +1134,7 @@
       <button type="button" class="popover-menu-item" data-act="rename"><span>Rename Tab</span></button>
       <button type="button" class="popover-menu-item" data-act="pin"><span>${tab.pinned ? 'Unpin Tab' : 'Pin Tab'}</span></button>
       <button type="button" class="popover-menu-item" data-act="readOnly"><span>${tab.readOnly ? 'Unlock Read-Only' : 'Lock Read-Only'}</span></button>
+      <button type="button" class="popover-menu-item" data-act="security"><span>${isSecuredTab(tab) ? 'Manage File Encryption / Lock…' : 'Encrypt / Protect with Password or PIN…'}</span></button>
       <button type="button" class="popover-menu-item" data-act="openSide"><span>Open to the Side (Split Edit)</span></button>
       <button type="button" class="popover-menu-item" data-act="dup"><span>Duplicate Tab</span></button>
       <button type="button" class="popover-menu-item" data-act="diffTab"><span>Compare in Diff Checker…</span></button>
@@ -994,6 +1156,7 @@
         if (act === 'rename') startInlineRename(tabId);
         else if (act === 'pin') togglePinTab(tabId);
         else if (act === 'readOnly') toggleReadOnlyTab(tabId);
+        else if (act === 'security') { switchTab(tabId); openFileSecurity(tab); }
         else if (act === 'openSide') openTabToSide(tabId);
         else if (act === 'dup') duplicateTab(tabId);
         else if (act === 'diffTab') openDiffChecker(tabId);
@@ -1127,42 +1290,50 @@
     const html = t.type === 'html';
     const previewable = md || html;
     const tracker = t.type === 'tracker';
-    const isCode = !rich && !tracker;
+    const excel = t.type === 'excel';
+    const draw = t.type === 'draw';
+    const special = tracker || excel || draw;
+    const isCode = !rich && !special;
     const view = currentMdView(t);
+    const locked = Boolean(t.isLocked);
 
     els.selType.value = t.type;
     const langInfo = Glyph.Syntax.LANGUAGES[t.type] || Glyph.Syntax.LANGUAGES.plain;
-    els.sbLang.textContent = langInfo.label;
+    els.sbLang.textContent = locked ? 'Encrypted' : langInfo.label;
 
-    const canRichOrMd = rich || md;
-    const canList = rich || md || t.type === 'plain';
+    updateSecurityButton();
+
+    const canRichOrMd = !locked && (rich || md);
+    const canList = !locked && (rich || md || t.type === 'plain');
     // Hide inapplicable tools cleanly (NEVER show grayed-out disabled buttons that clutter the toolbar!)
     [els.btnHeading, els.btnBold, els.btnItalic, els.btnUnderline, els.btnStrike, els.btnCode, els.btnCheck, els.btnPoll, els.btnTable, els.btnQuote, els.btnHighlight].forEach((b) => {
       b.classList.remove('disabled');
       b.classList.toggle('hide', !canRichOrMd);
     });
+    if (els.btnDraw) els.btnDraw.classList.toggle('hide', locked || !rich);
+    if (els.btnRtSnippets) els.btnRtSnippets.classList.toggle('hide', locked || !rich);
     [els.btnUl, els.btnOl].forEach((b) => {
       b.classList.remove('disabled');
       b.classList.toggle('hide', !canList);
     });
     els.btnColor.classList.remove('disabled');
-    els.btnColor.classList.toggle('hide', tracker);
-    els.selFont.classList.toggle('hide', tracker);
-    els.selSize.classList.toggle('hide', tracker);
-    els.btnClearFmt.classList.toggle('hide', !rich);
-    els.btnComment.classList.toggle('hide', !isCode || !langInfo.comment);
-    els.btnFormat.classList.toggle('hide', !(t.type === 'sql' || t.type === 'json' || t.type === 'html'));
+    els.btnColor.classList.toggle('hide', locked || special);
+    els.selFont.classList.toggle('hide', locked || special);
+    els.selSize.classList.toggle('hide', locked || special);
+    els.btnClearFmt.classList.toggle('hide', locked || !rich);
+    els.btnComment.classList.toggle('hide', locked || !isCode || !langInfo.comment);
+    els.btnFormat.classList.toggle('hide', locked || !(t.type === 'sql' || t.type === 'json' || t.type === 'html'));
     els.btnFormat.title =
       t.type === 'sql' ? 'Format SQL Query' : t.type === 'html' ? 'Format HTML / XML' : 'Pretty-print JSON';
-    els.btnSqlSingle.classList.toggle('hide', t.type !== 'sql');
+    els.btnSqlSingle.classList.toggle('hide', locked || t.type !== 'sql');
     if (els.btnSqlPair) {
-      els.btnSqlPair.classList.toggle('hide', t.type !== 'sql');
+      els.btnSqlPair.classList.toggle('hide', locked || t.type !== 'sql');
       els.btnSqlPair.classList.toggle('active', S.sqlInsertPair !== false);
       els.btnSqlPair.title = `SQL: Match INSERT Columns & Values (${S.sqlInsertPair !== false ? 'ON' : 'OFF'} — click to toggle)`;
     }
     if (t.type !== 'sql') clearSqlInsertPairHighlight();
     updateFileSyncButton();
-    els.btnSyntaxPal.classList.toggle('hide', !isCode || t.type === 'plain');
+    els.btnSyntaxPal.classList.toggle('hide', locked || !isCode || t.type === 'plain');
 
     // Automatically hide empty toolbar groups & their paired dividers so zero orphan separators appear!
     if (els.toolbar) {
@@ -1175,13 +1346,13 @@
       });
     }
 
-    els.segMd.classList.toggle('hide', !previewable);
+    els.segMd.classList.toggle('hide', locked || !previewable);
     els.segMd.setAttribute('aria-label', html ? 'HTML view mode' : 'Markdown view mode');
     els.segMd.querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.view === view);
     });
 
-    const isCsv = t.type === 'csv';
+    const isCsv = !locked && t.type === 'csv';
     const csvTableMode = isCsv && S.csvView === 'table';
     if (els.segCsv) {
       els.segCsv.classList.toggle('hide', !isCsv);
@@ -1195,13 +1366,20 @@
         Glyph.CsvView.render(t.content || '');
       }
     }
+    if (els.excelView) els.excelView.classList.toggle('hide', locked || !excel);
+    if (els.drawView) els.drawView.classList.toggle('hide', locked || !draw);
 
-    const splitTab = S.splitTabId ? S.tabs.find((x) => x.id === S.splitTabId && x.id !== t.id) : null;
+    // Render Lock Overlay when active tab is locked
+    if (els.lockOverlay && Glyph.Security) {
+      Glyph.Security.renderLockOverlay(els.lockOverlay, locked ? t : null, unlockTab);
+    }
+
+    const splitTab = !locked && S.splitTabId ? S.tabs.find((x) => x.id === S.splitTabId && x.id !== t.id && !x.isLocked) : null;
     if (S.splitTabId && !splitTab) S.splitTabId = null;
 
-    const hideEditor = previewable && view === 'preview';
-    const showMdPreview = md && (view === 'preview' || (view === 'split' && !splitTab));
-    const showHtmlPreview = html && (view === 'preview' || (view === 'split' && !splitTab));
+    const hideEditor = locked || (previewable && view === 'preview');
+    const showMdPreview = !locked && md && (view === 'preview' || (view === 'split' && !splitTab));
+    const showHtmlPreview = !locked && html && (view === 'preview' || (view === 'split' && !splitTab));
     const showPreviewSplit = (showMdPreview || showHtmlPreview) && view === 'split';
     const showSideSplit = Boolean(splitTab) && !hideEditor && !showPreviewSplit;
     const htmlWasHidden = els.htmlPv ? els.htmlPv.classList.contains('hide') : false;
@@ -1227,18 +1405,20 @@
       if (els.htmlPv) els.htmlPv.style.flex = '1 1 0';
     }
 
-    els.editorWrap.classList.toggle('rich-mode', rich);
-    els.editorWrap.classList.toggle('tracker-mode', tracker);
-    els.editorWrap.classList.toggle('code-mode', isCode && !csvTableMode);
+    els.editorWrap.classList.toggle('rich-mode', !locked && rich);
+    els.editorWrap.classList.toggle('tracker-mode', !locked && tracker);
+    els.editorWrap.classList.toggle('excel-mode', !locked && excel);
+    els.editorWrap.classList.toggle('draw-mode', !locked && draw);
+    els.editorWrap.classList.toggle('code-mode', !locked && isCode && !csvTableMode);
     els.editorWrap.classList.toggle('csv-table-mode', csvTableMode);
-    els.editorWrap.classList.toggle('plain-mode', t.type === 'plain');
+    els.editorWrap.classList.toggle('plain-mode', !locked && t.type === 'plain');
     els.editorWrap.classList.toggle('word-wrap', S.wordWrap);
-    els.gutter.classList.toggle('hide', !isCode || csvTableMode || !S.lineNumbers);
+    els.gutter.classList.toggle('hide', locked || !isCode || csvTableMode || !S.lineNumbers);
 
     els.btnWrap.classList.toggle('active', S.wordWrap);
-    els.btnWrap.classList.toggle('hide', !isCode || csvTableMode);
+    els.btnWrap.classList.toggle('hide', locked || !isCode || csvTableMode);
     els.btnLineNum.classList.toggle('active', S.lineNumbers);
-    els.btnLineNum.classList.toggle('hide', !isCode || csvTableMode);
+    els.btnLineNum.classList.toggle('hide', locked || !isCode || csvTableMode);
 
     // Editor default foreground tint: empty string inherits theme-adaptive var(--fg-editor)!
     const customFg = S.color || '';
@@ -1249,14 +1429,14 @@
     applySpellCheck();
     applyReadOnlyState();
 
-    syncRichToolbarButtons(rich ? Glyph.RichEditor.getFormatState() : {});
+    syncRichToolbarButtons(!locked && rich ? Glyph.RichEditor.getFormatState() : {});
     const findState = Glyph.Find.getState();
-    if (isCode && !csvTableMode) {
+    if (!locked && isCode && !csvTableMode) {
       Glyph.CodeEditor.paint(t.type, findState.matches, findState.activeIdx, true, findState.scope);
     }
-    if (md && showMdPreview) {
+    if (!locked && md && showMdPreview) {
       Glyph.Markdown.renderToElement(t.content, els.pv);
-    } else if (html && showHtmlPreview) {
+    } else if (!locked && html && showHtmlPreview) {
       renderHtmlPreview(t.content, t.id, htmlWasHidden);
     }
     requestAnimationFrame(syncResponsiveToolbar);
@@ -1266,7 +1446,7 @@
   function updateCursorPosOnly() {
     const t = curTab();
     if (!t) return;
-    if (t.type === 'tracker') {
+    if (t.isLocked || isSpecialSurface(t)) {
       els.sbPos.classList.add('hide');
       els.sbSel.classList.add('hide');
     } else if (t.type === 'text') {
@@ -1301,10 +1481,30 @@
   function updateStatsNow() {
     const t = curTab();
     if (!t) return;
+    if (t.isLocked) {
+      els.sbStats.textContent = 'Encrypted · Unlock required';
+      els.sbEol.textContent = 'AES-256';
+      els.sbDiskCheck.checked = S.autoDisk;
+      return;
+    }
     if (t.type === 'tracker') {
       const st = Glyph.Tracker.getStats(t.content);
       els.sbStats.textContent = `${st.sections} sections · ${st.totalRows} items · ${st.doneRows} done`;
       els.sbEol.textContent = 'JSON';
+      els.sbDiskCheck.checked = S.autoDisk;
+      return;
+    }
+    if (t.type === 'excel') {
+      const st = Glyph.ExcelView.getStats(t.content, t.id);
+      els.sbStats.textContent = `${st.sheets} sheet${st.sheets === 1 ? '' : 's'} · ${st.rows} rows · ${st.cols} cols`;
+      els.sbEol.textContent = 'XLSX';
+      els.sbDiskCheck.checked = S.autoDisk;
+      return;
+    }
+    if (t.type === 'draw') {
+      const st = Glyph.DrawStudio.getStats(t.content);
+      els.sbStats.textContent = `${st.elements} item${st.elements === 1 ? '' : 's'}${st.charts ? ` · ${st.charts} chart${st.charts === 1 ? '' : 's'}` : ''}`;
+      els.sbEol.textContent = 'SVG';
       els.sbDiskCheck.checked = S.autoDisk;
       return;
     }
@@ -1364,7 +1564,10 @@
     renderTabs(true);
     renderBanner();
 
-    if (t.type === 'text') {
+    if (t.isLocked) {
+      if (els.rt) els.rt.innerHTML = '';
+      if (els.ed) els.ed.value = '';
+    } else if (t.type === 'text') {
       els.rt.innerHTML = t.content || '';
       Glyph.RichEditor.upgradeDom(els.rt);
       Glyph.RichEditor.normalizeDefaultColors(els.rt);
@@ -1373,6 +1576,10 @@
     } else if (t.type === 'tracker') {
       t.content = Glyph.Tracker.loadTab(t.id, t.content, t.name);
       els.trk.scrollTop = t.scrollTop || 0;
+    } else if (t.type === 'excel') {
+      t.content = Glyph.ExcelView.loadTab(t.id, t.content, t.name);
+    } else if (t.type === 'draw') {
+      t.content = Glyph.DrawStudio.loadTab(t.id, t.content, t.name);
     } else {
       Glyph.CodeEditor.setActiveTab(t.id, t.content || '', t.selStart || 0, t.selEnd || 0, t.scrollTop || 0);
     }
@@ -1383,25 +1590,352 @@
     updateStatusBar();
     updateWindowTitle();
     renderSidebar();
-    if (Glyph.Find.getState().isOpen) {
+    if (!t.isLocked && t.type === 'excel' && t.pendingScrollRow) {
+      const target = t.pendingScrollRow;
+      t.pendingScrollRow = null;
+      requestAnimationFrame(() => {
+        Glyph.ExcelView.scrollToRow(target.sheetIndex, target.rowIndex, target.pulse !== false);
+      });
+    }
+    if (!t.isLocked && Glyph.Find.getState().isOpen) {
       Glyph.Find.recompute(false);
     }
   }
 
   function focusEditor() {
     const t = curTab();
-    if (!t) return;
+    if (!t || t.isLocked) return;
     if (t.type === 'text') {
       els.rt.focus();
     } else if (t.type === 'tracker') {
       const inp = els.trk.querySelector('.trk-cell-input, #trk-title-input');
       if (inp) inp.focus();
+    } else if (t.type === 'excel') {
+      const wrap = els.excelView && els.excelView.querySelector('.xls-grid-wrap');
+      if (wrap) wrap.focus({ preventScroll: true });
+    } else if (t.type === 'draw') {
+      // Canvas handles click focus
     } else if (!(isPreviewableTab(t) && currentMdView(t) === 'preview')) {
       els.ed.focus();
     }
   }
 
-  /* ---------- Live Real-Time Sync Pipeline (Shared Trackers + Plain Text Notes · AES-256-GCM) ---------- */
+  /* ---------- File Security (Single Clean Modal + Auto-Lock Expiry · Default 5 min) ---------- */
+  function touchSecuredTabActivity(tab = curTab()) {
+    if (!tab || !isSecuredTab(tab) || tab.isLocked) return;
+    tabLastActivity.set(tab.id, Date.now());
+  }
+
+  function getTabAutoLockMinutes(tab) {
+    if (!tab) return 5;
+    if (tab.security && tab.security.autoLockMinutes !== undefined && Number.isFinite(Number(tab.security.autoLockMinutes))) {
+      return Math.max(0, Math.min(1440, Math.round(Number(tab.security.autoLockMinutes))));
+    }
+    if (tab.encMeta && tab.encMeta.autoLockMinutes !== undefined && Number.isFinite(Number(tab.encMeta.autoLockMinutes))) {
+      return Math.max(0, Math.min(1440, Math.round(Number(tab.encMeta.autoLockMinutes))));
+    }
+    return 5;
+  }
+
+  async function checkAutoLockExpiredTabs(nowMs = Date.now()) {
+    const lockedIds = [];
+    for (const tab of S.tabs) {
+      if (!isSecuredTab(tab) || tab.isLocked) continue;
+      const mins = getTabAutoLockMinutes(tab);
+      if (mins <= 0) continue; // "No expiry while open"
+      const last = tabLastActivity.get(tab.id) || nowMs;
+      if (nowMs - last >= mins * 60 * 1000) {
+        tab.autoLockedReason = `Session expired after ${mins} minute${mins === 1 ? '' : 's'} of inactivity.`;
+        await lockTabNow(tab, true);
+        lockedIds.push(tab.id);
+      }
+    }
+    return lockedIds;
+  }
+
+  function ensureAutoLockTicker() {
+    if (autoLockInterval) return;
+    autoLockInterval = setInterval(() => {
+      checkAutoLockExpiredTabs(Date.now()).catch(() => {});
+    }, 10000);
+  }
+
+  function updateSecurityButton() {
+    const btn = els.btnSecurity;
+    if (!btn) return;
+    const t = curTab();
+    const sec = isSecuredTab(t);
+    btn.classList.toggle('active', sec);
+    btn.classList.toggle('sec-active', sec);
+    btn.innerHTML = sec ? Glyph.Icons.shieldCheck : Glyph.Icons.shield;
+    btn.title = sec
+      ? (t.isLocked
+          ? 'Encrypted File (Locked)'
+          : `Encrypted (${t.security.mode === 'pin' ? 'PIN' : 'Password'} · Auto-lock: ${Glyph.Security.formatExpiryLabel(getTabAutoLockMinutes(t))}) — click to manage`)
+      : 'Encrypt & Protect File (Password / PIN)';
+  }
+
+  function scheduleEncryptedDraftRefresh(tab) {
+    if (!tab || !isSecuredTab(tab) || tab.isLocked) return;
+    touchSecuredTabActivity(tab);
+    const secret = tabSecrets.get(tab.id);
+    if (!secret || !global.api || !global.api.security) return;
+    clearTimeout(encDraftTimer);
+    encDraftTimer = setTimeout(async () => {
+      if (!isSecuredTab(tab) || tab.isLocked) return;
+      const curSecret = tabSecrets.get(tab.id);
+      if (!curSecret) return;
+      const res = await global.api.security.encrypt({
+        content: serializeTabForDisk(tab, true),
+        type: tab.type,
+        eol: tab.eol || 'LF',
+        secret: curSecret,
+        mode: tab.security.mode,
+        hint: tab.security.hint || '',
+        autoLockMinutes: getTabAutoLockMinutes(tab)
+      });
+      if (res && res.ok) {
+        tab.lastEncryptedBlob = res.armored;
+        tab.rawEncrypted = res.armored;
+        Glyph.Storage.scheduleDraft(tab, S);
+      }
+    }, 550);
+  }
+
+  async function lockTabNow(tab = curTab(), isAutoExpire = false) {
+    if (!tab || !isSecuredTab(tab) || tab.isLocked) return;
+    const secret = tabSecrets.get(tab.id);
+    const mins = getTabAutoLockMinutes(tab);
+    if (secret && global.api && global.api.security) {
+      const res = await global.api.security.encrypt({
+        content: serializeTabForDisk(tab, true),
+        type: tab.type,
+        eol: tab.eol || 'LF',
+        secret,
+        mode: tab.security.mode,
+        hint: tab.security.hint || '',
+        autoLockMinutes: mins
+      });
+      if (res && res.ok) {
+        tab.lastEncryptedBlob = res.armored;
+        tab.rawEncrypted = res.armored;
+      }
+    }
+    tabSecrets.delete(tab.id);
+    tabLastActivity.delete(tab.id);
+    tab.isLocked = true;
+    tab.content = '';
+    if (!isAutoExpire) tab.autoLockedReason = '';
+    tab.encMeta = { valid: true, mode: tab.security.mode, hint: tab.security.hint || '', autoLockMinutes: mins };
+    Glyph.Storage.scheduleDraft(tab, S);
+    if (tab.id === S.activeId) renderAll();
+    else renderTabs();
+    Glyph.UI.toast(
+      isAutoExpire
+        ? `Auto-locked "${tab.name}" after ${mins} min of inactivity`
+        : `Locked "${tab.name}"`,
+      'info'
+    );
+  }
+
+  async function unlockTab(tab, secret) {
+    if (!tab || !tab.rawEncrypted || !global.api || !global.api.security) {
+      return { ok: false, error: 'Encrypted file payload unavailable.' };
+    }
+    const res = await global.api.security.decrypt({ armored: tab.rawEncrypted, secret });
+    if (!res || !res.ok) {
+      return { ok: false, error: (res && res.error) || 'Incorrect password or PIN.' };
+    }
+    const restoredType = Glyph.Syntax.LANGUAGES[res.type] ? res.type : 'plain';
+    let restoredContent = res.content || '';
+    if (restoredType === 'text' && /<!doctype\s+html|<html\b/i.test(restoredContent)) {
+      const doc = new DOMParser().parseFromString(restoredContent, 'text/html');
+      Glyph.Markdown.sanitizeDom(doc.body);
+      restoredContent = doc.body.innerHTML;
+    }
+    const autoLockMinutes =
+      res.autoLockMinutes !== undefined && Number.isFinite(Number(res.autoLockMinutes))
+        ? Math.max(0, Math.round(Number(res.autoLockMinutes)))
+        : getTabAutoLockMinutes(tab);
+    tab.type = restoredType;
+    tab.eol = res.eol || 'LF';
+    tab.content = restoredContent;
+    tab.isLocked = false;
+    tab.autoLockedReason = '';
+    tab.security = { enabled: true, mode: res.mode === 'pin' ? 'pin' : 'encrypt', hint: res.hint || '', autoLockMinutes };
+    tab.lastEncryptedBlob = tab.rawEncrypted;
+    tabSecrets.set(tab.id, secret);
+    tabLastActivity.set(tab.id, Date.now());
+    ensureAutoLockTicker();
+    renderAll();
+    focusEditor();
+    Glyph.UI.toast(`Unlocked "${tab.name}"`, 'success');
+    return { ok: true };
+  }
+
+  function openFileSecurity(targetTab = curTab()) {
+    const tab = targetTab;
+    if (!tab || !Glyph.Security) return;
+    if (!global.api || !global.api.security) {
+      Glyph.UI.toast('File encryption requires the Glyph desktop app', 'info');
+      return;
+    }
+    if (tab.isLocked) {
+      const inp = els.lockOverlay && els.lockOverlay.querySelector('#lock-secret-input');
+      if (inp) inp.focus();
+      Glyph.UI.toast('Unlock this file first to manage security settings', 'info');
+      return;
+    }
+
+    const sec = isSecuredTab(tab);
+    Glyph.Security.openSecurityModal({
+      tab,
+      isSecured: sec,
+      currentMode: sec ? tab.security.mode : 'encrypt',
+      currentHint: sec ? tab.security.hint : '',
+      currentAutoLockMinutes: getTabAutoLockMinutes(tab),
+      isLiveSynced: Boolean(tab.syncShareCode),
+      async onEnable({ mode, secret, hint, autoLockMinutes = 5 }) {
+        if (tab.syncShareCode) {
+          await stopSharingTab(tab, true);
+        }
+        const cleanMins = Number.isFinite(Number(autoLockMinutes)) ? Math.max(0, Math.min(1440, Math.round(Number(autoLockMinutes)))) : 5;
+        const raw = serializeTabForDisk(tab, true);
+        const encRes = await global.api.security.encrypt({
+          content: raw,
+          type: tab.type,
+          eol: tab.eol || 'LF',
+          secret,
+          mode,
+          hint,
+          autoLockMinutes: cleanMins
+        });
+        if (!encRes || !encRes.ok) return encRes || { ok: false, error: 'Encryption failed' };
+
+        tab.security = { enabled: true, mode, hint, autoLockMinutes: cleanMins };
+        tab.isLocked = false;
+        tab.autoLockedReason = '';
+        tab.lastEncryptedBlob = encRes.armored;
+        tab.rawEncrypted = encRes.armored;
+        tabSecrets.set(tab.id, secret);
+        tabLastActivity.set(tab.id, Date.now());
+        ensureAutoLockTicker();
+
+        if (tab.path && !tab.fileMissing) {
+          const saveRes = await global.api.save(tab.path, encRes.armored);
+          if (saveRes && saveRes.ok) {
+            tab.saved = true;
+            tab.mtime = saveRes.mtime || Date.now();
+          } else {
+            tab.saved = false;
+          }
+        } else {
+          tab.saved = false;
+        }
+
+        Glyph.Storage.scheduleDraft(tab, S);
+        renderTabs();
+        updateSecurityButton();
+        updateFileSyncButton();
+        updateWindowTitle();
+        Glyph.UI.toast(
+          `Encrypted "${tab.name}" (${mode === 'pin' ? 'PIN' : 'Password'} · Auto-lock: ${Glyph.Security.formatExpiryLabel(cleanMins)})`,
+          'success',
+          4200
+        );
+        return { ok: true };
+      },
+      onLockNow: () => lockTabNow(tab, false),
+      async onUpdateExpiry(nextMins) {
+        const cleanMins = Number.isFinite(Number(nextMins)) ? Math.max(0, Math.min(1440, Math.round(Number(nextMins)))) : 5;
+        tab.security.autoLockMinutes = cleanMins;
+        tabLastActivity.set(tab.id, Date.now());
+        ensureAutoLockTicker();
+        const curSecret = tabSecrets.get(tab.id);
+        if (curSecret && global.api && global.api.security) {
+          const encRes = await global.api.security.encrypt({
+            content: serializeTabForDisk(tab, true),
+            type: tab.type,
+            eol: tab.eol || 'LF',
+            secret: curSecret,
+            mode: tab.security.mode,
+            hint: tab.security.hint || '',
+            autoLockMinutes: cleanMins
+          });
+          if (encRes && encRes.ok) {
+            tab.lastEncryptedBlob = encRes.armored;
+            tab.rawEncrypted = encRes.armored;
+            if (tab.path && !tab.fileMissing) {
+              const sr = await global.api.save(tab.path, encRes.armored);
+              if (sr && sr.ok) { tab.saved = true; tab.mtime = sr.mtime || Date.now(); }
+            }
+          }
+        }
+        Glyph.Storage.scheduleDraft(tab, S);
+        updateSecurityButton();
+        Glyph.UI.toast(`Auto-lock updated: ${Glyph.Security.formatExpiryLabel(cleanMins)}`, 'success');
+        return { ok: true };
+      },
+      async onChangeSecret({ currentSecret, newSecret, mode, hint, autoLockMinutes }) {
+        const cur = tabSecrets.get(tab.id);
+        if (cur !== currentSecret) {
+          return { ok: false, error: 'Current password / PIN is incorrect.' };
+        }
+        const cleanMins =
+          autoLockMinutes !== undefined && Number.isFinite(Number(autoLockMinutes))
+            ? Math.max(0, Math.min(1440, Math.round(Number(autoLockMinutes))))
+            : getTabAutoLockMinutes(tab);
+        const encRes = await global.api.security.encrypt({
+          content: serializeTabForDisk(tab, true),
+          type: tab.type,
+          eol: tab.eol || 'LF',
+          secret: newSecret,
+          mode,
+          hint,
+          autoLockMinutes: cleanMins
+        });
+        if (!encRes || !encRes.ok) return encRes || { ok: false, error: 'Re-encryption failed' };
+        tab.security = { enabled: true, mode, hint, autoLockMinutes: cleanMins };
+        tab.lastEncryptedBlob = encRes.armored;
+        tab.rawEncrypted = encRes.armored;
+        tabSecrets.set(tab.id, newSecret);
+        tabLastActivity.set(tab.id, Date.now());
+        if (tab.path && !tab.fileMissing) {
+          const sr = await global.api.save(tab.path, encRes.armored);
+          if (sr && sr.ok) { tab.saved = true; tab.mtime = sr.mtime || Date.now(); }
+        }
+        Glyph.Storage.scheduleDraft(tab, S);
+        renderTabs();
+        updateSecurityButton();
+        Glyph.UI.toast('Updated encryption credentials', 'success');
+        return { ok: true };
+      },
+      async onRemove({ currentSecret }) {
+        const cur = tabSecrets.get(tab.id);
+        if (cur !== currentSecret) {
+          return { ok: false, error: 'Current password / PIN is incorrect.' };
+        }
+        tab.security = null;
+        tab.isLocked = false;
+        tab.autoLockedReason = '';
+        tab.lastEncryptedBlob = '';
+        tab.rawEncrypted = '';
+        tabSecrets.delete(tab.id);
+        tabLastActivity.delete(tab.id);
+        if (tab.path && !tab.fileMissing) {
+          await saveTab(tab, true);
+        }
+        Glyph.Storage.scheduleDraft(tab, S);
+        renderTabs();
+        updateSecurityButton();
+        updateFileSyncButton();
+        Glyph.UI.toast(`Removed encryption from "${tab.name}"`, 'info');
+        return { ok: true };
+      }
+    });
+  }
+
+  /* ---------- Live Real-Time Sync Pipeline (Shared Trackers, Plain Text, Markdown & Draw · AES-256-GCM) ---------- */
   const syncPushTimers = new Map(); // tabId -> timeoutId
   const fileSyncState = new Map(); // tabId -> { status, detail, baseContent }
   let syncServerConfig = {
@@ -1411,18 +1945,18 @@
   };
 
   function isLiveFileTab(tab) {
-    return Boolean(tab && (tab.type === 'plain' || tab.type === 'md'));
+    return Boolean(tab && !isSecuredTab(tab) && (tab.type === 'plain' || tab.type === 'md' || tab.type === 'draw'));
   }
 
   function isLiveSyncableTab(tab) {
-    return Boolean(tab && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md'));
+    return Boolean(tab && !isSecuredTab(tab) && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md' || tab.type === 'draw'));
   }
 
   function updateFileSyncButton() {
     const btn = els.btnFileSync;
     if (!btn) return;
     const t = curTab();
-    const isFile = isLiveFileTab(t);
+    const isFile = isLiveFileTab(t) && !(t && t.isLocked);
     btn.classList.toggle('hide', !isFile);
     if (!isFile) return;
 
@@ -1454,9 +1988,11 @@
         : `Live Sync active (${lbl}) — click to view QR / Share Code or stop syncing`;
     } else {
       btn.innerHTML = Glyph.Icons.shareSync;
-      btn.title = t.type === 'md'
-        ? 'Live Sync Markdown File (Desktop & Mobile)'
-        : 'Live Sync Plain Text Note (Desktop & Mobile)';
+      btn.title = t.type === 'draw'
+        ? 'Live Sync Drawing & Charts (Real-Time Sync)'
+        : t.type === 'md'
+          ? 'Live Sync Markdown File (Desktop & Mobile)'
+          : 'Live Sync Plain Text Note (Desktop & Mobile)';
     }
   }
 
@@ -1498,6 +2034,14 @@
             shareCode: tab.syncShareCode,
             trackerData: parsed
           });
+        } else if (tab.type === 'draw') {
+          const scene = Glyph.DrawStudio.parseOrCreate(tab.content, tab.name);
+          scene.title = tab.name || scene.title;
+          await global.api.sync.push({
+            tabId: tab.id,
+            shareCode: tab.syncShareCode,
+            payload: scene
+          });
         } else if (isLiveFileTab(tab)) {
           const text = normalizeLf(tab.id === S.activeId ? Glyph.CodeEditor.getUnfoldedValue() : (tab.content || ''));
           const payload = {
@@ -1532,14 +2076,33 @@
   }
 
   async function startSharingTab(tab, dbUrl) {
+    if (tab && isSecuredTab(tab)) {
+      return { ok: false, error: 'Encrypted or password-protected files cannot be synced live.' };
+    }
     if (!tab || !isLiveSyncableTab(tab)) {
-      return { ok: false, error: 'Open a Plain Text, Markdown, or TODO Tracker tab to live sync it.' };
+      return { ok: false, error: 'Open a Plain Text, Markdown, Draw, or TODO Tracker tab to live sync it.' };
     }
     if (!global.api || !global.api.sync || !global.api.sync.createRoom) {
       return { ok: false, error: 'Live Sync requires the Glyph desktop app.' };
     }
     const customUrl = String(dbUrl || '').trim();
     let res;
+    if (tab.type === 'draw') {
+      const drawData = Glyph.DrawStudio.parseOrCreate(tab.content, tab.name);
+      drawData.title = tab.name || drawData.title;
+      res = await global.api.sync.createRoom({ tabId: tab.id, dbUrl: customUrl, kind: 'draw', drawData });
+      if (res && res.ok) {
+        tab.syncShareCode = res.shareCode;
+        tab.syncKind = 'draw';
+        S.firebaseDbUrl = customUrl && !res.isDefault ? (res.dbUrl || customUrl) : '';
+        fileSyncState.set(tab.id, { status: 'live', detail: '' });
+        notifySyncActiveTab();
+        updateFileSyncButton();
+        renderTabs();
+        Glyph.Storage.scheduleMeta(S);
+      }
+      return res;
+    }
     if (isLiveFileTab(tab)) {
       const text = normalizeLf(tab.id === S.activeId ? Glyph.CodeEditor.getUnfoldedValue() : (tab.content || ''));
       const fileData = {
@@ -1610,6 +2173,27 @@
     const res = await global.api.sync.joinRoom({ tabId: newTabId, shareCode: cleanCode });
     if (!res || !res.ok) return res || { ok: false, error: 'Could not join shared room.' };
 
+    const isDrawRoom = res.kind === 'draw' || (res.data && res.data.kind === 'glyph-draw');
+    if (isDrawRoom) {
+      const scene = Glyph.DrawStudio.parseOrCreate(res.data || {}, 'Shared Drawing.gdraw');
+      const title = String(scene.title || 'Shared Drawing.gdraw').trim();
+      fileSyncState.set(newTabId, { status: 'live', detail: '' });
+      const tab = createTab({
+        id: newTabId,
+        name: title.endsWith('.gdraw') ? title : `${title}.gdraw`,
+        type: 'draw',
+        content: Glyph.DrawStudio.serialize(scene),
+        saved: false,
+        syncShareCode: res.shareCode,
+        syncKind: 'draw'
+      });
+      notifySyncActiveTab();
+      updateFileSyncButton();
+      renderTabs();
+      Glyph.Storage.scheduleMeta(S);
+      return { ok: true, tab, roomId: res.roomId, kind: 'draw' };
+    }
+
     const isFileRoom = res.kind === 'file' || (res.data && res.data.kind === 'file');
     if (isFileRoom) {
       const content = normalizeLf(String((res.data && res.data.content) ?? ''));
@@ -1655,9 +2239,13 @@
 
   function openSharedTrackerModal(initialMode = 'share') {
     const t = curTab();
+    if (t && isSecuredTab(t) && initialMode === 'share') {
+      Glyph.UI.toast('Encrypted / password-protected files cannot be synced live', 'warning');
+      return;
+    }
     const targetTab = t && isLiveSyncableTab(t) ? t : null;
     const mode = !targetTab ? 'join' : initialMode;
-    const modeKind = targetTab && isLiveFileTab(targetTab) ? 'file' : 'tracker';
+    const modeKind = targetTab && targetTab.type === 'draw' ? 'draw' : targetTab && isLiveFileTab(targetTab) ? 'file' : 'tracker';
     Glyph.Tracker.openShareModal({
       tab: targetTab,
       modeKind,
@@ -1704,6 +2292,25 @@
     if (!payload || !payload.tabId || !payload.data) return;
     const tab = S.tabs.find((x) => x.id === payload.tabId && isLiveSyncableTab(x));
     if (!tab || !tab.syncShareCode) return;
+
+    if (tab.type === 'draw') {
+      const localScene = Glyph.DrawStudio.parseOrCreate(tab.content, tab.name);
+      const mergedScene = Glyph.DrawStudio.mergeScenes(localScene, payload.data);
+      const mergedJson = Glyph.DrawStudio.serialize(mergedScene);
+      const remoteNormJson = Glyph.DrawStudio.serialize(Glyph.DrawStudio.parseOrCreate(payload.data, tab.name));
+      if (mergedJson !== tab.content) {
+        tab.content = mergedJson;
+        if (tab.id === S.activeId) {
+          Glyph.DrawStudio.applyRemoteUpdateToActive(tab.id, mergedScene);
+          updateStatsNow();
+        }
+        Glyph.Storage.scheduleDraft(tab, S);
+      }
+      if (mergedJson !== remoteNormJson) {
+        scheduleSyncPush(tab, 200);
+      }
+      return;
+    }
 
     if (isLiveFileTab(tab)) {
       const remoteContent = normalizeLf(String(payload.data.content ?? ''));
@@ -1778,6 +2385,45 @@
     // If our smart row/cell-level merge preserved local concurrent edits that weren't in remote, push merged result!
     if (mergedJson !== remoteNormJson) {
       scheduleSyncPush(tab, 180);
+    }
+  }
+
+  function handleExcelEdited(nextJson) {
+    const t = curTab();
+    if (!t || t.type !== 'excel' || t.isLocked) return;
+    t.content = nextJson;
+    if (t.saved) {
+      t.saved = false;
+      renderTabs();
+      updateWindowTitle();
+    }
+    scheduleStatsUpdate();
+    if (isSecuredTab(t)) scheduleEncryptedDraftRefresh(t);
+    else Glyph.Storage.scheduleDraft(t, S);
+    if (t.path && S.autoDisk && !t.fileMissing && !t.externallyModified) {
+      clearTimeout(diskSaveTimer);
+      diskSaveTimer = setTimeout(() => saveTab(t, true), 1200);
+    }
+  }
+
+  function handleDrawEdited(nextJson) {
+    const t = curTab();
+    if (!t || t.type !== 'draw' || t.isLocked) return;
+    t.content = nextJson;
+    if (t.saved) {
+      t.saved = false;
+      renderTabs();
+      updateWindowTitle();
+    }
+    scheduleStatsUpdate();
+    if (isSecuredTab(t)) scheduleEncryptedDraftRefresh(t);
+    else Glyph.Storage.scheduleDraft(t, S);
+    if (!isSecuredTab(t) && t.syncShareCode) {
+      scheduleSyncPush(t, 280);
+    }
+    if (t.path && S.autoDisk && !t.fileMissing && !t.externallyModified) {
+      clearTimeout(diskSaveTimer);
+      diskSaveTimer = setTimeout(() => saveTab(t, true), 1200);
     }
   }
 
@@ -2014,7 +2660,11 @@
 
     updateCursorPosOnly();
     scheduleStatsUpdate();
-    Glyph.Storage.scheduleDraft(t, S);
+    if (isSecuredTab(t)) {
+      scheduleEncryptedDraftRefresh(t);
+    } else {
+      Glyph.Storage.scheduleDraft(t, S);
+    }
     if (isLiveFileTab(t) && t.syncShareCode) {
       scheduleSyncPush(t, 450);
     }
@@ -2032,6 +2682,15 @@
 
   /* ---------- File I/O ---------- */
   function serializeTabForDisk(tab, forceHtml = false) {
+    if (tab.type === 'excel') {
+      if (!forceHtml && /\.csv$/i.test(tab.path || '')) {
+        return Glyph.ExcelView.toCsv(Glyph.ExcelView.parseOrCreate(tab.content, tab.name));
+      }
+      return tab.content || Glyph.ExcelView.serialize(Glyph.ExcelView.createDefaultWorkbook(tab.name));
+    }
+    if (tab.type === 'draw') {
+      return tab.content || Glyph.DrawStudio.serialize(Glyph.DrawStudio.createDefaultScene(tab.name));
+    }
     if (tab.type === 'tracker') {
       if (!forceHtml && /\.(md|markdown)$/i.test(tab.path || '')) {
         return Glyph.Tracker.toMarkdown(tab.content || '');
@@ -2067,6 +2726,10 @@
 
   async function saveTab(tab = curTab(), silent = false) {
     if (!tab) return false;
+    if (tab.isLocked) {
+      if (!silent) Glyph.UI.toast('Unlock this encrypted file before saving', 'warning');
+      return false;
+    }
     if (tab.syncShareCode && isLiveSyncableTab(tab)) {
       scheduleSyncPush(tab, 0);
     }
@@ -2080,7 +2743,30 @@
       updateWindowTitle();
       return true;
     }
-    const content = serializeTabForDisk(tab);
+    let content = serializeTabForDisk(tab);
+    if (isSecuredTab(tab)) {
+      const secret = tabSecrets.get(tab.id);
+      if (!secret) {
+        if (!silent) Glyph.UI.toast('Unlock this file first to save encrypted changes', 'warning');
+        return false;
+      }
+      const encRes = await global.api.security.encrypt({
+        content: serializeTabForDisk(tab, true),
+        type: tab.type,
+        eol: tab.eol || 'LF',
+        secret,
+        mode: tab.security.mode,
+        hint: tab.security.hint || '',
+        autoLockMinutes: getTabAutoLockMinutes(tab)
+      });
+      if (!encRes || !encRes.ok) {
+        Glyph.UI.toast(`Encryption failed: ${(encRes && encRes.error) || 'Error'}`, 'error');
+        return false;
+      }
+      content = encRes.armored;
+      tab.lastEncryptedBlob = content;
+      tab.rawEncrypted = content;
+    }
     const res = await global.api.save(tab.path, content);
     if (!res || !res.ok) {
       Glyph.UI.toast(`Save failed: ${(res && res.error) || 'Unknown error'}`, 'error');
@@ -2096,8 +2782,9 @@
     updateWindowTitle();
     Glyph.Storage.scheduleMeta(S);
     if (!silent) {
-      const msg =
-        tab.type === 'text' && /\.txt$/i.test(tab.path)
+      const msg = isSecuredTab(tab)
+        ? `Saved encrypted "${tab.name}"`
+        : tab.type === 'text' && /\.txt$/i.test(tab.path)
           ? 'Saved as plain text (.html keeps bold & colors)'
           : `Saved "${tab.name}"`;
       Glyph.UI.toast(msg, 'success');
@@ -2107,8 +2794,15 @@
 
   async function saveTabAs(tab = curTab()) {
     if (!tab) return false;
+    if (tab.isLocked) {
+      Glyph.UI.toast('Unlock this encrypted file before saving', 'warning');
+      return false;
+    }
     const lang = Glyph.Syntax.LANGUAGES[tab.type] || Glyph.Syntax.LANGUAGES.plain;
-    const defaultName = tab.path ? tab.name : tab.name.replace(/\.\w+$/, '') + '.' + lang.ext;
+    const secured = isSecuredTab(tab);
+    const defaultName = tab.path
+      ? tab.name
+      : tab.name.replace(/\.\w+$/, '') + '.' + (secured ? 'gsec' : lang.ext);
 
     if (!global.api || !global.api.saveAs) {
       downloadInBrowser(defaultName, serializeTabForDisk(tab, true));
@@ -2118,6 +2812,31 @@
       return true;
     }
 
+    let contentToWrite = serializeTabForDisk(tab, true);
+    if (secured) {
+      const secret = tabSecrets.get(tab.id);
+      if (!secret) {
+        Glyph.UI.toast('Unlock this file first to save encrypted changes', 'warning');
+        return false;
+      }
+      const encRes = await global.api.security.encrypt({
+        content: contentToWrite,
+        type: tab.type,
+        eol: tab.eol || 'LF',
+        secret,
+        mode: tab.security.mode,
+        hint: tab.security.hint || '',
+        autoLockMinutes: getTabAutoLockMinutes(tab)
+      });
+      if (!encRes || !encRes.ok) {
+        Glyph.UI.toast(`Encryption failed: ${(encRes && encRes.error) || 'Error'}`, 'error');
+        return false;
+      }
+      contentToWrite = encRes.armored;
+      tab.lastEncryptedBlob = contentToWrite;
+      tab.rawEncrypted = contentToWrite;
+    }
+
     const tmpPlain = tab.type === 'text' ? els.rt.innerText || '' : undefined;
     const tmpMd =
       tab.type === 'text'
@@ -2125,7 +2844,12 @@
         : tab.type === 'tracker'
           ? Glyph.Tracker.toMarkdown(tab.content || '')
           : undefined;
-    const tmpCsv = tab.type === 'tracker' ? Glyph.Tracker.toCsv(tab.content || '') : undefined;
+    const tmpCsv =
+      tab.type === 'tracker'
+        ? Glyph.Tracker.toCsv(tab.content || '')
+        : tab.type === 'excel'
+          ? Glyph.ExcelView.toCsv(Glyph.ExcelView.parseOrCreate(tab.content, tab.name))
+          : undefined;
     const tmpHtml =
       tab.type === 'tracker'
         ? Glyph.Markdown.buildStandaloneHtml(tab.name, Glyph.Tracker.toExportHtml(tab.content || ''), S.theme)
@@ -2133,12 +2857,13 @@
 
     const res = await global.api.saveAs({
       defaultName,
-      content: serializeTabForDisk(tab, true),
+      content: contentToWrite,
       plainContent: tmpPlain,
       markdownContent: tmpMd,
       csvContent: tmpCsv,
       htmlContent: tmpHtml,
-      type: tab.type
+      type: tab.type,
+      isEncrypted: secured
     });
     if (!res) return false;
 
@@ -2199,6 +2924,51 @@
         }
       }
 
+      if (f.isEncrypted) {
+        const active = curTab();
+        const isBlankUntitled = active && !active.path && active.saved && !(active.content || '').trim();
+        if (isBlankUntitled) {
+          const idx = S.tabs.indexOf(active);
+          if (idx >= 0) {
+            Glyph.Storage.deleteDraft(active.id);
+            S.tabs.splice(idx, 1);
+          }
+        }
+        const meta = f.encMeta || { valid: true, mode: 'encrypt', hint: '' };
+        const tab = {
+          id: genId(),
+          name: f.name,
+          path: f.path || null,
+          type: 'plain',
+          content: '',
+          saved: true,
+          pinned: false,
+          readOnly: false,
+          eol: 'LF',
+          mtime: f.mtime || null,
+          view: null,
+          scrollTop: 0,
+          selStart: 0,
+          selEnd: 0,
+          isLocked: true,
+          rawEncrypted: f.rawEncrypted || '',
+          lastEncryptedBlob: f.rawEncrypted || '',
+          encMeta: meta,
+          security: {
+            enabled: true,
+            mode: meta.mode === 'pin' ? 'pin' : 'encrypt',
+            hint: meta.hint || '',
+            autoLockMinutes: meta.autoLockMinutes !== undefined ? meta.autoLockMinutes : 5
+          }
+        };
+        S.tabs.push(tab);
+        S.activeId = tab.id;
+        addRecentFile(tab.path, tab.name);
+        Glyph.Storage.scheduleDraft(tab, S);
+        openedAny = true;
+        continue;
+      }
+
       const ext = (f.name || '').split('.').pop().toLowerCase();
       const isTnef = Boolean(f.isTnef);
       const rawContent = normalizeLf(f.content || '');
@@ -2232,10 +3002,30 @@
         }
       }
 
+      // For BETA configured Excel files: by default hide all previous dates and show ONLY latest date!
+      let pendingScrollRow = null;
+      if (type === 'excel' && content && S.betaTemplate) {
+        try {
+          const betaCfg = getBetaTemplateConfig();
+          const pathOrNameBeta =
+            Boolean(betaCfg && betaCfg.excelPath && f.path && f.path === betaCfg.excelPath) ||
+            /^beta\s*update\.xlsx$/i.test(String(f.name || '').trim()) ||
+            content.slice(0, 400).includes('"Beta Updates"');
+          if (pathOrNameBeta && Glyph.BetaTemplate && typeof Glyph.BetaTemplate.hideAllExceptLatestDate === 'function') {
+            const wbParsed = JSON.parse(content);
+            const hid = Glyph.BetaTemplate.hideAllExceptLatestDate(wbParsed, 0);
+            if (hid && hid.latestStartRow > 0) {
+              content = JSON.stringify(wbParsed);
+              pendingScrollRow = { sheetIndex: 0, rowIndex: hid.latestStartRow, pulse: true };
+            }
+          }
+        } catch {}
+      }
+
       const tab = {
         id: genId(),
         name: f.name,
-        // Keep path null for decoded winmail.dat so Ctrl+S prompts Save As (.html) instead of overwriting binary .dat!
+        // Keep path null for decoded winmail.dat / .eml so Ctrl+S prompts Save As (.html) instead of overwriting original!
         path: isTnef ? null : (f.path || null),
         sourceDatPath: isTnef ? (f.path || null) : null,
         type,
@@ -2248,7 +3038,8 @@
         view: null,
         scrollTop: 0,
         selStart: 0,
-        selEnd: 0
+        selEnd: 0,
+        pendingScrollRow
       };
       S.tabs.push(tab);
       S.activeId = tab.id;
@@ -2352,7 +3143,24 @@
     const t = curTab();
     if (!t || t.type === newType) return;
 
-    if (t.type === 'tracker' && newType !== 'tracker') {
+    if (t.type === 'excel' && newType !== 'excel') {
+      const csvTxt = Glyph.ExcelView.toCsv(Glyph.ExcelView.parseOrCreate(t.content, t.name));
+      t.content = newType === 'text' ? Glyph.RichEditor.plainTextToHtml(csvTxt) : csvTxt;
+    } else if (newType === 'excel') {
+      const rawText = t.type === 'text' ? normalizeLf(els.rt.innerText || '') : (t.content || '');
+      t.content = Glyph.ExcelView.serialize(Glyph.ExcelView.parseOrCreate(rawText, t.name));
+    } else if (t.type === 'draw' && newType !== 'draw') {
+      if (newType === 'json') {
+        // Keep raw JSON scene
+      } else if (newType === 'text') {
+        const sc = Glyph.DrawStudio.parseOrCreate(t.content, t.name);
+        t.content = Glyph.DrawStudio.sceneToStandaloneSvg(sc, { isDark: S.theme === 'dark', tightCrop: true });
+      } else {
+        t.content = Glyph.DrawStudio.sceneToStandaloneSvg(Glyph.DrawStudio.parseOrCreate(t.content, t.name), { isDark: false, tightCrop: true });
+      }
+    } else if (newType === 'draw') {
+      t.content = Glyph.DrawStudio.serialize(Glyph.DrawStudio.parseOrCreate(t.content, t.name));
+    } else if (t.type === 'tracker' && newType !== 'tracker') {
       const mdText = Glyph.Tracker.toMarkdown(t.content || '');
       if (newType === 'md') {
         t.content = mdText;
@@ -2405,8 +3213,8 @@
     }
 
     const wasFileSync = isLiveFileTab(t);
-    const nextIsFileSync = newType === 'plain' || newType === 'md';
-    if (t.syncShareCode && ((wasFileSync && !nextIsFileSync) || (t.type === 'tracker' && newType !== 'tracker'))) {
+    const nextIsFileSync = !isSecuredTab(t) && (newType === 'plain' || newType === 'md' || newType === 'draw');
+    if (t.syncShareCode && ((wasFileSync && !nextIsFileSync) || (t.type === 'tracker' && newType !== 'tracker') || (t.type === 'draw' && newType !== 'draw') || (t.type !== 'draw' && newType === 'draw'))) {
       await stopSharingTab(t, true);
       Glyph.UI.toast('Live Sync stopped because file type changed', 'info');
     }
@@ -3561,6 +4369,8 @@
     const ro = Boolean(t && t.readOnly);
     if (Glyph.CodeEditor && Glyph.CodeEditor.setReadOnly) Glyph.CodeEditor.setReadOnly(ro);
     if (Glyph.RichEditor && Glyph.RichEditor.setReadOnly) Glyph.RichEditor.setReadOnly(ro);
+    if (Glyph.ExcelView && Glyph.ExcelView.setReadOnly) Glyph.ExcelView.setReadOnly(ro);
+    if (Glyph.DrawStudio && Glyph.DrawStudio.setReadOnly) Glyph.DrawStudio.setReadOnly(ro);
     if (els.sbReadonly) {
       els.sbReadonly.classList.toggle('locked', ro);
       els.sbReadonly.innerHTML = ro
@@ -3987,7 +4797,11 @@
     const cmds = [
       { category: 'File', label: 'New Tab', shortcut: scLabel('file.newTab'), run: () => createTab() },
       { category: 'File', label: 'New TODO Tracker Tab', keywords: 'tracker todo board table tasks', run: () => createTrackerTab() },
-      { category: 'Tools', label: 'Live Sync / Share Plain Text, Markdown or Tracker…', keywords: 'shared tracker file note plain text markdown md sync firebase realtime collaborate room code qr mobile', run: () => openSharedTrackerModal(isLiveSyncableTab(curTab()) ? 'share' : 'join') },
+      { category: 'File', label: 'New Excel Sheet (.xlsx)', keywords: 'excel xlsx spreadsheet table sheet grid', run: () => createExcelTab() },
+      { category: 'File', label: 'New Draw & Charts Canvas (.gdraw)', keywords: 'draw sketch shapes chart bar graph pie canvas', run: () => createDrawTab() },
+      { category: 'Security', label: 'Encrypt / Protect Current File with Password or PIN…', keywords: 'encrypt password pin lock secure vault protect aes', run: () => openFileSecurity() },
+      { category: 'Tools', label: 'Rich Text Custom Shortcuts & Snippets…', keywords: 'rich text shortcuts snippets beta quick insert', run: () => openRichShortcutsManager() },
+      { category: 'Tools', label: 'Live Sync / Share Plain Text, Markdown, Draw or Tracker…', keywords: 'shared tracker file note plain text markdown md draw sync firebase realtime collaborate room code qr mobile', run: () => openSharedTrackerModal(isLiveSyncableTab(curTab()) ? 'share' : 'join') },
       { category: 'Tools', label: 'Schedule Events, Calendar & Reminders…', shortcut: scLabel('tools.schedule'), keywords: 'calendar schedule reminder event alarm notification tray', run: () => openScheduleEvents() },
       ...(S.betaTemplate ? [
         { category: 'File', label: 'BETA Template…', keywords: 'beta template release notes git log rich text', run: openBetaTemplate },
@@ -4590,6 +5404,14 @@
         <span>New TODO Tracker</span>
         <span class="shortcut">TRK</span>
       </button>
+      <button type="button" class="popover-menu-item" data-brand-act="newExcel">
+        <span>New Excel Sheet</span>
+        <span class="shortcut">XLS</span>
+      </button>
+      <button type="button" class="popover-menu-item" data-brand-act="newDraw">
+        <span>New Draw &amp; Charts</span>
+        <span class="shortcut">DRAW</span>
+      </button>
       ${S.betaTemplate ? `
       <div class="popover-menu-split">
         <button type="button" class="popover-menu-item popover-menu-split-main" data-brand-act="betaTemplate">
@@ -4632,6 +5454,8 @@
           close();
           if (kind === 'open') openFilesDialog();
           else if (kind === 'newTracker') createTrackerTab();
+          else if (kind === 'newExcel') createExcelTab();
+          else if (kind === 'newDraw') createDrawTab();
           else if (kind === 'joinTracker') openSharedTrackerModal('join');
           else if (kind === 'schedule') openScheduleEvents();
           else if (kind === 'betaTemplate') openBetaTemplate();
@@ -4867,13 +5691,18 @@
     els.btnOpen.addEventListener('click', openFilesDialog);
     els.btnSave.addEventListener('click', () => saveTab());
     els.btnSaveAs.addEventListener('click', () => saveTabAs());
+    els.btnSecurity?.addEventListener('click', () => openFileSecurity());
     els.btnUndo.addEventListener('click', () => {
       if (isTracker()) Glyph.Tracker.undo();
+      else if (isExcel()) Glyph.ExcelView.undo();
+      else if (isDraw()) Glyph.DrawStudio.undo();
       else if (isRich()) Glyph.RichEditor.undo();
       else Glyph.CodeEditor.undo();
     });
     els.btnRedo.addEventListener('click', () => {
       if (isTracker()) Glyph.Tracker.redo();
+      else if (isExcel()) Glyph.ExcelView.redo();
+      else if (isDraw()) Glyph.DrawStudio.redo();
       else if (isRich()) Glyph.RichEditor.redo();
       else Glyph.CodeEditor.redo();
     });
@@ -4939,6 +5768,27 @@
       else if (isMd()) insertMarkdownPoll();
     });
     els.btnTable.addEventListener('click', () => openTablePickerPopover(els.btnTable));
+    els.btnDraw?.addEventListener('click', () => {
+      if (!isRich() || !Glyph.DrawStudio) return;
+      const t = curTab();
+      if (t && t.readOnly) { notifyReadOnlyBlocked(); return; }
+      Glyph.DrawStudio.openRichModal('', ({ svgHtml, sceneJson }) => {
+        Glyph.RichEditor.insertDrawing({ svgHtml, sceneJson });
+      });
+    });
+    els.btnRtSnippets?.addEventListener('click', () => {
+      if (!isRich() || !Glyph.RichShortcuts) return;
+      Glyph.RichShortcuts.openQuickPopover(els.btnRtSnippets, {
+        customList: S.richShortcuts,
+        betaEnabled: Boolean(S.betaTemplate),
+        onInsert: (item) => {
+          const t = curTab();
+          if (t && t.readOnly) { notifyReadOnlyBlocked(); return; }
+          Glyph.RichShortcuts.insertIntoRichEditor(els.rt, item, handleContentEdited);
+        },
+        onManage: () => openRichShortcutsManager()
+      });
+    });
     els.btnQuote.addEventListener('click', () => (isRich() ? Glyph.RichEditor.formatBlock('blockquote') : Glyph.CodeEditor.toggleBlockquote()));
     els.btnClearFmt.addEventListener('click', () => Glyph.RichEditor.clearFormatting());
 
@@ -5099,9 +5949,12 @@
             <button type="button" class="popover-menu-item" data-m="stickyNotes"><span>Floating Sticky Notes</span><span class="shortcut">${esc(scLabel('tools.stickyNotes'))}</span></button>
             <button type="button" class="popover-menu-item" data-m="schedule"><span>Schedule Events &amp; Calendar…</span><span class="shortcut">${esc(scLabel('tools.schedule'))}</span></button>
             <button type="button" class="popover-menu-item" data-m="toggleRo"><span>${t && t.readOnly ? 'Unlock Read-Only Tab' : 'Lock Tab as Read-Only'}</span></button>
+            <button type="button" class="popover-menu-item" data-m="security"><span>${t && isSecuredTab(t) ? 'Manage Encryption / Password Lock…' : 'Encrypt / Secure with Password or PIN…'}</span><span class="shortcut">AES</span></button>
             <div class="popover-divider"></div>
             <button type="button" class="popover-menu-item" data-m="newTracker"><span>New TODO Tracker Tab</span><span class="shortcut">TRK</span></button>
-            <button type="button" class="popover-menu-item" data-m="joinTracker"><span>Live Sync Note / Tracker…</span><span class="shortcut">SYNC</span></button>
+            <button type="button" class="popover-menu-item" data-m="newExcel"><span>New Excel Sheet (.xlsx)</span><span class="shortcut">XLS</span></button>
+            <button type="button" class="popover-menu-item" data-m="newDraw"><span>New Draw &amp; Charts (.gdraw)</span><span class="shortcut">DRAW</span></button>
+            <button type="button" class="popover-menu-item" data-m="joinTracker"><span>Live Sync Note / Draw / Tracker…</span><span class="shortcut">SYNC</span></button>
             <button type="button" class="popover-menu-item" data-m="diffCheck"><span>Diff Checker…</span><span class="shortcut">${esc(scLabel('tools.diff'))}</span></button>
           </div>
         </div>
@@ -5220,7 +6073,10 @@
           else if (m === 'stickyNotes') openStickyNotes('card');
           else if (m === 'schedule') openScheduleEvents();
           else if (m === 'toggleRo') toggleReadOnlyTab(S.activeId);
+          else if (m === 'security') openFileSecurity();
           else if (m === 'newTracker') createTrackerTab();
+          else if (m === 'newExcel') createExcelTab();
+          else if (m === 'newDraw') createDrawTab();
           else if (m === 'joinTracker') openSharedTrackerModal(isLiveSyncableTab(curTab()) ? 'share' : 'join');
           else if (m === 'diffCheck') openDiffChecker();
           else if (m === 'filterLines') openFilterLinesAction();
@@ -5490,13 +6346,26 @@
       Glyph.Storage.scheduleMeta(S);
     });
 
-    // Drag-and-drop OS files (strictly ignore internal tab, poll-option, or text selection drags!)
+    // Drag-and-drop OS files (strictly ignore internal tab, poll-option, draw-figure, or text selection drags!)
     let dragDepth = 0;
     const isOsFileDrag = (e) => {
       if (draggingTabId || !e.dataTransfer || !e.dataTransfer.types) return false;
       const types = [...e.dataTransfer.types];
-      return types.includes('Files') && !types.includes('text/glyph-tab') && !types.includes('text/glyph-poll-opt');
+      return (
+        types.includes('Files') &&
+        !types.includes('text/glyph-tab') &&
+        !types.includes('text/glyph-poll-opt') &&
+        !types.includes('text/glyph-draw-el')
+      );
     };
+
+    // Keep unlocked secured tab's inactivity timer fresh on active user interaction
+    ['keydown', 'mousedown'].forEach((evName) => {
+      document.addEventListener(evName, () => {
+        const cur = curTab();
+        if (cur && isSecuredTab(cur) && !cur.isLocked) touchSecuredTabActivity(cur);
+      }, { passive: true });
+    });
     document.addEventListener('dragenter', (e) => {
       if (isOsFileDrag(e)) {
         dragDepth++;
@@ -5559,6 +6428,32 @@
       if (e.key === 'Escape' && document.body.classList.contains('zen-mode')) {
         toggleZenMode();
         return;
+      }
+
+      // Rich Text Custom Shortcuts & BETA Default Snippets (e.g. Alt+1..Alt+5 when BETA is enabled!)
+      if (!e.defaultPrevented && isRich() && Glyph.RichShortcuts && els.rt && (document.activeElement === els.rt || els.rt.contains(document.activeElement))) {
+        const cur = curTab();
+        if (cur && !cur.isLocked && !cur.readOnly) {
+          const matchedRtSc = Glyph.RichShortcuts.matchShortcutEvent(e, S.richShortcuts, Boolean(S.betaTemplate));
+          if (matchedRtSc) {
+            e.preventDefault();
+            e.stopPropagation();
+            Glyph.RichShortcuts.insertIntoRichEditor(els.rt, matchedRtSc, handleContentEdited);
+            return;
+          }
+        }
+      }
+
+      // Draw Studio Undo / Redo
+      if (!e.defaultPrevented && isDraw()) {
+        const inModalOrInput = Boolean(e.target && e.target.closest && e.target.closest('.modal-backdrop, .find-widget, .sidebar, .popover, input, textarea, select'));
+        if (!inModalOrInput) {
+          if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+            const lk = e.key.toLowerCase();
+            if (lk === 'z' && !e.shiftKey) { if (Glyph.DrawStudio.undo()) { e.preventDefault(); return; } }
+            else if (lk === 'y' || (lk === 'z' && e.shiftKey)) { if (Glyph.DrawStudio.redo()) { e.preventDefault(); return; } }
+          }
+        }
       }
 
       // Rich Text Undo / Redo even when focus is on toolbar/chrome (not inside modal/find/input)
@@ -5699,6 +6594,7 @@
     els.btnOpen.innerHTML = Glyph.Icons.open;
     els.btnSave.innerHTML = Glyph.Icons.save;
     els.btnSaveAs.innerHTML = Glyph.Icons.saveAs;
+    if (els.btnSecurity) els.btnSecurity.innerHTML = Glyph.Icons.shield;
     els.btnUndo.innerHTML = Glyph.Icons.undo;
     els.btnRedo.innerHTML = Glyph.Icons.redo;
     els.btnHeading.innerHTML = Glyph.Icons.heading + Glyph.Icons.chevDown;
@@ -5712,6 +6608,8 @@
     els.btnCheck.innerHTML = Glyph.Icons.checkList;
     els.btnPoll.innerHTML = Glyph.Icons.poll;
     els.btnTable.innerHTML = Glyph.Icons.table;
+    if (els.btnDraw) els.btnDraw.innerHTML = Glyph.Icons.draw;
+    if (els.btnRtSnippets) els.btnRtSnippets.innerHTML = Glyph.Icons.bolt;
     els.btnQuote.innerHTML = Glyph.Icons.quote;
     els.btnClearFmt.innerHTML = Glyph.Icons.clearFmt;
     els.btnComment.innerHTML = Glyph.Icons.comment;
@@ -5788,6 +6686,22 @@
 
     if (Glyph.CsvView && els.csvView) {
       Glyph.CsvView.init(els.csvView, {
+        onToast: Glyph.UI.toast
+      });
+    }
+
+    if (Glyph.ExcelView && els.excelView) {
+      Glyph.ExcelView.init(els.excelView, {
+        onEdit: handleExcelEdited,
+        onReadOnlyBlocked: notifyReadOnlyBlocked,
+        onToast: Glyph.UI.toast
+      });
+    }
+
+    if (Glyph.DrawStudio && els.drawView) {
+      Glyph.DrawStudio.init(els.drawView, {
+        onEdit: handleDrawEdited,
+        onOpenShare: () => openSharedTrackerModal('share'),
         onToast: Glyph.UI.toast
       });
     }
@@ -5916,8 +6830,13 @@
             scrollTop: t.scrollTop || 0,
             selStart: t.selStart || 0,
             selEnd: t.selEnd || 0,
-            syncShareCode: t.syncShareCode || null,
-            syncKind: t.syncKind || null,
+            syncShareCode: t.security && t.security.enabled ? null : (t.syncShareCode || null),
+            syncKind: t.security && t.security.enabled ? null : (t.syncKind || null),
+            security: t.security && t.security.enabled ? t.security : null,
+            isLocked: Boolean(t.isLocked || (t.security && t.security.enabled)),
+            rawEncrypted: t.rawEncrypted || '',
+            lastEncryptedBlob: t.rawEncrypted || '',
+            encMeta: t.encMeta || null,
             externallyModified: Boolean(t.externallyModified),
             fileMissing: Boolean(t.fileMissing)
           };
@@ -6038,10 +6957,31 @@
     setTimeout(checkUpdatesSilentlyOnBoot, 4500);
   }
 
+  function openRichShortcutsManager() {
+    if (!Glyph.RichShortcuts) return;
+    Glyph.RichShortcuts.openManagerModal({
+      customList: S.richShortcuts,
+      betaEnabled: Boolean(S.betaTemplate),
+      onSave(nextList) {
+        S.richShortcuts = Array.isArray(nextList) ? nextList : [];
+        Glyph.Storage.scheduleMeta(S);
+        Glyph.UI.toast('Rich Text shortcuts saved', 'success');
+      }
+    });
+  }
+
   Glyph.App = {
     getState: () => S,
     createTab,
     createTrackerTab,
+    createExcelTab,
+    createDrawTab,
+    openFileSecurity,
+    lockTabNow,
+    unlockTab,
+    checkAutoLockExpiredTabs,
+    getTabAutoLockMinutes,
+    openRichShortcutsManager,
     switchTab,
     togglePinTab,
     closeTabById,

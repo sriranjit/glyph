@@ -130,6 +130,21 @@ contextBridge.exposeInMainWorld('api', {
     inlineLocalAssets: (opts) => ipcRenderer.invoke('html:inlineLocalAssets', opts)
   },
 
+  // File Security (AES-256-GCM Encrypt & Password/PIN Lock)
+  security: {
+    encrypt: (opts) => ipcRenderer.invoke('security:encrypt', opts),
+    decrypt: (opts) => ipcRenderer.invoke('security:decrypt', opts),
+    inspect: (armored) => ipcRenderer.invoke('security:inspect', armored)
+  },
+
+  // Excel Workbook & Persistent BETA Sheet
+  excel: {
+    getDefaultBetaPath: () => ipcRenderer.invoke('excel:getDefaultBetaPath'),
+    pickBetaPath: (currentPath) => ipcRenderer.invoke('excel:pickBetaPath', currentPath),
+    readWorkbook: (filePath) => ipcRenderer.invoke('excel:readWorkbook', filePath),
+    writeWorkbook: (opts) => ipcRenderer.invoke('excel:writeWorkbook', opts)
+  },
+
   // Crash-safe session persistence
   session: {
     load: () => ipcRenderer.invoke('session:load'),

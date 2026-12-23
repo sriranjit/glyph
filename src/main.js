@@ -8,6 +8,9 @@ const { spawn } = require('child_process');
 const { fileURLToPath, pathToFileURL } = require('url');
 const PKG = require('../package.json');
 const tnef = require('./tnef');
+const eml = require('./eml');
+const xlsx = require('./xlsx');
+const cryptoFile = require('./crypto_file');
 const { createHotPatchManager } = require('./hotpatch');
 const { createScheduleManager } = require('./schedule_main');
 const { createSyncManager, DEFAULT_SHARED_DB_URL, HARDENED_RULES_JSON } = require('./sync');
@@ -85,8 +88,31 @@ function atomicWriteFileSync(targetPath, data) {
 
 const asyncWriteQueues = new Map();
 
+function atomicWriteBufferSync(targetPath, buf) {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  const fd = fs.openSync(tmpPath, 'w');
+  try {
+    fs.writeSync(fd, buf, 0, buf.length);
+    try { fs.fsyncSync(fd); } catch {}
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    try {
+      fs.writeFileSync(targetPath, buf);
+    } finally {
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
+  }
+}
+
 function enqueueAtomicWriteAsync(targetPath, data) {
   const prev = asyncWriteQueues.get(targetPath) || Promise.resolve();
+  const isBuf = Buffer.isBuffer(data);
   const next = prev
     .catch(() => {})
     .then(async () => {
@@ -95,7 +121,8 @@ function enqueueAtomicWriteAsync(targetPath, data) {
       const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
       const fh = await fs.promises.open(tmpPath, 'w');
       try {
-        await fh.writeFile(data, 'utf8');
+        if (isBuf) await fh.writeFile(data);
+        else await fh.writeFile(data, 'utf8');
         try { await fh.datasync(); } catch {}
       } finally {
         await fh.close();
@@ -117,7 +144,8 @@ function enqueueAtomicWriteAsync(targetPath, data) {
       }
       if (!renamed) {
         try {
-          await fs.promises.writeFile(targetPath, data, 'utf8');
+          if (isBuf) await fs.promises.writeFile(targetPath, data);
+          else await fs.promises.writeFile(targetPath, data, 'utf8');
         } finally {
           try { await fs.promises.unlink(tmpPath); } catch {}
         }
@@ -261,14 +289,56 @@ function loadFullSession() {
       }
     }
 
+    // Secured / encrypted tabs MUST ALWAYS reopen locked and NEVER restore plaintext from drafts!
+    if (tab.security && tab.security.enabled) {
+      let encryptedBlob = '';
+      if (tab.path) {
+        try {
+          const stat = fs.statSync(tab.path);
+          const buf = fs.readFileSync(tab.path);
+          if (cryptoFile.isEncryptedBuffer(buf)) {
+            encryptedBlob = buf.toString('utf8');
+            tab.mtime = stat.mtimeMs;
+          }
+        } catch {
+          tab.fileMissing = true;
+        }
+      }
+      if (!encryptedBlob && draftContent && cryptoFile.isEncryptedContent(draftContent)) {
+        encryptedBlob = draftContent;
+      } else if (draftContent && !cryptoFile.isEncryptedContent(draftContent)) {
+        // Scrub any accidental plaintext draft immediately
+        deleteDraftFile(tab.id);
+      }
+      tab.content = '';
+      tab.isLocked = true;
+      tab.rawEncrypted = encryptedBlob;
+      tab.encMeta = encryptedBlob ? cryptoFile.parseEnvelopeMeta(encryptedBlob) : {
+        valid: Boolean(encryptedBlob),
+        mode: tab.security.mode === 'pin' ? 'pin' : 'encrypt',
+        hint: tab.security.hint || ''
+      };
+      continue;
+    }
+
     // Check linked disk file metadata for external change / deletion detection
     if (tab.path) {
       try {
         const stat = fs.statSync(tab.path);
         const diskMtime = stat.mtimeMs;
         if (tab.saved && (!tab.mtime || diskMtime > tab.mtime + 500 || draftContent === null)) {
-          // Tab was clean and disk file is available — load fresh disk version (UTF-16 / size safe)
-          tab.content = readDiskFile(tab.path).content;
+          // Tab was clean and disk file is available — load fresh disk version (UTF-16 / size / encrypted / xlsx safe)
+          const diskFile = readDiskFile(tab.path);
+          if (diskFile.isEncrypted) {
+            tab.content = '';
+            tab.isLocked = true;
+            tab.rawEncrypted = diskFile.rawEncrypted;
+            tab.encMeta = diskFile.encMeta;
+            tab.security = { enabled: true, mode: diskFile.encMeta.mode, hint: diskFile.encMeta.hint || '' };
+          } else {
+            tab.content = diskFile.content;
+            if (diskFile.forcedType) tab.type = diskFile.forcedType;
+          }
           tab.mtime = diskMtime;
           tab.diskLoaded = true;
         } else {
@@ -377,6 +447,20 @@ function readDiskFile(filePath) {
     throw new Error(`File is too large (${mb} MB). Maximum supported size is 25 MB.`);
   }
   const buf = fs.readFileSync(filePath);
+  if (cryptoFile.isEncryptedBuffer(buf)) {
+    const rawEncrypted = buf.toString('utf8');
+    const encMeta = cryptoFile.parseEnvelopeMeta(rawEncrypted);
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      content: '',
+      isEncrypted: true,
+      encMeta,
+      rawEncrypted,
+      mtime: stat.mtimeMs,
+      size: stat.size
+    };
+  }
   if (tnef.isTnefBuffer(buf)) {
     const decoded = tnef.decodeTnefFileToRichHtml(buf, filePath, TNEF_CACHE_DIR());
     return {
@@ -387,6 +471,33 @@ function readDiskFile(filePath) {
       isTnef: true,
       tnefSummary: decoded.summary,
       tnefAttachments: decoded.attachments,
+      mtime: stat.mtimeMs,
+      size: stat.size
+    };
+  }
+  if (eml.isEmlFile(filePath, buf)) {
+    const decoded = eml.decodeEmlFileToRichHtml(buf, filePath, TNEF_CACHE_DIR());
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      content: decoded.html,
+      forcedType: 'text',
+      isTnef: true,
+      isEml: true,
+      tnefSummary: decoded.summary,
+      tnefAttachments: decoded.attachments,
+      mtime: stat.mtimeMs,
+      size: stat.size
+    };
+  }
+  if (xlsx.isXlsxFile(filePath, buf)) {
+    const wb = xlsx.parseXlsxBuffer(buf);
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      content: JSON.stringify(wb),
+      forcedType: 'excel',
+      isXlsx: true,
       mtime: stat.mtimeMs,
       size: stat.size
     };
@@ -909,7 +1020,7 @@ ipcMain.handle('dialog:open', async () => {
       properties: ['openFile', 'multiSelections'],
       filters: [
         { name: 'All Files', extensions: ['*'] },
-        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'log', 'csv', 'tsv', 'dat'] },
+        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'xlsx', 'gdraw', 'eml', 'dat', 'gsec', 'log', 'csv', 'tsv'] },
         { name: 'Code & Config', extensions: ['sql', 'java', 'sh', 'bash', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'py', 'css', 'xml', 'yml', 'yaml'] }
       ]
     };
@@ -953,13 +1064,21 @@ ipcMain.handle('file:stat', async (_e, filePath) => {
 
 ipcMain.handle('file:save', async (_e, filePath, content) => {
   try {
-    await enqueueAtomicWriteAsync(filePath, content);
+    let payload = content;
+    if (/\.xlsx$/i.test(String(filePath || '')) && typeof content === 'string' && !cryptoFile.isEncryptedContent(content)) {
+      payload = xlsx.buildXlsxBuffer(content);
+    }
+    await enqueueAtomicWriteAsync(filePath, payload);
     const stat = await fs.promises.stat(filePath);
     return { ok: true, mtime: stat.mtimeMs };
   } catch (err) {
     try {
-      // Fallback for filesystems where rename over existing file may fail (e.g., special mounts)
-      await fs.promises.writeFile(filePath, content, 'utf8');
+      let payload = content;
+      if (/\.xlsx$/i.test(String(filePath || '')) && typeof content === 'string' && !cryptoFile.isEncryptedContent(content)) {
+        payload = xlsx.buildXlsxBuffer(content);
+      }
+      if (Buffer.isBuffer(payload)) await fs.promises.writeFile(filePath, payload);
+      else await fs.promises.writeFile(filePath, payload, 'utf8');
       const stat = await fs.promises.stat(filePath);
       return { ok: true, mtime: stat.mtimeMs };
     } catch (err2) {
@@ -969,7 +1088,7 @@ ipcMain.handle('file:save', async (_e, filePath, content) => {
 });
 
 ipcMain.handle('file:saveAs', async (_e, opts) => {
-  const { defaultName, content, plainContent, markdownContent, csvContent, htmlContent, type } = opts || {};
+  const { defaultName, content, plainContent, markdownContent, csvContent, htmlContent, type, isEncrypted } = opts || {};
   const filterMap = {
     text: [
       { name: 'Rich Text Document (*.html)', extensions: ['html', 'htm'] },
@@ -982,6 +1101,15 @@ ipcMain.handle('file:saveAs', async (_e, opts) => {
       { name: 'Markdown (*.md)', extensions: ['md'] },
       { name: 'CSV Spreadsheet (*.csv)', extensions: ['csv'] },
       { name: 'HTML Document (*.html)', extensions: ['html'] },
+      { name: 'All Files', extensions: ['*'] }
+    ],
+    excel: [
+      { name: 'Excel Workbook (*.xlsx)', extensions: ['xlsx'] },
+      { name: 'CSV Spreadsheet (*.csv)', extensions: ['csv'] },
+      { name: 'All Files', extensions: ['*'] }
+    ],
+    draw: [
+      { name: 'Glyph Draw & Charts (*.gdraw)', extensions: ['gdraw'] },
       { name: 'All Files', extensions: ['*'] }
     ],
     md: [
@@ -1011,10 +1139,16 @@ ipcMain.handle('file:saveAs', async (_e, opts) => {
       { name: 'All Files', extensions: ['*'] }
     ]
   };
-  const filters = filterMap[type] || [
-    { name: 'All Files', extensions: ['*'] },
-    { name: 'Plain Text (*.txt)', extensions: ['txt'] }
-  ];
+  const filters = isEncrypted
+    ? [
+        { name: 'Glyph Encrypted File (*.gsec)', extensions: ['gsec'] },
+        { name: 'Plain Text (*.txt)', extensions: ['txt'] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    : filterMap[type] || [
+        { name: 'All Files', extensions: ['*'] },
+        { name: 'Plain Text (*.txt)', extensions: ['txt'] }
+      ];
 
   if (isFileDialogOpen) return null;
   isFileDialogOpen = true;
@@ -1034,29 +1168,138 @@ ipcMain.handle('file:saveAs', async (_e, opts) => {
   if (!r || r.canceled || !r.filePath) return null;
 
   let toWrite = content;
-  if (type === 'text') {
-    if (/\.txt$/i.test(r.filePath) && typeof plainContent === 'string') {
-      toWrite = plainContent;
-    } else if (/\.(md|markdown)$/i.test(r.filePath) && typeof markdownContent === 'string') {
-      toWrite = markdownContent;
-    }
-  } else if (type === 'tracker') {
-    if (/\.(md|markdown)$/i.test(r.filePath) && typeof markdownContent === 'string') {
-      toWrite = markdownContent;
-    } else if (/\.csv$/i.test(r.filePath) && typeof csvContent === 'string') {
-      toWrite = csvContent;
-    } else if (/\.html?$/i.test(r.filePath) && typeof htmlContent === 'string') {
-      toWrite = htmlContent;
+  const contentIsEncrypted = Boolean(isEncrypted) || (typeof content === 'string' && cryptoFile.isEncryptedContent(content));
+  if (!contentIsEncrypted) {
+    if (type === 'text') {
+      if (/\.txt$/i.test(r.filePath) && typeof plainContent === 'string') {
+        toWrite = plainContent;
+      } else if (/\.(md|markdown)$/i.test(r.filePath) && typeof markdownContent === 'string') {
+        toWrite = markdownContent;
+      }
+    } else if (type === 'tracker') {
+      if (/\.(md|markdown)$/i.test(r.filePath) && typeof markdownContent === 'string') {
+        toWrite = markdownContent;
+      } else if (/\.csv$/i.test(r.filePath) && typeof csvContent === 'string') {
+        toWrite = csvContent;
+      } else if (/\.html?$/i.test(r.filePath) && typeof htmlContent === 'string') {
+        toWrite = htmlContent;
+      }
+    } else if (type === 'excel') {
+      if (/\.csv$/i.test(r.filePath) && typeof csvContent === 'string') {
+        toWrite = csvContent;
+      } else if (/\.xlsx$/i.test(r.filePath)) {
+        toWrite = xlsx.buildXlsxBuffer(content);
+      }
     }
   }
 
   try {
-    atomicWriteFileSync(r.filePath, toWrite);
+    if (Buffer.isBuffer(toWrite)) atomicWriteBufferSync(r.filePath, toWrite);
+    else atomicWriteFileSync(r.filePath, toWrite);
   } catch {
-    fs.writeFileSync(r.filePath, toWrite, 'utf8');
+    if (Buffer.isBuffer(toWrite)) fs.writeFileSync(r.filePath, toWrite);
+    else fs.writeFileSync(r.filePath, toWrite, 'utf8');
   }
   const stat = fs.statSync(r.filePath);
   return { path: r.filePath, name: path.basename(r.filePath), mtime: stat.mtimeMs };
+});
+
+/* ---------- File Security (AES-256-GCM Encrypt & Password/PIN Lock) IPC ---------- */
+ipcMain.handle('security:encrypt', (_e, opts) => {
+  try {
+    const armored = cryptoFile.encryptDocument(opts || {});
+    return { ok: true, armored };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Encryption failed' };
+  }
+});
+
+ipcMain.handle('security:decrypt', (_e, opts) => {
+  try {
+    const res = cryptoFile.decryptDocument(opts && opts.armored, opts && opts.secret);
+    return { ok: true, ...res };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Decryption failed' };
+  }
+});
+
+ipcMain.handle('security:inspect', (_e, armored) => {
+  return cryptoFile.parseEnvelopeMeta(armored);
+});
+
+/* ---------- Excel Workbook & BETA Persistent Sheet IPC ---------- */
+function resolveDefaultBetaExcelPath() {
+  const home = os.homedir();
+  try {
+    const docsDir = app.getPath('documents');
+    if (docsDir && path.resolve(docsDir) !== path.resolve(home) && fs.existsSync(docsDir)) {
+      return path.join(docsDir, 'Beta Update.xlsx');
+    }
+  } catch {}
+  const homeDocs = path.join(home, 'Documents');
+  if (fs.existsSync(homeDocs)) {
+    return path.join(homeDocs, 'Beta Update.xlsx');
+  }
+  if (process.platform === 'linux' && fs.existsSync('/home/software/Documents')) {
+    return '/home/software/Documents/Beta Update.xlsx';
+  }
+  return path.join(homeDocs, 'Beta Update.xlsx');
+}
+
+ipcMain.handle('excel:getDefaultBetaPath', () => {
+  return resolveDefaultBetaExcelPath();
+});
+
+ipcMain.handle('excel:pickBetaPath', async (_e, currentPath) => {
+  const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const optsDlg = {
+    title: 'Select Common BETA Excel Workbook (.xlsx)',
+    defaultPath: currentPath || resolveDefaultBetaExcelPath(),
+    filters: [{ name: 'Excel Workbook (*.xlsx)', extensions: ['xlsx'] }]
+  };
+  const r = parentWin ? await dialog.showSaveDialog(parentWin, optsDlg) : await dialog.showSaveDialog(optsDlg);
+  if (!r || r.canceled || !r.filePath) return { canceled: true };
+  const fp = /\.xlsx$/i.test(r.filePath) ? r.filePath : `${r.filePath}.xlsx`;
+  return { ok: true, path: fp };
+});
+
+ipcMain.handle('excel:readWorkbook', async (_e, filePath) => {
+  try {
+    const target = String(filePath || '').trim() || resolveDefaultBetaExcelPath();
+    if (!fs.existsSync(target)) {
+      return { ok: true, exists: false, path: target, name: path.basename(target) };
+    }
+    const stat = fs.statSync(target);
+    const buf = fs.readFileSync(target);
+    const wb = xlsx.parseXlsxBuffer(buf);
+    return {
+      ok: true,
+      exists: true,
+      path: target,
+      name: path.basename(target),
+      mtime: stat.mtimeMs,
+      workbook: wb
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Could not read Excel workbook' };
+  }
+});
+
+ipcMain.handle('excel:writeWorkbook', async (_e, opts) => {
+  try {
+    const target = String((opts && opts.filePath) || '').trim() || resolveDefaultBetaExcelPath();
+    const buf = xlsx.buildXlsxBuffer(opts && opts.workbook);
+    atomicWriteBufferSync(target, buf);
+    const stat = fs.statSync(target);
+    return {
+      ok: true,
+      path: target,
+      name: path.basename(target),
+      mtime: stat.mtimeMs
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Could not save Excel workbook' };
+  }
 });
 
 ipcMain.handle('file:exportHtml', async (_e, defaultName, html) => {

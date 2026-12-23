@@ -209,6 +209,25 @@
         todo.classList.toggle('checked', cb.checked);
       }
     });
+    // Upgrade embedded Draw Studio figures so every saved drawing is draggable & resizable!
+    rootEl.querySelectorAll('.rt-draw-wrap').forEach((fig) => {
+      fig.setAttribute('contenteditable', 'false');
+      fig.setAttribute('draggable', 'true');
+      if (!fig.querySelector('.rt-draw-resize')) {
+        const rz = document.createElement('span');
+        rz.className = 'rt-draw-resize';
+        rz.title = 'Drag corner to resize';
+        fig.appendChild(rz);
+      }
+      const acts = fig.querySelector('.rt-draw-actions');
+      if (acts && !acts.querySelector('.rt-draw-drag-pill')) {
+        const pill = document.createElement('span');
+        pill.className = 'rt-draw-drag-pill';
+        pill.title = 'Drag to reposition drawing in document';
+        pill.textContent = '⋮⋮ Move';
+        acts.prepend(pill);
+      }
+    });
 
     rootEl.querySelectorAll('.rt-poll').forEach((poll) => {
       poll.setAttribute('contenteditable', 'false');
@@ -1132,6 +1151,61 @@
       if (handlePollClick(e)) return;
       if (handleTableClick(e)) return;
 
+      // Alignment toggle on embedded Draw figure
+      const drawAlign = e.target.closest('.rt-draw-align');
+      if (drawAlign && rt.contains(drawAlign)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!guardWritable()) return;
+        const wrap = drawAlign.closest('.rt-draw-wrap');
+        if (wrap) {
+          snapshotBeforeMutation();
+          const cur = wrap.dataset.align || 'left';
+          const next = cur === 'left' ? 'center' : cur === 'center' ? 'right' : 'left';
+          wrap.dataset.align = next;
+          wrap.style.display = 'block';
+          wrap.style.marginLeft = next === 'center' || next === 'right' ? 'auto' : '0';
+          wrap.style.marginRight = next === 'center' || next === 'left' ? 'auto' : '0';
+          if (onEditCb) onEditCb();
+        }
+        return;
+      }
+
+      // Click Edit or Delete on an embedded Draw Studio vector figure inside Rich Text
+      const drawDel = e.target.closest('.rt-draw-del');
+      if (drawDel && rt.contains(drawDel)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!guardWritable()) return;
+        snapshotBeforeMutation();
+        drawDel.closest('.rt-draw-wrap')?.remove();
+        if (onEditCb) onEditCb();
+        return;
+      }
+      const drawEdit = e.target.closest('.rt-draw-edit');
+      if (drawEdit && rt.contains(drawEdit)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!guardWritable()) return;
+        const wrap = drawEdit.closest('.rt-draw-wrap');
+        if (wrap && Glyph.DrawStudio && typeof Glyph.DrawStudio.openRichModal === 'function') {
+          let existingJson = '';
+          try {
+            existingJson = decodeURIComponent(escape(atob(wrap.dataset.gdraw || '')));
+          } catch {}
+          Glyph.DrawStudio.openRichModal(existingJson, ({ svgHtml, sceneJson }) => {
+            snapshotBeforeMutation();
+            const svgHost = wrap.querySelector('.rt-draw-svg-host');
+            if (svgHost) svgHost.innerHTML = svgHtml;
+            try {
+              wrap.dataset.gdraw = btoa(unescape(encodeURIComponent(sceneJson)));
+            } catch {}
+            if (onEditCb) onEditCb();
+          });
+        }
+        return;
+      }
+
       // Single-click Winmail.dat document attachment link -> open in Glyph (text/code) or default OS document viewer (PDF/DOCX/etc.)
       const tnefLink = e.target.closest('[data-tnef-open]');
       if (tnefLink && rt.contains(tnefLink)) {
@@ -1187,8 +1261,74 @@
       }
     });
 
-    // Poll drag-and-drop (reorder within poll OR regroup across different polls!)
+    // Drag-to-resize embedded Draw Studio figure in Rich Text
+    rt.addEventListener('mousedown', (e) => {
+      const rz = e.target.closest('.rt-draw-resize');
+      if (!rz || !rt.contains(rz)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!guardWritable()) return;
+      const fig = rz.closest('.rt-draw-wrap');
+      if (!fig) return;
+      const startX = e.clientX;
+      const startW = fig.getBoundingClientRect().width;
+      const maxW = Math.max(260, rt.clientWidth - 48);
+      snapshotBeforeMutation();
+      const onMove = (mv) => {
+        const nextW = Math.max(160, Math.min(maxW, Math.round(startW + (mv.clientX - startX))));
+        fig.style.width = `${nextW}px`;
+        const svg = fig.querySelector('svg');
+        if (svg) {
+          svg.style.width = '100%';
+          svg.style.height = 'auto';
+        }
+      };
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        if (onEditCb) onEditCb();
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+
+    // Drag-and-drop repositioning for embedded Draw Studio figures inside Rich Text (#rt)
+    let draggingDrawFig = null;
+    const clearDrawDropMarks = () => {
+      rt.querySelectorAll('.rt-draw-drop-before, .rt-draw-drop-after').forEach((el) => {
+        el.classList.remove('rt-draw-drop-before', 'rt-draw-drop-after');
+      });
+    };
+    const findDropTargetBlock = (clientY) => {
+      const blocks = [...rt.children].filter((el) => el !== draggingDrawFig && el.nodeType === 1);
+      if (!blocks.length) return null;
+      let best = null;
+      let bestDist = Infinity;
+      let after = false;
+      for (const el of blocks) {
+        const r = el.getBoundingClientRect();
+        const mid = r.top + r.height / 2;
+        const dist = Math.abs(clientY - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = el;
+          after = clientY >= mid;
+        }
+      }
+      return best ? { el: best, after } : null;
+    };
+
+    // Poll & Draw figure drag-and-drop
     rt.addEventListener('dragstart', (e) => {
+      const drawFig = e.target.closest('.rt-draw-wrap');
+      if (drawFig && rt.contains(drawFig)) {
+        if (!guardWritable()) { e.preventDefault(); return; }
+        draggingDrawFig = drawFig;
+        drawFig.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/glyph-draw-el', '1');
+        return;
+      }
       const opt = e.target.closest('.rt-poll-option');
       if (!opt || !rt.contains(opt)) return;
       draggingPollOpt = opt;
@@ -1198,6 +1338,16 @@
     });
 
     rt.addEventListener('dragover', (e) => {
+      if (draggingDrawFig) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        clearDrawDropMarks();
+        const target = findDropTargetBlock(e.clientY);
+        if (target && target.el) {
+          target.el.classList.add(target.after ? 'rt-draw-drop-after' : 'rt-draw-drop-before');
+        }
+        return;
+      }
       if (!draggingPollOpt) return;
       const targetOpt = e.target.closest('.rt-poll-option');
       const targetList = e.target.closest('.rt-poll-options');
@@ -1214,6 +1364,22 @@
     });
 
     rt.addEventListener('drop', (e) => {
+      if (draggingDrawFig) {
+        e.preventDefault();
+        e.stopPropagation();
+        const target = findDropTargetBlock(e.clientY);
+        clearDrawDropMarks();
+        const moved = draggingDrawFig;
+        moved.classList.remove('dragging');
+        draggingDrawFig = null;
+        if (target && target.el && target.el !== moved && rt.contains(target.el)) {
+          snapshotBeforeMutation();
+          if (target.after) target.el.after(moved);
+          else target.el.before(moved);
+          if (onEditCb) onEditCb();
+        }
+        return;
+      }
       if (!draggingPollOpt) return;
       const targetOpt = e.target.closest('.rt-poll-option');
       const targetList = e.target.closest('.rt-poll-options');
@@ -1248,6 +1414,11 @@
     });
 
     rt.addEventListener('dragend', () => {
+      if (draggingDrawFig) {
+        draggingDrawFig.classList.remove('dragging');
+        draggingDrawFig = null;
+        clearDrawDropMarks();
+      }
       if (draggingPollOpt) {
         draggingPollOpt.classList.remove('dragging');
         draggingPollOpt.removeAttribute('draggable');
@@ -2140,12 +2311,55 @@
     notifyFormatState();
   }
 
+  function insertDrawing({ svgHtml, sceneJson }) {
+    if (!rt || !guardWritable() || !svgHtml) return;
+    restoreSelection();
+    snapshotBeforeMutation();
+    const fig = document.createElement('figure');
+    fig.className = 'rt-draw-wrap';
+    fig.setAttribute('contenteditable', 'false');
+    fig.setAttribute('draggable', 'true');
+    try {
+      fig.dataset.gdraw = btoa(unescape(encodeURIComponent(String(sceneJson || ''))));
+    } catch {}
+    fig.innerHTML =
+      `<div class="rt-draw-svg-host">${svgHtml}</div>` +
+      '<div class="rt-draw-actions">' +
+      '<span class="rt-draw-drag-pill" title="Drag to reposition drawing in document">⋮⋮ Move</span>' +
+      '<button type="button" class="rt-draw-align" title="Cycle Alignment (Left / Center / Right)">Align</button>' +
+      '<button type="button" class="rt-draw-edit" title="Edit Drawing / Chart">Edit</button>' +
+      '<button type="button" class="rt-draw-del" title="Remove Drawing">×</button>' +
+      '</div>' +
+      '<span class="rt-draw-resize" title="Drag corner to resize"></span>';
+
+    const sel = global.getSelection();
+    if (sel && sel.rangeCount && rt.contains(sel.anchorNode)) {
+      const r = sel.getRangeAt(0);
+      r.deleteContents();
+      r.insertNode(fig);
+      const after = document.createElement('div');
+      after.innerHTML = '<br>';
+      fig.after(after);
+      placeCaretInElement(after, false);
+    } else {
+      rt.appendChild(fig);
+      const after = document.createElement('div');
+      after.innerHTML = '<br>';
+      rt.appendChild(after);
+      placeCaretInElement(after, false);
+    }
+    if (onEditCb) onEditCb();
+  }
+
   /** Delete current line / block in Rich Text — Ctrl+D */
   function deleteLine() {
     if (!rt || !guardWritable()) return;
-    restoreSelection();
+    let sel = global.getSelection();
+    if (!sel || !sel.rangeCount || !rt.contains(sel.anchorNode)) {
+      restoreSelection();
+      sel = global.getSelection();
+    }
     snapshotBeforeMutation();
-    const sel = global.getSelection();
     if (!sel || !sel.rangeCount || !rt.contains(sel.anchorNode)) return;
     const node = sel.anchorNode;
 
@@ -2189,12 +2403,39 @@
       }
     }
 
-    const block = (node.nodeType === 1 ? node : node.parentElement)?.closest('.rt-todo, li, p, h1, h2, h3, blockquote') || findDirectBlockInRt(node);
+    const BLOCK_TAGS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'PRE', 'HR', 'UL', 'OL', 'TABLE', 'FIGURE']);
+    const isTopBlock = (el) => Boolean(el && el.nodeType === 1 && BLOCK_TAGS.has(el.tagName));
+
+    // Resolve direct child of #rt even when anchorNode === rt (common on empty Line 1!)
+    let targetNode = node;
+    if (node === rt) {
+      const idx = Math.min(sel.anchorOffset, Math.max(0, rt.childNodes.length - 1));
+      targetNode = rt.childNodes[sel.anchorOffset] || rt.childNodes[idx] || null;
+      if (!targetNode) return;
+    }
+
+    const anchorEl = targetNode.nodeType === 1 ? targetNode : targetNode.parentElement;
+    const semanticBlock = anchorEl && anchorEl.closest('.rt-todo, li, p, h1, h2, h3, h4, h5, h6, blockquote, pre');
+    let directChild = targetNode;
+    while (directChild && directChild.parentNode && directChild.parentNode !== rt) {
+      directChild = directChild.parentNode;
+    }
+
+    const block =
+      (semanticBlock && semanticBlock !== rt && rt.contains(semanticBlock) ? semanticBlock : null) ||
+      (directChild && directChild.parentNode === rt && isTopBlock(directChild) ? directChild : null);
+
     if (block && block !== rt && rt.contains(block)) {
-      const next = block.nextElementSibling || block.previousElementSibling;
+      const parentList = block.tagName === 'LI' && (block.parentElement?.tagName === 'UL' || block.parentElement?.tagName === 'OL')
+        ? block.parentElement
+        : null;
+      const next = block.nextElementSibling || block.previousElementSibling || (parentList && (parentList.nextElementSibling || parentList.previousElementSibling));
       block.remove();
+      if (parentList && parentList.children.length === 0) {
+        parentList.remove();
+      }
       if (next && rt.contains(next)) {
-        const target = next.classList.contains('rt-todo') ? getTodoSpan(next) : next;
+        const target = next.classList && next.classList.contains('rt-todo') ? getTodoSpan(next) : next;
         placeCaretInElement(target, false);
       } else {
         rt.focus();
@@ -2204,11 +2445,67 @@
       return;
     }
 
-    // Raw text node directly inside #rt: remove that line
-    if (node.nodeType === Node.TEXT_NODE && node.parentNode === rt) {
-      const next = node.nextSibling;
-      node.remove();
-      if (next && next.nodeName === 'BR') next.remove();
+    // Inline / raw text run directly inside #rt (classic Line 1: Text + <b>inline</b> + <br>):
+    // Delete the entire visual line from previous <br>/block boundary to next <br>/block boundary!
+    if (directChild && directChild.parentNode === rt) {
+      const isLineBreakOrBlock = (n) => !n || (n.nodeType === 1 && (n.tagName === 'BR' || BLOCK_TAGS.has(n.tagName)));
+
+      // Special case: caret is directly on a standalone <br> (empty Line 1)
+      if (directChild.nodeType === 1 && directChild.tagName === 'BR') {
+        const nextAfter = directChild.nextSibling || directChild.previousSibling;
+        directChild.remove();
+        if (nextAfter && rt.contains(nextAfter)) {
+          if (nextAfter.nodeType === 1) placeCaretInElement(nextAfter, false);
+          else {
+            const r = document.createRange();
+            r.setStart(nextAfter, 0);
+            r.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(r);
+          }
+        } else {
+          rt.focus();
+        }
+        if (onEditCb) onEditCb();
+        notifyFormatState();
+        return;
+      }
+
+      let startNode = directChild;
+      while (startNode.previousSibling && !isLineBreakOrBlock(startNode.previousSibling)) {
+        startNode = startNode.previousSibling;
+      }
+      let endNode = directChild;
+      while (endNode.nextSibling && !isLineBreakOrBlock(endNode.nextSibling)) {
+        endNode = endNode.nextSibling;
+      }
+      const trailingBr = endNode.nextSibling && endNode.nextSibling.nodeType === 1 && endNode.nextSibling.tagName === 'BR'
+        ? endNode.nextSibling
+        : null;
+      const nextAfter = (trailingBr ? trailingBr.nextSibling : endNode.nextSibling) || startNode.previousSibling;
+
+      let cur = startNode;
+      while (cur) {
+        const nextSib = cur === endNode ? null : cur.nextSibling;
+        cur.remove();
+        cur = nextSib;
+      }
+      if (trailingBr) trailingBr.remove();
+
+      if (nextAfter && rt.contains(nextAfter)) {
+        if (nextAfter.nodeType === 1) {
+          const target = nextAfter.classList && nextAfter.classList.contains('rt-todo') ? getTodoSpan(nextAfter) : nextAfter;
+          placeCaretInElement(target, false);
+        } else {
+          const r = document.createRange();
+          r.setStart(nextAfter, 0);
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        }
+      } else {
+        rt.focus();
+      }
       if (onEditCb) onEditCb();
       notifyFormatState();
     }
@@ -3267,6 +3564,7 @@
     insertChecklistItem,
     insertPoll,
     insertTable,
+    insertDrawing,
     insertHr,
     clearFormatting,
     deleteLine,

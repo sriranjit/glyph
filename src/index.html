@@ -50,6 +50,7 @@
       <button type="button" class="icon-btn" id="btn-open" title="Open File(s) (Ctrl+O)"></button>
       <button type="button" class="icon-btn" id="btn-save" title="Save (Ctrl+S)"></button>
       <button type="button" class="icon-btn" id="btn-save-as" title="Save As (Ctrl+Shift+S)"></button>
+      <button type="button" class="icon-btn" id="btn-security" title="Encrypt or Secure File with Password / PIN"></button>
     </div>
 
     <div class="tb-sep" data-tb-sep-for="history"></div>
@@ -86,6 +87,8 @@
       <button type="button" class="icon-btn" id="btn-check" title="Checklist / To-Do"></button>
       <button type="button" class="icon-btn" id="btn-poll" title="Insert Poll (WhatsApp Style)"></button>
       <button type="button" class="icon-btn" id="btn-table" title="Insert Table"></button>
+      <button type="button" class="icon-btn" id="btn-draw" title="Draw Shapes, Sketch &amp; Charts"></button>
+      <button type="button" class="icon-btn" id="btn-rt-snippets" title="Rich Text Shortcuts &amp; Snippets"></button>
       <button type="button" class="icon-btn" id="btn-quote" title="Blockquote"></button>
     </div>
 
@@ -219,8 +222,13 @@
             <div id="rt" contenteditable="true" spellcheck="true"></div>
             <div id="trk" class="trk-surface"></div>
             <div id="csv-view" class="csv-surface hide"></div>
+            <div id="excel-view" class="excel-surface hide"></div>
+            <div id="draw-view" class="draw-surface hide"></div>
           </div>
         </div>
+
+        <!-- Inline Lock Screen Overlay for Encrypted / Password-Protected Tabs -->
+        <div id="lock-overlay" class="lock-overlay hide"></div>
 
         <!-- Resizable Split Handle -->
         <div class="split-handle hide" id="split-handle" title="Drag to resize · Double-click to reset"></div>
@@ -312,6 +320,10 @@
   <script src="renderer/search_all.js"></script>
   <script src="renderer/csv.js"></script>
   <script src="renderer/autocomplete.js"></script>
+  <script src="renderer/security.js"></script>
+  <script src="renderer/excel.js"></script>
+  <script src="renderer/draw.js"></script>
+  <script src="renderer/rich_shortcuts.js"></script>
   <script src="renderer/beta_template.js"></script>
   <script src="renderer/schedule.js"></script>
   <script src="renderer/app.js"></script>

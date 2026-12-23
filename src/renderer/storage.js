@@ -42,6 +42,7 @@
       showWhitespace: Boolean(state.showWhitespace),
       betaTemplate: Boolean(state.betaTemplate),
       betaTemplateConfig: state.betaTemplateConfig || null,
+      richShortcuts: Array.isArray(state.richShortcuts) ? state.richShortcuts : [],
       firebaseDbUrl: state.firebaseDbUrl || '',
       autoCheckUpdates: state.autoCheckUpdates !== false,
       updateRepoOverride: state.updateRepoOverride || null,
@@ -52,12 +53,15 @@
       color: state.color || '',
       colorExplicit: Boolean(state.colorExplicit),
       recentFiles: (state.recentFiles || []).slice(0, 20),
-      closedTabs: (state.closedTabs || []).slice(0, 15).map((t) => ({
-        name: t.name,
-        path: t.path,
-        type: t.type,
-        content: typeof t.content === 'string' ? t.content.slice(0, 200000) : ''
-      })),
+      closedTabs: (state.closedTabs || [])
+        .filter((t) => !(t.security && t.security.enabled))
+        .slice(0, 15)
+        .map((t) => ({
+          name: t.name,
+          path: t.path,
+          type: t.type,
+          content: typeof t.content === 'string' ? t.content.slice(0, 200000) : ''
+        })),
       tabs: (state.tabs || []).map((t) => ({
         id: t.id,
         name: t.name,
@@ -72,8 +76,20 @@
         scrollTop: t.scrollTop || 0,
         selStart: t.selStart || 0,
         selEnd: t.selEnd || 0,
-        syncShareCode: t.syncShareCode || null,
-        syncKind: t.syncKind || null
+        syncShareCode: t.security && t.security.enabled ? null : (t.syncShareCode || null),
+        syncKind: t.security && t.security.enabled ? null : (t.syncKind || null),
+        security:
+          t.security && t.security.enabled
+            ? {
+                enabled: true,
+                mode: t.security.mode === 'pin' ? 'pin' : 'encrypt',
+                hint: t.security.hint || '',
+                autoLockMinutes:
+                  t.security.autoLockMinutes !== undefined && Number.isFinite(Number(t.security.autoLockMinutes))
+                    ? Math.max(0, Math.round(Number(t.security.autoLockMinutes)))
+                    : 5
+              }
+            : null
       }))
     };
   }
@@ -142,7 +158,7 @@
   function saveToLocalStorage(state) {
     try {
       const snap = makeMetaSnapshot(state);
-      // Embed content when running in plain browser mode
+      // Embed content when running in plain browser mode (NEVER plaintext for secured tabs!)
       snap.tabs = (state.tabs || []).map((t) => ({
         id: t.id,
         name: t.name,
@@ -157,8 +173,20 @@
         scrollTop: t.scrollTop || 0,
         selStart: t.selStart || 0,
         selEnd: t.selEnd || 0,
-        syncShareCode: t.syncShareCode || null,
-        content: t.content || ''
+        syncShareCode: t.security && t.security.enabled ? null : (t.syncShareCode || null),
+        security:
+          t.security && t.security.enabled
+            ? {
+                enabled: true,
+                mode: t.security.mode === 'pin' ? 'pin' : 'encrypt',
+                hint: t.security.hint || '',
+                autoLockMinutes:
+                  t.security.autoLockMinutes !== undefined && Number.isFinite(Number(t.security.autoLockMinutes))
+                    ? Math.max(0, Math.round(Number(t.security.autoLockMinutes)))
+                    : 5
+              }
+            : null,
+        content: t.security && t.security.enabled ? '' : (t.content || '')
       }));
       localStorage.setItem(LS_KEY, JSON.stringify(snap));
       setStatus('saved');
@@ -169,6 +197,21 @@
 
   function scheduleDraft(tab, state) {
     if (!tab || !tab.id) return;
+    // Security invariant: NEVER write plaintext of an encrypted / password-protected tab to disk drafts!
+    if (tab.security && tab.security.enabled) {
+      const cipherText = typeof tab.lastEncryptedBlob === 'string' && tab.lastEncryptedBlob.includes('BEGIN GLYPH ENCRYPTED FILE')
+        ? tab.lastEncryptedBlob
+        : '';
+      if (hasElectronSession()) {
+        if (cipherText) {
+          global.api.session.saveDraft(tab.id, cipherText).catch(() => {});
+        } else {
+          global.api.session.deleteDraft(tab.id).catch(() => {});
+        }
+      }
+      scheduleMeta(state);
+      return;
+    }
     setStatus('saving');
     const contentStr = tab.content || '';
     dirtyDrafts.set(tab.id, contentStr);
@@ -233,7 +276,13 @@
   function buildFullPayload(state) {
     const drafts = {};
     for (const tab of state.tabs || []) {
-      drafts[tab.id] = tab.content || '';
+      if (tab.security && tab.security.enabled) {
+        if (typeof tab.lastEncryptedBlob === 'string' && tab.lastEncryptedBlob.includes('BEGIN GLYPH ENCRYPTED FILE')) {
+          drafts[tab.id] = tab.lastEncryptedBlob;
+        }
+      } else {
+        drafts[tab.id] = tab.content || '';
+      }
     }
     return {
       meta: makeMetaSnapshot(state),

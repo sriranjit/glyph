@@ -67,7 +67,12 @@ function normalizeDbUrl(rawUrl) {
 }
 
 function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker' }) {
-  const payload = kind === 'file' ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' } : { u: dbUrl, r: roomId, k: keyB64 };
+  const payload =
+    kind === 'file'
+      ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' }
+      : kind === 'draw'
+        ? { u: dbUrl, r: roomId, k: keyB64, t: 'draw' }
+        : { u: dbUrl, r: roomId, k: keyB64 };
   return SHARE_PREFIX + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
@@ -86,7 +91,7 @@ function decodeShareCode(rawCode) {
   const dbUrl = normalizeDbUrl(parsed && parsed.u);
   const roomId = String((parsed && parsed.r) || '').trim();
   const keyB64 = String((parsed && parsed.k) || '').trim();
-  const kind = parsed && parsed.t === 'file' ? 'file' : 'tracker';
+  const kind = parsed && parsed.t === 'file' ? 'file' : parsed && parsed.t === 'draw' ? 'draw' : 'tracker';
   if (!dbUrl) throw new Error('Share Code contains an invalid database URL.');
   if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) throw new Error('Share Code contains an invalid room ID.');
   const keyBuf = Buffer.from(keyB64, 'base64url');
@@ -493,15 +498,22 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     return { ok: true, roomId: decoded.roomId, dbUrl: decoded.dbUrl, kind: sub.kind };
   }
 
-  async function createRoom({ tabId, dbUrl: rawDbUrl, kind: rawKind, trackerData, fileData, payload }) {
-    const kind = rawKind === 'file' ? 'file' : 'tracker';
-    const dataToEncrypt = payload !== undefined ? payload : kind === 'file' ? fileData : trackerData;
+  async function createRoom({ tabId, dbUrl: rawDbUrl, kind: rawKind, trackerData, fileData, drawData, payload }) {
+    const kind = rawKind === 'file' ? 'file' : rawKind === 'draw' ? 'draw' : 'tracker';
+    const dataToEncrypt =
+      payload !== undefined
+        ? payload
+        : kind === 'file'
+          ? fileData
+          : kind === 'draw'
+            ? drawData
+            : trackerData;
     const chosenUrl = String(rawDbUrl || '').trim() || DEFAULT_SHARED_DB_URL;
     const dbUrl = normalizeDbUrl(chosenUrl);
     if (!dbUrl) {
       return { ok: false, error: 'Please enter a valid Firebase Realtime Database URL.' };
     }
-    const prefix = kind === 'file' ? 'txt_' : 'trk_';
+    const prefix = kind === 'file' ? 'txt_' : kind === 'draw' ? 'drw_' : 'trk_';
     const roomId = prefix + crypto.randomBytes(12).toString('base64url');
     const keyBuf = crypto.randomBytes(32);
     const keyB64 = keyBuf.toString('base64url');
@@ -514,7 +526,9 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         error:
           kind === 'file'
             ? 'This file exceeds the ~150 KB live-sync limit. Trim or split large files before live syncing.'
-            : 'This tracker exceeds the ~150 KB shared tracker limit. Trim long notes or split into two trackers.'
+            : kind === 'draw'
+              ? 'This drawing exceeds the ~150 KB live-sync limit. Simplify complex freehand strokes before live syncing.'
+              : 'This tracker exceeds the ~150 KB shared tracker limit. Trim long notes or split into two trackers.'
       };
     }
 

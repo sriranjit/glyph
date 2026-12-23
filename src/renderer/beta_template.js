@@ -15,10 +15,221 @@
     authorUnderline: false,
     authorColon: true,
     itemColor: '',
+    includeGreeting: true,
+    syncToExcel: true,
+    excelPath: '',
     stripLlc: true,
     dedupeMerges: true,
     nameMap: []
   });
+
+  const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  function formatGreetingDate(d = new Date()) {
+    const dt = d instanceof Date && !isNaN(d.getTime()) ? d : new Date();
+    return `${MONTH_NAMES[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+  }
+
+  function formatSheetDate(d = new Date()) {
+    const dt = d instanceof Date && !isNaN(d.getTime()) ? d : new Date();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    return `${mm}/${dd}/${dt.getFullYear()}`;
+  }
+
+  function buildGreetingHtml(dateObj = new Date()) {
+    const dateLabel = escHtml(formatGreetingDate(dateObj));
+    return (
+      '<div>Hi Team,</div>' +
+      '<div><br></div>' +
+      `<div>&nbsp;&nbsp;&nbsp;&nbsp;I have verified the <u><b>Beta Update for ${dateLabel}</b></u>, and listed the verification status below. We have also included the list of <b>Cloud US1/US2 Beta accounts</b> and <b>temporarily pointed Cloud US1/US2 Beta accounts</b>, along with the <b>reason for pointing and the reverted date</b>.</div>` +
+      '<div><br></div>'
+    );
+  }
+
+  function shortRepoLabel(rawRepo) {
+    const s = String(rawRepo || '').trim();
+    if (!s) return 'General';
+    if (/legacy/i.test(s)) return 'Legacy';
+    if (/(?:^|_)ui(?:_|$)/i.test(s)) return 'UI';
+    if (/master|spring/i.test(s)) return 'Spring';
+    return s;
+  }
+
+  const BETA_SHEET_HEADERS = [
+    'Date', 'Repository', 'Developer', 'Change / Description',
+    'Accounts Tested', 'Status', 'Verified By', 'Notes / Remarks'
+  ];
+  const BETA_SHEET_WIDTHS = [112, 112, 138, 390, 195, 138, 128, 225];
+
+  function createFreshBetaSheet() {
+    return {
+      name: 'Beta Updates',
+      colWidths: BETA_SHEET_WIDTHS.slice(),
+      frozenRows: 1,
+      frozenCols: 0,
+      hiddenRows: [],
+      hiddenCols: [],
+      tableTheme: 'default',
+      rows: [
+        BETA_SHEET_HEADERS.map((h) => ({ v: h, bg: '#1e293b', fg: '#ffffff', b: true }))
+      ]
+    };
+  }
+
+  /**
+   * Locate the latest date section row in a BETA sheet and hide all earlier rows by default
+   * (keeping Row 0 header visible when present). Users can unhide previous dates in 1 click!
+   */
+  function hideAllExceptLatestDate(wb, sheetIndex = 0) {
+    if (!wb || !Array.isArray(wb.sheets) || !wb.sheets[sheetIndex]) {
+      return { latestStartRow: 0, hiddenCount: 0 };
+    }
+    const sheet = wb.sheets[sheetIndex];
+    const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
+    if (rows.length <= 2) return { latestStartRow: 0, hiddenCount: 0 };
+
+    const cellText = (r, c) => {
+      const raw = rows[r] && rows[r][c];
+      return String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+    };
+
+    // 1. Check for our refined BETA UPDATE banner rows first
+    let latestStartRow = -1;
+    let keepHeaderRow0 = false;
+    for (let r = rows.length - 1; r >= 1; r--) {
+      if (cellText(r, 1).toUpperCase() === 'BETA UPDATE') {
+        latestStartRow = r;
+        keepHeaderRow0 = true;
+        break;
+      }
+    }
+
+    // 2. Fallback for legacy Beta Update.xlsx sheets: find last standalone date banner row (MM/DD/YYYY or YYYY-MM-DD)
+    if (latestStartRow < 0) {
+      const dateRe = /^(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})(?:\s*[-—].*)?$/;
+      for (let r = rows.length - 1; r >= 0; r--) {
+        const c0 = cellText(r, 0);
+        const c1 = cellText(r, 1);
+        const c2 = cellText(r, 2);
+        if ((dateRe.test(c0) && !c1 && !c2) || (dateRe.test(c1) && !c0 && !c2)) {
+          latestStartRow = r;
+          break;
+        }
+      }
+    }
+
+    if (latestStartRow <= (keepHeaderRow0 ? 1 : 0)) {
+      return { latestStartRow: Math.max(0, latestStartRow), hiddenCount: 0 };
+    }
+
+    const startHide = keepHeaderRow0 ? 1 : 0;
+    const hidden = [];
+    for (let r = startHide; r < latestStartRow; r++) {
+      hidden.push(r);
+    }
+    sheet.hiddenRows = hidden;
+    if (keepHeaderRow0) {
+      sheet.frozenRows = Math.max(1, Number(sheet.frozenRows) || 1);
+    }
+    return { latestStartRow, hiddenCount: hidden.length };
+  }
+
+  /**
+   * Append today's parsed BETA Template items to the common persistent Excel workbook,
+   * automatically hiding all previous dates' rows so ONLY Header + New BETA Template rows show by default!
+   */
+  function appendParsedToWorkbook(existingWb, parsed, dateObj = new Date()) {
+    const wb =
+      existingWb && typeof existingWb === 'object' && Array.isArray(existingWb.sheets) && existingWb.sheets.length
+        ? JSON.parse(JSON.stringify(existingWb))
+        : { v: 1, kind: 'glyph-workbook', activeSheet: 0, sheets: [createFreshBetaSheet()] };
+
+    let sheetIndex = wb.sheets.findIndex((s) => /^beta updates?$/i.test(String(s.name || '').trim()));
+    if (sheetIndex < 0) {
+      wb.sheets.unshift(createFreshBetaSheet());
+      sheetIndex = 0;
+    }
+
+    const sheet = wb.sheets[sheetIndex];
+    if (!Array.isArray(sheet.rows) || !sheet.rows.length) {
+      sheet.rows = [BETA_SHEET_HEADERS.map((h) => ({ v: h, bg: '#1e293b', fg: '#ffffff', b: true }))];
+    }
+    if (!Array.isArray(sheet.colWidths) || sheet.colWidths.length < BETA_SHEET_WIDTHS.length) {
+      sheet.colWidths = BETA_SHEET_WIDTHS.slice();
+    }
+    sheet.frozenRows = Math.max(1, Number(sheet.frozenRows) || 1);
+    if (!Array.isArray(sheet.hiddenCols)) sheet.hiddenCols = [];
+
+    // Trim trailing completely empty rows before appending
+    while (
+      sheet.rows.length > 1 &&
+      sheet.rows[sheet.rows.length - 1].every((c) => c === null || c === '' || (typeof c === 'object' && c && !c.v && !c.bg))
+    ) {
+      sheet.rows.pop();
+    }
+
+    // Add a clean blank spacer row if there are already previous entries
+    if (sheet.rows.length > 1) {
+      sheet.rows.push(Array.from({ length: BETA_SHEET_HEADERS.length }, () => null));
+    }
+
+    const dateStr = formatSheetDate(dateObj);
+    const totalCommits = (parsed && parsed.stats && parsed.stats.commitCount) || 0;
+    const insertedRowIndex = sheet.rows.length;
+
+    // Styled Date Banner row for today's Beta Update batch
+    const bannerStyle = { bg: '#e0e7ff', fg: '#312e81', b: true };
+    sheet.rows.push([
+      { v: dateStr, ...bannerStyle },
+      { v: 'BETA UPDATE', ...bannerStyle },
+      { v: `${totalCommits} item${totalCommits === 1 ? '' : 's'}`, ...bannerStyle },
+      { v: `Beta Update — ${formatGreetingDate(dateObj)}`, ...bannerStyle },
+      { v: '', ...bannerStyle },
+      { v: '', ...bannerStyle },
+      { v: '', ...bannerStyle },
+      { v: '', ...bannerStyle }
+    ]);
+
+    let addedCount = 0;
+    for (const sec of (parsed && parsed.sections) || []) {
+      const repoShort = shortRepoLabel(sec.name);
+      for (const author of sec.authors || []) {
+        for (const msg of author.commits || []) {
+          sheet.rows.push([
+            dateStr,
+            repoShort,
+            author.name,
+            msg,
+            '',
+            { v: 'Pending', bg: '#fff2cc', fg: '#78350f' },
+            '',
+            ''
+          ]);
+          addedCount++;
+        }
+      }
+    }
+
+    // Hide all previous rows (1 .. insertedRowIndex - 1) so ONLY Header Row + today's new entries show by default!
+    const hiddenPrev = [];
+    for (let r = 1; r < insertedRowIndex; r++) {
+      hiddenPrev.push(r);
+    }
+    sheet.hiddenRows = hiddenPrev;
+
+    wb.activeSheet = sheetIndex;
+    return {
+      workbook: wb,
+      sheetIndex,
+      insertedRowIndex,
+      addedCount,
+      hiddenCount: hiddenPrev.length
+    };
+  }
 
   const COLOR_PRESETS = [
     '#a855f7', '#8b5cf6', '#3b82f6', '#0ea5e9',
@@ -78,6 +289,9 @@
       authorUnderline: src.authorUnderline !== undefined ? Boolean(src.authorUnderline) : DEFAULT_CONFIG.authorUnderline,
       authorColon: src.authorColon !== undefined ? Boolean(src.authorColon) : DEFAULT_CONFIG.authorColon,
       itemColor: sanitizeHexOrColor(src.itemColor),
+      includeGreeting: src.includeGreeting !== undefined ? Boolean(src.includeGreeting) : DEFAULT_CONFIG.includeGreeting,
+      syncToExcel: src.syncToExcel !== undefined ? Boolean(src.syncToExcel) : DEFAULT_CONFIG.syncToExcel,
+      excelPath: typeof src.excelPath === 'string' ? src.excelPath.trim() : '',
       stripLlc: src.stripLlc !== undefined ? Boolean(src.stripLlc) : DEFAULT_CONFIG.stripLlc,
       dedupeMerges: src.dedupeMerges !== undefined ? Boolean(src.dedupeMerges) : DEFAULT_CONFIG.dedupeMerges,
       nameMap
@@ -299,10 +513,14 @@
   /**
    * Generate clean Glyph Rich Text HTML using the user's BETA Template customization config.
    */
-  function generateRichHtml(rawInput, rawConfig) {
+  function generateRichHtml(rawInput, rawConfig, dateObj = new Date()) {
     const cfg = normalizeConfig(rawConfig);
     const parsed = parseBetaInput(rawInput, cfg);
     const parts = [];
+
+    if (cfg.includeGreeting !== false && parsed.sections.length > 0) {
+      parts.push(buildGreetingHtml(dateObj));
+    }
 
     parsed.sections.forEach((sec, idx) => {
       if (idx > 0) {
@@ -587,6 +805,38 @@
             </div>
           </div>
 
+          <!-- Greeting & Persistent Excel Sync -->
+          <div class="beta-cfg-section">
+            <div class="beta-cfg-sec-title">Greeting Header &amp; Common Excel Sheet</div>
+            <label class="setting-row" style="cursor:pointer">
+              <div>
+                <div class="setting-label">Include Top Greeting Lines</div>
+                <div class="setting-desc">Automatically prepend the formatted <code>Hi Team, … Beta Update for &lt;Date&gt;</code> intro lines</div>
+              </div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="beta-cfg-greeting">
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <label class="setting-row" style="cursor:pointer">
+              <div>
+                <div class="setting-label">Store in Common BETA Excel Workbook</div>
+                <div class="setting-desc">Append each BETA template's items with Date to one persistent <code>.xlsx</code> sheet and auto-scroll to today's section</div>
+              </div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="beta-cfg-sync-excel">
+                <span class="toggle-slider"></span>
+              </span>
+            </label>
+            <div class="setting-row" style="gap:8px;align-items:center">
+              <div style="flex:1;min-width:0">
+                <div class="setting-label">Common Excel File Path</div>
+                <input type="text" id="beta-cfg-excel-path" class="beta-cfg-map-input" style="width:100%;margin-top:4px" placeholder="Default: Documents/Beta Update.xlsx">
+              </div>
+              <button type="button" class="btn-secondary util-mini-btn" id="beta-cfg-pick-excel" style="margin-top:18px">Browse…</button>
+            </div>
+          </div>
+
           <!-- Parsing Options -->
           <div class="beta-cfg-section">
             <div class="beta-cfg-sec-title">Parsing Rules</div>
@@ -659,6 +909,9 @@
     const itemAutoBtn = bd.querySelector('#beta-cfg-item-auto');
     const dedupeChk = bd.querySelector('#beta-cfg-dedupe');
     const stripLlcChk = bd.querySelector('#beta-cfg-strip-llc');
+    const greetingChk = bd.querySelector('#beta-cfg-greeting');
+    const syncExcelChk = bd.querySelector('#beta-cfg-sync-excel');
+    const excelPathInp = bd.querySelector('#beta-cfg-excel-path');
     const mapListEl = bd.querySelector('#beta-cfg-map-list');
 
     const renderPreview = () => {
@@ -698,6 +951,9 @@
       itemAutoBtn.classList.toggle('active', !draft.itemColor);
       dedupeChk.checked = Boolean(draft.dedupeMerges);
       stripLlcChk.checked = Boolean(draft.stripLlc);
+      if (greetingChk) greetingChk.checked = draft.includeGreeting !== false;
+      if (syncExcelChk) syncExcelChk.checked = draft.syncToExcel !== false;
+      if (excelPathInp) excelPathInp.value = draft.excelPath || '';
       bd.querySelectorAll('.beta-cfg-swatch').forEach((sw) => {
         const key = sw.dataset.swatchFor;
         sw.classList.toggle('active', String(draft[key] || '').toLowerCase() === String(sw.dataset.hex || '').toLowerCase());
@@ -769,6 +1025,18 @@
     });
     dedupeChk.addEventListener('change', (e) => { draft.dedupeMerges = e.target.checked; });
     stripLlcChk.addEventListener('change', (e) => { draft.stripLlc = e.target.checked; });
+    greetingChk?.addEventListener('change', (e) => { draft.includeGreeting = e.target.checked; });
+    syncExcelChk?.addEventListener('change', (e) => { draft.syncToExcel = e.target.checked; });
+    excelPathInp?.addEventListener('input', (e) => { draft.excelPath = e.target.value.trim(); });
+    bd.querySelector('#beta-cfg-pick-excel')?.addEventListener('click', async () => {
+      if (global.api && global.api.excel && global.api.excel.pickBetaPath) {
+        const res = await global.api.excel.pickBetaPath(draft.excelPath || '');
+        if (res && res.ok && res.path) {
+          draft.excelPath = res.path;
+          if (excelPathInp) excelPathInp.value = res.path;
+        }
+      }
+    });
 
     bd.querySelector('#beta-cfg-add-map').addEventListener('click', () => {
       workingMap.push({ from: '', to: '' });
@@ -824,6 +1092,10 @@
     normalizeConfig,
     parseBetaInput,
     generateRichHtml,
+    appendParsedToWorkbook,
+    hideAllExceptLatestDate,
+    formatGreetingDate,
+    formatSheetDate,
     openModal,
     openSettingsModal
   };
