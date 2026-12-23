@@ -96,11 +96,14 @@
       const rel = await res.json();
       const latestVersion = String(rel.tag_name || rel.name || '').replace(/^v/i, '').trim();
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const isDirectApk = (name) => /glyphbook-mobile-[0-9].*\.apk$/i.test(name || '') && !/store/i.test(name || '');
       const apkAsset =
-        assets.find((a) => /glyphbook-mobile.*\.apk$/i.test(a.name || '')) ||
+        assets.find((a) => isDirectApk(a.name)) ||
+        assets.find((a) => /glyphbook-mobile.*\.apk$/i.test(a.name || '') && !/store/i.test(a.name || '')) ||
         assets.find((a) => /glyph-mobile.*\.apk$/i.test(a.name || '')) ||
         assets.find((a) => /\.apk$/i.test(a.name || '')) ||
         null;
+      const storeBuild = await isStoreBuild();
 
       const cmp = latestVersion ? compareVersions(latestVersion, currentVersion) : 0;
       let hasUpdate = cmp > 0;
@@ -108,9 +111,9 @@
       let patchNumber = 0;
       let releaseNotes = stripPatchMetaFromBody(rel.body);
 
-      // Same-version Patch Update detection:
+      // Same-version Patch Update detection (direct GitHub builds only; store builds update via store):
       // 1) Native Android fetch of patch-manifest.json (zero CORS) -> 2) browser fetch -> 3) embedded release body metadata (CORS-free via api.github.com)
-      if (cmp === 0 && apkAsset) {
+      if (!storeBuild && cmp === 0 && apkAsset) {
         const manifestAsset = assets.find((a) => a && a.name === 'patch-manifest.json');
         let mJson = null;
         if (manifestAsset && manifestAsset.browser_download_url) {
@@ -137,6 +140,7 @@
         currentPatch,
         latestVersion: latestVersion || currentVersion,
         hasUpdate,
+        isStoreBuild: storeBuild,
         isPatch,
         patchNumber,
         releaseName: rel.name || `Glyph v${latestVersion}`,
@@ -168,7 +172,25 @@
     ) || null;
   }
 
+  let cachedStoreBuild = null;
+  async function isStoreBuild() {
+    if (cachedStoreBuild !== null) return cachedStoreBuild;
+    const plugin = getNativeUpdaterPlugin();
+    if (plugin && typeof plugin.getDistributionInfo === 'function') {
+      try {
+        const info = await plugin.getDistributionInfo();
+        cachedStoreBuild = Boolean(info && info.isStoreBuild);
+        return cachedStoreBuild;
+      } catch {}
+    }
+    cachedStoreBuild = false;
+    return false;
+  }
+
   async function downloadAndInstallApk(apkAsset, onProgress) {
+    if (await isStoreBuild()) {
+      return { ok: false, error: 'Updates for Store builds are managed by your App Store.' };
+    }
     if (!apkAsset || !apkAsset.downloadUrl) {
       return { ok: false, error: 'No APK download URL available.' };
     }
@@ -211,6 +233,7 @@
   GM.Updater = {
     APP_VERSION,
     APP_PATCH,
+    isStoreBuild,
     compareVersions,
     formatBytes,
     checkForUpdates,

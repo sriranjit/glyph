@@ -3,6 +3,20 @@ apply plugin: 'com.android.application'
 android {
     namespace "com.sriranjit.glyph"
     compileSdk rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig true
+    }
+    flavorDimensions "distribution"
+    productFlavors {
+        direct {
+            dimension "distribution"
+            buildConfigField "boolean", "IS_STORE_BUILD", "false"
+        }
+        store {
+            dimension "distribution"
+            buildConfigField "boolean", "IS_STORE_BUILD", "true"
+        }
+    }
     defaultConfig {
         applicationId "com.sriranjit.glyph"
         minSdkVersion rootProject.ext.minSdkVersion

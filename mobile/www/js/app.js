@@ -2350,11 +2350,12 @@
           const updHeading = res.isPatch
             ? `Patch Update Available: v${esc(res.latestVersion)} (Patch ${res.patchNumber})`
             : `Update Available: v${esc(res.latestVersion)}`;
+          const isStore = Boolean(res.isStoreBuild);
           updArea.innerHTML = `
             <div class="update-card">
               <div style="font-weight:700;color:var(--accent);font-size:14px">${updHeading}</div>
               <div style="font-size:12px;color:var(--fg-muted);margin-top:2px">
-                ${res.apkAsset ? `${esc(res.apkAsset.name)} (${esc(GM.Updater.formatBytes(res.apkAsset.size))})` : 'APK release asset pending'}
+                ${isStore ? 'Managed by your App Store (IzzyOnDroid / Galaxy Store)' : res.apkAsset ? `${esc(res.apkAsset.name)} (${esc(GM.Updater.formatBytes(res.apkAsset.size))})` : 'APK release asset pending'}
               </div>
               ${res.releaseNotes ? `<div class="update-notes">${esc(res.releaseNotes)}</div>` : ''}
               <div id="upd-prog-wrap" class="hide" style="margin:8px 0">
@@ -2362,7 +2363,7 @@
                 <div id="upd-prog-lbl" style="font-size:11.5px;color:var(--fg-muted);margin-top:4px">Downloading…</div>
               </div>
               <div style="display:flex;gap:8px;margin-top:8px">
-                ${res.apkAsset ? '<button type="button" class="btn btn-primary btn-sm" id="btn-install-apk" style="flex:1">Download &amp; Install APK</button>' : ''}
+                ${!isStore && res.apkAsset ? '<button type="button" class="btn btn-primary btn-sm" id="btn-install-apk" style="flex:1">Download &amp; Install APK</button>' : ''}
                 <a class="btn btn-sm" href="${esc(res.releaseUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Release Page ↗</a>
               </div>
             </div>

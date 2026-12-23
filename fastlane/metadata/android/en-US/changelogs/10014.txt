@@ -1,0 +1,7 @@
+GlyphBook Mobile v1.2.0:
+• Rebranded to GlyphBook with new Balanced Glass Stack adaptive vector icon
+• Added full Vector Draw (.gdraw) Live Sync support between Desktop and Mobile
+• Added Markdown Live Sync with preview-first mobile reading mode
+• Multi-select batch delete and archive for notes, plus swipe gestures
+• Optional always-on-top Floating Sticky Notes overlay
+• Clean Store distribution build without sideload installer permissions

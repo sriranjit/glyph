@@ -82,7 +82,7 @@ jobs:
             echo "WARNING: No ANDROID_KEYSTORE_BASE64 secret found."
           fi
 
-      - name: Build Signed Release Android APK
+      - name: Build Signed Release Android APKs (Direct + Store)
         working-directory: mobile/android
         env:
           GLYPH_KEYSTORE_PATH: ${{ steps.sign.outputs.keystore_path }}
@@ -91,40 +91,62 @@ jobs:
           GLYPH_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleDirectRelease assembleStoreRelease --no-daemon
 
-      - name: Verify & Name Release APK
+      - name: Verify & Name Release APKs
         shell: bash
         run: |
-          APK_SRC=$(find mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          if [ -z "$APK_SRC" ]; then
-            echo "ERROR: Release APK not found!"
+          DIRECT_APK=$(find mobile/android/app/build/outputs/apk/direct/release -name "*.apk" | head -n 1)
+          STORE_APK=$(find mobile/android/app/build/outputs/apk/store/release -name "*.apk" | head -n 1)
+          if [ -z "$DIRECT_APK" ] || [ -z "$STORE_APK" ]; then
+            echo "ERROR: Expected both direct and store release APKs!"
+            find mobile/android/app/build/outputs/apk -type f || true
             exit 1
           fi
-          OUT_NAME="GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk"
-          cp "$APK_SRC" "$RUNNER_TEMP/$OUT_NAME"
-          ls -lh "$RUNNER_TEMP/$OUT_NAME"
-          # Verify APK signature with apksigner if available
+          VER="${{ steps.meta.outputs.version }}"
+          DIRECT_OUT="$RUNNER_TEMP/GlyphBook-Mobile-${VER}.apk"
+          STORE_OUT="$RUNNER_TEMP/GlyphBook-Mobile-Store-${VER}.apk"
+          cp "$DIRECT_APK" "$DIRECT_OUT"
+          cp "$STORE_APK" "$STORE_OUT"
+          ls -lh "$DIRECT_OUT" "$STORE_OUT"
+
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$RUNNER_TEMP/$OUT_NAME"
+            "$APKSIGNER" verify --print-certs "$DIRECT_OUT"
+            "$APKSIGNER" verify --print-certs "$STORE_OUT"
           fi
 
-      - name: Upload APK Workflow Artifact
+          AAPT2=$(find "$ANDROID_SDK_ROOT/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ]; then
+            echo "=== Store APK permissions ==="
+            "$AAPT2" dump permissions "$STORE_OUT"
+            if "$AAPT2" dump permissions "$STORE_OUT" | grep -q "REQUEST_INSTALL_PACKAGES"; then
+              echo "ERROR: Store APK must NOT contain REQUEST_INSTALL_PACKAGES!"
+              exit 1
+            fi
+            echo "Verified: Store APK has zero REQUEST_INSTALL_PACKAGES permission."
+          fi
+
+      - name: Upload APK Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GlyphBook-Mobile-${{ steps.meta.outputs.version }}-apk
-          path: ${{ runner.temp }}/GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk
+          name: GlyphBook-Mobile-${{ steps.meta.outputs.version }}-apks
+          path: |
+            ${{ runner.temp }}/GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk
+            ${{ runner.temp }}/GlyphBook-Mobile-Store-${{ steps.meta.outputs.version }}.apk
 
-      - name: Attach APK to GitHub Release
+      - name: Attach APKs to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
-          OUT_NAME: GlyphBook-Mobile-${{ steps.meta.outputs.version }}.apk
+          VER: ${{ steps.meta.outputs.version }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$RUNNER_TEMP/$OUT_NAME" --clobber
-            echo "Uploaded $OUT_NAME to GitHub Release $TAG"
+            gh release upload "$TAG" \
+              "$RUNNER_TEMP/GlyphBook-Mobile-${VER}.apk" \
+              "$RUNNER_TEMP/GlyphBook-Mobile-Store-${VER}.apk" \
+              --clobber
+            echo "Uploaded Direct & Store APKs to GitHub Release $TAG"
           else
-            echo "Release $TAG does not exist yet — APK saved as workflow artifact."
+            echo "Release $TAG does not exist yet — APKs saved as workflow artifacts."
           fi

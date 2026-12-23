@@ -127,7 +127,18 @@ public class GlyphUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getDistributionInfo(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("isStoreBuild", BuildConfig.IS_STORE_BUILD);
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void downloadAndInstall(PluginCall call) {
+        if (BuildConfig.IS_STORE_BUILD) {
+            call.reject("Updates for Store installations are managed by your App Store.");
+            return;
+        }
         String downloadUrl = call.getString("url", "");
         String rawName = call.getString("fileName", "Glyph-Mobile-update.apk");
         if (!isAllowedDownloadUrl(downloadUrl)) {

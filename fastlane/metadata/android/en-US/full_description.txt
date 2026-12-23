@@ -1,0 +1,11 @@
+GlyphBook Mobile is a fast, clean, offline-first portable companion for notes, Markdown, to-do lists, structured trackers, vector drawings, and floating sticky notes — with optional real-time Desktop ↔ Mobile Live Sync via QR codes.
+
+Key Features:
+• Notes & Markdown: Create plain text and Markdown notes with instant rendered preview, source toggle, and swipe-to-archive or swipe-to-delete gestures.
+• Multi-Select Management: Long-press to select multiple notes for quick batch archive or delete.
+• Portable To-Do Lists: Fast task checklists with priorities and instant filtering.
+• Structured Trackers: Organize multi-section project trackers with custom fields, status options, due dates, and progress indicators.
+• Vector Draw Sync: View, sketch, and collaborate on vector drawings (.gdraw) with shapes, colors, and live charts synced from GlyphBook Desktop.
+• Floating Sticky Notes: Capture quick thoughts and optionally float sticky notes over other apps.
+• Real-Time Desktop ↔ Mobile Live Sync: Scan a QR code or enter a Share Code to sync notes, Markdown files, drawings, and trackers in real time with GlyphBook Desktop (Linux & Windows).
+• Private & Offline-First: No account, no login, no ads, and no telemetry. All data stays on your device unless you explicitly share a room code.
