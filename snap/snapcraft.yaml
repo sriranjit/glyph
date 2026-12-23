@@ -16,7 +16,7 @@ license: MIT
 website: https://sriranjit.github.io/glyph
 source-code: https://github.com/sriranjit/glyph
 issues: https://github.com/sriranjit/glyph/issues
-icon: build/icon.png
+icon: snap/gui/icon.png
 grade: stable
 confinement: strict
 compression: lzo

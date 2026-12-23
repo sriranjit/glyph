@@ -83,3 +83,11 @@ jobs:
         with:
           snap: ${{ steps.snapcraft.outputs.snap }}
           release: ${{ github.event.inputs.channel || 'stable' }}
+
+      - name: Sync Snap Store Listing Icon & Metadata (Ubuntu App Center)
+        if: steps.snap_auth.outputs.configured == 'true'
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          SNAP_FILE: ${{ steps.snapcraft.outputs.snap }}
+        run: |
+          snapcraft upload-metadata "$SNAP_FILE" --force
