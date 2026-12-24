@@ -232,9 +232,9 @@ public class StickyOverlayService extends Service {
 
         Notification notif = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Glyph Sticky Notes")
+            .setContentTitle("GlyphBook Sticky Notes")
             .setContentText("Floating over apps · Tap bubble to jot notes")
-            .setOngoing(true)
+            .setOngoing(false)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openPi)

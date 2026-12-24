@@ -93,20 +93,75 @@
     span.textContent = msg;
     el.appendChild(span);
     let timer = null;
+    let dismissed = false;
+    const dismiss = (dirX = 0, dirY = 0) => {
+      if (dismissed) return;
+      dismissed = true;
+      if (timer) clearTimeout(timer);
+      if (dirX || dirY) {
+        el.style.transition = 'transform 0.18s ease-out, opacity 0.18s ease-out';
+        el.style.transform = `translate3d(${dirX}px, ${dirY}px, 0)`;
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 180);
+      } else {
+        el.remove();
+      }
+    };
     if (typeof onUndo === 'function') {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'toast-undo-btn';
       btn.textContent = 'Undo';
-      btn.addEventListener('click', () => {
-        if (timer) clearTimeout(timer);
-        el.remove();
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        dismiss();
         onUndo();
       });
       el.appendChild(btn);
     }
+
+    // Swipe left, right, or down to dismiss any in-app mobile notification/toast
+    let sx = 0;
+    let sy = 0;
+    let dx = 0;
+    let dy = 0;
+    let dragging = false;
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      dragging = true;
+      sx = ev.clientX;
+      sy = ev.clientY;
+      dx = 0;
+      dy = 0;
+      el.style.transition = 'none';
+      try { el.setPointerCapture(ev.pointerId); } catch {}
+    });
+    el.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      dx = ev.clientX - sx;
+      dy = Math.max(0, ev.clientY - sy);
+      const dist = Math.max(Math.abs(dx), dy);
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      el.style.opacity = String(Math.max(0.2, 1 - dist / 140));
+    });
+    const finishSwipe = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (Math.abs(dx) >= 48) {
+        dismiss(dx > 0 ? 220 : -220, dy);
+      } else if (dy >= 40) {
+        dismiss(dx, 120);
+      } else {
+        el.style.transition = 'transform 0.16s ease, opacity 0.16s ease';
+        el.style.transform = '';
+        el.style.opacity = '';
+      }
+    };
+    el.addEventListener('pointerup', finishSwipe);
+    el.addEventListener('pointercancel', finishSwipe);
+
     root.appendChild(el);
-    timer = setTimeout(() => el.remove(), typeof onUndo === 'function' ? Math.max(duration, 4200) : duration);
+    timer = setTimeout(() => dismiss(), typeof onUndo === 'function' ? Math.max(duration, 4200) : duration);
   }
 
   function isMarkdownNote(note) {
@@ -619,7 +674,6 @@
   function persist() {
     GM.Storage.save(getSafeStateForStorage());
     pushStickiesToOverlay();
-    syncSharedTrackerWatchers();
   }
 
   function applyTheme() {
@@ -759,79 +813,17 @@
       const mergedStr = JSON.stringify(mergedData);
       const remoteStr = JSON.stringify(GM.Merge.normalizeTrackerData(data, trk.data.title));
       if (mergedStr !== JSON.stringify(beforeObj)) {
-        const changeSummary = (!isInitial && !isOwnSender) ? summarizeMobTrackerChanges(beforeObj, mergedData) : '';
         trk.data = mergedData;
         trk.updatedAt = Date.now();
         persist();
         if (activeTrackerId === trk.id) renderTrackerDetail(trk);
         else if (activeTab === 'tracker' && !activeNoteId && !activePdfView) renderTrackerList();
-        if (changeSummary) {
-          notifyMobPeerTrackerChange(trk, changeSummary);
-        }
       }
       if (!trk.syncReadOnly && mergedStr !== remoteStr) {
         scheduleLivePush('tracker', trk, 250);
       }
     }
   });
-
-  const mobTrackerNotifCooldown = new Map();
-  function summarizeMobTrackerChanges(prevObj, nextObj) {
-    if (!prevObj || !nextObj) return 'Tracker updated';
-    const doneCol = (nextObj.columns || []).find((c) => c.type === 'checkbox');
-    const textCol = (nextObj.columns || []).find((c) => c.type === 'text') || (nextObj.columns || []).find((c) => c.type !== 'checkbox');
-    const colNames = new Map((nextObj.columns || []).map((c) => [c.id, c.name || 'Field']));
-    const mapRows = (obj) => {
-      const m = new Map();
-      for (const s of obj.sections || []) for (const r of s.rows || []) m.set(r.id, r);
-      return m;
-    };
-    const prevRows = mapRows(prevObj);
-    const nextRows = mapRows(nextObj);
-    const changes = [];
-    for (const [id, r] of nextRows.entries()) {
-      const label = String((textCol && r.cells && r.cells[textCol.id]) || '').trim().slice(0, 36) || 'an item';
-      if (!prevRows.has(id)) { changes.push(`Added "${label}"`); continue; }
-      const old = prevRows.get(id);
-      if (doneCol && Boolean(old.cells?.[doneCol.id]) !== Boolean(r.cells?.[doneCol.id])) {
-        changes.push(`${r.cells[doneCol.id] ? 'Completed' : 'Reopened'} "${label}"`);
-      } else {
-        for (const [cid, val] of Object.entries(r.cells || {})) {
-          if (cid === (doneCol && doneCol.id)) continue;
-          if (String(old.cells?.[cid] ?? '') !== String(val ?? '')) {
-            changes.push(`Updated ${colNames.get(cid) || 'field'} on "${label}"`);
-            break;
-          }
-        }
-      }
-    }
-    let removed = 0;
-    for (const id of prevRows.keys()) if (!nextRows.has(id)) removed++;
-    if (removed > 0) changes.push(`Removed ${removed} item${removed === 1 ? '' : 's'}`);
-    if (!changes.length && prevObj.title !== nextObj.title) changes.push(`Renamed to "${nextObj.title}"`);
-    return !changes.length ? 'Updated tracker' : changes.length === 1 ? changes[0] : `${changes[0]} (+${changes.length - 1} more)`;
-  }
-
-  function notifyMobPeerTrackerChange(trk, summary) {
-    const now = Date.now();
-    const last = mobTrackerNotifCooldown.get(trk.id) || 0;
-    if (now - last < 2200) return;
-    mobTrackerNotifCooldown.set(trk.id, now);
-    const title = (trk.data && trk.data.title) || 'Shared Tracker';
-    toast(`🔔 ${title}: ${summary}`, 'info', 4600);
-    const sys = getSystemPlugin();
-    if (sys && typeof sys.showInstantNotification === 'function') {
-      sys.showInstantNotification({ id: `trk_${trk.id}_${Math.floor(now / 3000)}`, title: `Shared Tracker · ${title}`, body: summary }).catch(() => {});
-    }
-  }
-
-  function syncSharedTrackerWatchers() {
-    if (!syncClient || typeof syncClient.watchTrackers !== 'function') return;
-    const entries = (state.trackers || [])
-      .filter((t) => !t.archived && t.syncShareCode)
-      .map((t) => ({ itemId: t.id, shareCode: t.syncOwnerShareCode || t.syncShareCode }));
-    syncClient.watchTrackers(entries);
-  }
 
   function scheduleLivePush(kind, item, delayMs = 450) {
     if (!item || !item.syncShareCode || item.syncReadOnly) return;
@@ -3117,7 +3109,7 @@
       }
       if (typeof sys.scheduleNotification === 'function') {
         await sys.scheduleNotification({
-          id: scheduleAlarmNumericId(ev.id),
+          id: String(ev.id),
           title: ev.title || 'GlyphBook Reminder',
           body: ev.notes || `Scheduled for ${ev.date} ${ev.time || ''}`,
           triggerAtMs
@@ -3129,12 +3121,13 @@
   function cancelNativeReminder(evId) {
     const sys = getSystemPlugin();
     if (sys && typeof sys.cancelNotification === 'function') {
-      sys.cancelNotification({ id: scheduleAlarmNumericId(evId) }).catch(() => {});
+      sys.cancelNotification({ id: String(evId) }).catch(() => {});
     }
   }
 
   function checkDueMobileSchedules() {
     const now = Date.now();
+    const hasNativeAlarm = Boolean(getSystemPlugin() && typeof getSystemPlugin().scheduleNotification === 'function');
     let changed = false;
     for (const ev of state.schedules || []) {
       if (!ev || ev.done || ev.notified || firedScheduleIds.has(ev.id)) continue;
@@ -3143,8 +3136,11 @@
         firedScheduleIds.add(ev.id);
         ev.notified = true;
         changed = true;
-        toast(`🔔 Reminder: ${ev.title}`, 'info', 6000);
-        if (typeof global.Notification === 'function' && global.Notification.permission === 'granted') {
+        if (!document.hidden) {
+          toast(`🔔 Reminder: ${ev.title}`, 'info', 6000);
+        }
+        // Only use Web Notification fallback outside native Android (native AlarmManager already posts 1 OS notification!)
+        if (!hasNativeAlarm && typeof global.Notification === 'function' && global.Notification.permission === 'granted') {
           try { new global.Notification(`GlyphBook: ${ev.title}`, { body: ev.notes || 'Scheduled reminder' }); } catch {}
         }
       }
@@ -3204,21 +3200,32 @@
           const time = body.querySelector('#msch-time').value || '09:00';
           const notes = (body.querySelector('#msch-notes').value || '').trim();
           if (!title) return;
-          const ev = {
-            id: GM.Storage.genId('sch'),
-            title,
-            date,
-            time,
-            notes,
-            done: false,
-            notified: false,
-            sourceTodoId: opts.sourceTodoId || null,
-            createdAt: Date.now()
-          };
-          state.schedules.unshift(ev);
+          // Prevent duplicate schedule notifications for identical active title + date + time
+          const existing = (state.schedules || []).find(
+            (s) => s && !s.done && s.title.trim().toLowerCase() === title.toLowerCase() && s.date === date && (s.time || '09:00') === time
+          );
+          let ev = existing;
+          if (ev) {
+            ev.notes = notes || ev.notes;
+            ev.notified = false;
+            firedScheduleIds.delete(ev.id);
+          } else {
+            ev = {
+              id: GM.Storage.genId('sch'),
+              title,
+              date,
+              time,
+              notes,
+              done: false,
+              notified: false,
+              sourceTodoId: opts.sourceTodoId || null,
+              createdAt: Date.now()
+            };
+            state.schedules.unshift(ev);
+          }
           persist();
           await scheduleNativeReminder(ev);
-          toast(`Scheduled for ${date} at ${time}`, 'success');
+          toast(`${existing ? 'Updated' : 'Scheduled'} for ${date} at ${time}`, 'success');
           if (activeTab === 'todo' && !activeNoteId && !activeTrackerId && !activePdfView) renderTodoTab();
           openScheduleSheet({});
         });
@@ -4026,7 +4033,6 @@
       } catch {}
     }
     refreshOverlayStatus(true);
-    syncSharedTrackerWatchers();
     checkDueMobileSchedules();
     checkPendingQuickCaptureFromNative();
     setInterval(checkDueMobileSchedules, 15000);

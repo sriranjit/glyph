@@ -3,6 +3,7 @@ package com.sriranjit.glyphbook;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlarmManager;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -71,10 +72,18 @@ public class GlyphSystemPlugin extends Plugin {
         call.resolve(new JSObject().put("granted", true));
     }
 
+    private static int resolveNotifId(PluginCall call) {
+        Object raw = call.getData() != null ? call.getData().opt("id") : null;
+        if (raw == null) return 0;
+        String s = String.valueOf(raw).trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return 0;
+        int h = s.hashCode() & 0x7fffffff;
+        return h == 0 ? 1001 : h;
+    }
+
     @PluginMethod
     public void scheduleNotification(PluginCall call) {
         Context ctx = getContext();
-        String idStr = call.getString("id", "");
         String title = call.getString("title", "GlyphBook Reminder");
         String body = call.getString("body", "");
         Long triggerAt = call.getLong("triggerAtMs");
@@ -82,20 +91,24 @@ public class GlyphSystemPlugin extends Plugin {
             call.resolve(new JSObject().put("ok", false));
             return;
         }
-        int notifId = idStr.isEmpty() ? (int) (System.currentTimeMillis() & 0x7fffffff) : (idStr.hashCode() & 0x7fffffff);
+        int notifId = resolveNotifId(call);
+        if (notifId == 0) notifId = (int) (System.currentTimeMillis() & 0x7fffffff);
         try {
             AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
             if (am == null) {
                 call.resolve(new JSObject().put("ok", false));
                 return;
             }
+            long fireAt = Math.max(System.currentTimeMillis() + 1500L, triggerAt);
             Intent intent = new Intent(ctx, GlyphAlarmReceiver.class);
             intent.putExtra("notifId", notifId);
             intent.putExtra("title", title);
             intent.putExtra("body", body);
+            intent.putExtra("triggerAtMs", fireAt);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
             PendingIntent pi = PendingIntent.getBroadcast(ctx, notifId, intent, flags);
-            long fireAt = Math.max(System.currentTimeMillis() + 1500L, triggerAt);
+            // Cancel any previous alarm for this exact event ID before scheduling to guarantee zero duplicates
+            am.cancel(pi);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, pi);
             } else {
@@ -157,18 +170,19 @@ public class GlyphSystemPlugin extends Plugin {
     @PluginMethod
     public void cancelNotification(PluginCall call) {
         Context ctx = getContext();
-        String idStr = call.getString("id", "");
-        if (ctx == null || idStr.isEmpty()) {
+        int notifId = resolveNotifId(call);
+        if (ctx == null || notifId == 0) {
             call.resolve(new JSObject().put("ok", false));
             return;
         }
-        int notifId = idStr.hashCode() & 0x7fffffff;
         try {
             AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
             Intent intent = new Intent(ctx, GlyphAlarmReceiver.class);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
             PendingIntent pi = PendingIntent.getBroadcast(ctx, notifId, intent, flags);
             if (am != null) am.cancel(pi);
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(notifId);
             call.resolve(new JSObject().put("ok", true));
         } catch (Exception e) {
             call.resolve(new JSObject().put("ok", false));

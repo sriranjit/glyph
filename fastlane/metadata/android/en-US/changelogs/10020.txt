@@ -1,0 +1,5 @@
+GlyphBook v1.3.4 (Android):
+• Swipe-to-dismiss for all in-app & Android notifications (including Floating Sticky Notes & Reminders)
+• Fixed duplicate Schedule reminder alarms & guaranteed clean cancellation on delete/complete
+• Removed noisy Shared Tracker notifications on Mobile while keeping live sync smooth
+• Fixed PDF Viewer & Draw Exit Full Screen pill placement (zero overlap with toolbar icons)

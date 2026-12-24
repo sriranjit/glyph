@@ -6,20 +6,37 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
 
 public class GlyphAlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "glyphbook_reminders";
+    private static final String PREFS_FIRED = "glyphbook_fired_alarms";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
         int notifId = intent.getIntExtra("notifId", (int) (System.currentTimeMillis() & 0x7fffffff));
+        long triggerAtMs = intent.getLongExtra("triggerAtMs", 0L);
         if (title == null || title.trim().isEmpty()) title = "GlyphBook Reminder";
         if (body == null) body = "";
+
+        // Strictly prevent duplicate OS notifications for the same scheduled alarm occurrence
+        if (triggerAtMs > 0L) {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_FIRED, Context.MODE_PRIVATE);
+            String dedupeKey = notifId + ":" + triggerAtMs;
+            if (prefs.getBoolean(dedupeKey, false)) {
+                return;
+            }
+            SharedPreferences.Editor ed = prefs.edit();
+            if (prefs.getAll().size() > 120) {
+                ed.clear();
+            }
+            ed.putBoolean(dedupeKey, true).apply();
+        }
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
@@ -45,6 +62,7 @@ public class GlyphAlarmReceiver extends BroadcastReceiver {
             .setContentText(body.isEmpty() ? "Scheduled in GlyphBook" : body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body.isEmpty() ? "Scheduled in GlyphBook" : body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(false)
             .setAutoCancel(true)
             .setContentIntent(pi);
 
