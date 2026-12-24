@@ -1,4 +1,4 @@
-package com.sriranjit.glyph;
+package com.sriranjit.glyphbook;
 
 import android.app.NotificationChannel;
 import android.app.NotificationManager;

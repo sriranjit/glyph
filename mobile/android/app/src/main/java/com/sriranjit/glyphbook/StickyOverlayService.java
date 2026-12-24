@@ -1,4 +1,4 @@
-package com.sriranjit.glyph;
+package com.sriranjit.glyphbook;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -54,9 +54,9 @@ import java.util.List;
  */
 public class StickyOverlayService extends Service {
 
-    public static final String ACTION_START = "com.sriranjit.glyph.OVERLAY_START";
-    public static final String ACTION_STOP = "com.sriranjit.glyph.OVERLAY_STOP";
-    public static final String ACTION_SYNC = "com.sriranjit.glyph.OVERLAY_SYNC";
+    public static final String ACTION_START = "com.sriranjit.glyphbook.OVERLAY_START";
+    public static final String ACTION_STOP = "com.sriranjit.glyphbook.OVERLAY_STOP";
+    public static final String ACTION_SYNC = "com.sriranjit.glyphbook.OVERLAY_SYNC";
 
     private static final String PREFS_NAME = "glyph_sticky_overlay_prefs";
     private static final String KEY_STICKIES = "stickies_json";

@@ -7,7 +7,7 @@
 (function (global) {
   const GM = (global.GlyphMobile = global.GlyphMobile || {});
 
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.3.1';
   const APP_PATCH = 0;
   const REPO_OWNER = 'sriranjit';
   const REPO_NAME = 'glyph';

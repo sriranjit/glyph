@@ -1,0 +1,4 @@
+GlyphBook v1.3.1 (Android):
+• Google Play ready Android App Bundle (.aab) targeting Android 15 (API 35)
+• Official package ID com.sriranjit.glyphbook matching GlyphBook Desktop
+• Includes Offline PDF Viewer, Draw Studio Pro, Encrypted Live Sync, Bookmarks Vault, Schedule Alarms, Peer Notifications, Clipboard Ring & Quick Capture Tile

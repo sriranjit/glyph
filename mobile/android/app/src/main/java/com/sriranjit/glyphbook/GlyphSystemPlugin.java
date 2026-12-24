@@ -1,4 +1,4 @@
-package com.sriranjit.glyph;
+package com.sriranjit.glyphbook;
 
 import android.Manifest;
 import android.app.Activity;

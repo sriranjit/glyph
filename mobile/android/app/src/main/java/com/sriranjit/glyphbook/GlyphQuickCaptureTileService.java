@@ -1,4 +1,4 @@
-package com.sriranjit.glyph;
+package com.sriranjit.glyphbook;
 
 import android.app.PendingIntent;
 import android.content.Intent;
