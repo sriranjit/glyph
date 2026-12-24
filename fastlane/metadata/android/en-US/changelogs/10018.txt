@@ -1,0 +1,4 @@
+GlyphBook v1.3.2 (Android):
+• Updated minSdkVersion to 24 (Android 7.0+) for Google Play Automatic Protection
+• Targets Android 15 (API 35) under com.sriranjit.glyphbook
+• Includes Offline PDF Viewer, Draw Studio Pro, Encrypted Live Sync, Bookmarks Vault, Schedule Alarms, Peer Notifications, Clipboard Ring & Quick Capture Tile
