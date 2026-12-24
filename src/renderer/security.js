@@ -184,7 +184,7 @@
             <div class="sec-status-box">
               <div class="sec-status-line"><strong>Disk Encryption:</strong> AES-256-GCM + scrypt ciphertext — unreadable in any other editor or terminal.</div>
               <div class="sec-status-line"><strong>Auto-Lock Expiry:</strong> <span id="sec-cur-exp-lbl">${esc(formatExpiryLabel(currentAutoLockMinutes))}</span></div>
-              <div class="sec-status-line"><strong>Live Sync:</strong> Disabled automatically for protected files.</div>
+              <div class="sec-status-line"><strong>Live Sync:</strong> Supported — syncs encrypted ciphertext only (password required to view).</div>
               ${currentHint ? `<div class="sec-status-line"><strong>Hint:</strong> ${esc(currentHint)}</div>` : ''}
             </div>
 
@@ -399,7 +399,7 @@
 
           <div class="sec-info-note">
             <strong>Zero plaintext outside Glyph:</strong> Saved as AES-256-GCM + scrypt ciphertext — unreadable in other editors or terminal.
-            ${isLiveSynced ? '<br><strong>Note:</strong> Live Sync is active on this tab and will be stopped automatically.' : '<br><strong>Note:</strong> Live Sync is disabled for encrypted files.'}
+            ${isLiveSynced ? '<br><strong>Note:</strong> Live Sync stays active — only encrypted ciphertext is synced (password required on every device).' : '<br><strong>Note:</strong> Live Sync is supported — only encrypted ciphertext is uploaded; receivers need the password to unlock.'}
           </div>
 
           <div class="sec-err hide" id="sec-err"></div>

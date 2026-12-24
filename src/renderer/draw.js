@@ -32,6 +32,30 @@
 
   const CHART_DEFAULT_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#ef4444', '#14b8a6'];
 
+  const DIC = {
+    select: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5l10 6.5-4.8 1.2-2.2 4.8L5 3.5z"/></svg>',
+    pan: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v7M7.5 4.5v5.5M12.5 4.5v5.5M15 7v5.5a4.5 4.5 0 0 1-9 0V8.5"/></svg>',
+    pen: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13.8 3.6a1.8 1.8 0 0 1 2.6 2.6L7.2 15.4 3.5 16.5l1.1-3.7 9.2-9.2z"/></svg>',
+    pencil: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 3.2l2.6 2.6L6.8 15.8 3.2 16.8l1-3.6L14.2 3.2z"/><path d="M12.2 5.2l2.6 2.6M4.2 13.2l2.6 2.6"/></svg>',
+    brush: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.8 3.5a2 2 0 0 1 0 2.8l-6.4 6.4-2.8-2.8 6.4-6.4a2 2 0 0 1 2.8 0z"/><path d="M6.6 10.5c-1.8.6-2.5 2.4-2.8 4.7 2.3-.3 4.1-1 4.7-2.8"/></svg>',
+    highlighter: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3.5l4 4-7.5 7.5-4.5.8.8-4.5L12.5 3.5z"/><path d="M3.5 17h13"/></svg>',
+    eraser: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5l4.5 4.5-6.8 6.8H5.5L3.2 13.5 12 4.5z"/><path d="M8.5 8l4.5 4.5M9.5 15.8h7"/></svg>',
+    text: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 5h11M10 5v10.5M7.5 15.5h5"/></svg>',
+    rect: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="5" width="13" height="10" rx="2"/></svg>',
+    ellipse: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="10" cy="10" rx="6.8" ry="5"/></svg>',
+    diamond: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><polygon points="10,3.5 16.8,10 10,16.5 3.2,10"/></svg>',
+    triangle: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><polygon points="10,4 16.5,15.5 3.5,15.5"/></svg>',
+    line: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="15.5" x2="16" y2="4.5"/></svg>',
+    arrow: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="15.5" x2="15.5" y2="4.5"/><polyline points="9.5 4.5 15.5 4.5 15.5 10.5"/></svg>',
+    chart: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5h13"/><rect x="4.5" y="10" width="2.8" height="6.5" rx="0.8"/><rect x="8.6" y="5.5" width="2.8" height="11" rx="0.8"/><rect x="12.7" y="8" width="2.8" height="8.5" rx="0.8"/></svg>',
+    dup: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="9.5" height="9.5" rx="1.8"/><path d="M13 7V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v6.5A1.5 1.5 0 0 0 5 13h2"/></svg>',
+    trash: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 5.5 16.5 5.5"/><path d="M15 5.5l-.8 10.5a1.5 1.5 0 0 1-1.5 1.4H7.3a1.5 1.5 0 0 1-1.5-1.4L5 5.5"/><path d="M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/></svg>',
+    clear: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5h13"/><path d="M12.5 4.5l3 3-6.5 6.5H6l-.5-3L12.5 4.5z"/></svg>',
+    download: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v9M6.5 9.5L10 13l3.5-3.5M4 16h12"/></svg>',
+    fullscreen: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5V4.5a1 1 0 0 1 1-1h3M12.5 3.5h3a1 1 0 0 1 1 1v3M16.5 12.5v3a1 1 0 0 1-1 1h-3M7.5 16.5h-3a1 1 0 0 1-1-1v-3"/></svg>',
+    fullscreenExit: '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 3.5v3a1 1 0 0 1-1 1h-3M16.5 7.5h-3a1 1 0 0 1-1-1v-3M12.5 16.5v-3a1 1 0 0 1 1-1h3M3.5 12.5h3a1 1 0 0 1 1 1v3"/></svg>'
+  };
+
   function esc(s) {
     return String(s ?? '')
       .replace(/&/g, '&amp;')
@@ -151,6 +175,110 @@
     const last = points[points.length - 1];
     d += ` L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
     return d;
+  }
+
+  /** Pure-vector calligraphic variable-width brush ribbon polygon (tapers with velocity) */
+  function buildBrushRibbonD(points, baseWidth) {
+    if (!Array.isArray(points) || points.length < 2) return '';
+    const left = [];
+    const right = [];
+    let prevR = baseWidth * 0.7;
+    for (let i = 0; i < points.length; i++) {
+      const prev = points[Math.max(0, i - 1)];
+      const cur = points[i];
+      const next = points[Math.min(points.length - 1, i + 1)];
+      const dx = next[0] - prev[0];
+      const dy = next[1] - prev[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const segDist = i > 0 ? Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) : 4;
+      const speedFactor = Math.max(0.42, Math.min(1.45, 1.38 - segDist / 28));
+      const endTaper = (i === 0 || i === points.length - 1) ? 0.55 : 1;
+      const targetR = Math.max(0.9, baseWidth * 0.85 * speedFactor * endTaper);
+      const r = prevR * 0.55 + targetR * 0.45;
+      prevR = r;
+      left.push([cur[0] + nx * r, cur[1] + ny * r]);
+      right.push([cur[0] - nx * r, cur[1] - ny * r]);
+    }
+    let d = `M ${left[0][0].toFixed(1)} ${left[0][1].toFixed(1)}`;
+    for (let i = 1; i < left.length; i++) d += ` L ${left[i][0].toFixed(1)} ${left[i][1].toFixed(1)}`;
+    for (let i = right.length - 1; i >= 0; i--) d += ` L ${right[i][0].toFixed(1)} ${right[i][1].toFixed(1)}`;
+    return d + ' Z';
+  }
+
+  function dashAttrFor(dash, sw) {
+    if (dash === 'dashed') return ` stroke-dasharray="${Math.max(6, sw * 3.2).toFixed(1)} ${Math.max(4, sw * 2.1).toFixed(1)}"`;
+    if (dash === 'dotted') return ` stroke-dasharray="${Math.max(1.2, sw * 0.7).toFixed(1)} ${Math.max(4, sw * 2.2).toFixed(1)}"`;
+    return '';
+  }
+
+  function pointToSegDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 0.001) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function eraseAtPointInScene(sc, px, py, radius) {
+    const next = [];
+    let changed = false;
+    const now = Date.now();
+    for (const el of sc.elements) {
+      if (el.type === 'path' && Array.isArray(el.points) && el.points.length) {
+        const hitR = radius + (Number(el.sw) || 2.5) * 0.6;
+        // Split path into surviving contiguous sub-strokes outside eraser circle
+        let anyHit = false;
+        const chunks = [];
+        let curChunk = [];
+        for (let i = 0; i < el.points.length; i++) {
+          const [ptx, pty] = el.points[i];
+          const prev = i > 0 ? el.points[i - 1] : null;
+          const hit = Math.hypot(ptx - px, pty - py) <= hitR ||
+            (prev && pointToSegDist(px, py, prev[0], prev[1], ptx, pty) <= hitR);
+          if (hit) {
+            anyHit = true;
+            if (curChunk.length >= 2) chunks.push(curChunk);
+            curChunk = [];
+          } else {
+            curChunk.push([ptx, pty]);
+          }
+        }
+        if (curChunk.length >= 2) chunks.push(curChunk);
+        if (!anyHit) {
+          next.push(el);
+        } else {
+          changed = true;
+          if (!chunks.length) {
+            sc.deletedIds[el.id] = now;
+          } else {
+            // Keep first chunk on original id, create clean split ids for any remaining fragments
+            next.push({ ...el, points: chunks[0], updatedAt: now });
+            for (let ci = 1; ci < chunks.length; ci++) {
+              next.push({ ...el, id: genElId(), points: chunks[ci], updatedAt: now });
+            }
+          }
+        }
+      } else {
+        const b = getElementBounds(el);
+        const pad = Math.max(4, radius);
+        const inside = px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad;
+        let hit = inside;
+        if (inside && (el.type === 'line' || el.type === 'arrow')) {
+          hit = pointToSegDist(px, py, el.x, el.y, el.x + el.w, el.y + el.h) <= radius + (Number(el.sw) || 3);
+        }
+        if (hit) {
+          changed = true;
+          sc.deletedIds[el.id] = now;
+        } else {
+          next.push(el);
+        }
+      }
+    }
+    if (changed) sc.elements = next;
+    return changed;
   }
 
   function renderChartSvg(el, isDark) {
@@ -308,6 +436,9 @@
     const stroke = el.stroke || '#3b82f6';
     const fill = el.fill || 'transparent';
     const sw = Number(el.sw) || 2.5;
+    const opacity = el.opacity !== undefined ? Math.max(0.1, Math.min(1, Number(el.opacity))) : 1;
+    const opAttr = opacity < 0.99 ? ` opacity="${opacity.toFixed(2)}"` : '';
+    const dashAttr = dashAttrFor(el.dash, sw);
     const x = Number(el.x) || 0;
     const y = Number(el.y) || 0;
     const w = Number(el.w) || 0;
@@ -319,25 +450,42 @@
 
     switch (el.type) {
       case 'path': {
-        const d = buildSmoothPathD(el.points || []);
-        return `<g data-el-id="${esc(el.id)}"><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+        const pts = el.points || [];
+        const style = el.toolStyle || 'pen';
+        if (style === 'brush' && pts.length >= 2 && !el.dash) {
+          const ribbonD = buildBrushRibbonD(pts, sw);
+          const brushOp = el.opacity !== undefined ? opacity : 0.92;
+          return `<g data-el-id="${esc(el.id)}" opacity="${brushOp.toFixed(2)}"><path d="${ribbonD}" fill="${esc(stroke)}" stroke="none"/></g>`;
+        }
+        const d = buildSmoothPathD(pts);
+        if (style === 'highlighter') {
+          const hiOp = el.opacity !== undefined ? opacity : 0.36;
+          const hiW = Math.max(12, sw * 3.4);
+          return `<g data-el-id="${esc(el.id)}" opacity="${hiOp.toFixed(2)}"><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${hiW.toFixed(1)}" stroke-linecap="square" stroke-linejoin="round"${dashAttr}/></g>`;
+        }
+        if (style === 'pencil') {
+          const pOp = el.opacity !== undefined ? opacity : 0.78;
+          const pW = Math.max(1.1, sw * 0.72);
+          return `<g data-el-id="${esc(el.id)}" opacity="${pOp.toFixed(2)}"><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${pW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${el.dash ? (el.dash === 'dotted' ? '1.5 4' : '6 4') : '1.4 0.7'}"/><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${(pW * 0.55).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" transform="translate(0.6,0.5)"/></g>`;
+        }
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}/></g>`;
       }
       case 'rect':
-        return `<g data-el-id="${esc(el.id)}"><rect x="${rx}" y="${ry}" width="${Math.max(2, rw)}" height="${Math.max(2, rh)}" rx="8" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><rect x="${rx}" y="${ry}" width="${Math.max(2, rw)}" height="${Math.max(2, rh)}" rx="8" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dashAttr}/></g>`;
       case 'ellipse':
-        return `<g data-el-id="${esc(el.id)}"><ellipse cx="${rx + rw / 2}" cy="${ry + rh / 2}" rx="${Math.max(2, rw / 2)}" ry="${Math.max(2, rh / 2)}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><ellipse cx="${rx + rw / 2}" cy="${ry + rh / 2}" rx="${Math.max(2, rw / 2)}" ry="${Math.max(2, rh / 2)}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dashAttr}/></g>`;
       case 'diamond': {
         const cx = rx + rw / 2;
         const cy = ry + rh / 2;
         const pts = `${cx},${ry} ${rx + rw},${cy} ${cx},${ry + rh} ${rx},${cy}`;
-        return `<g data-el-id="${esc(el.id)}"><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"${dashAttr}/></g>`;
       }
       case 'triangle': {
         const pts = `${rx + rw / 2},${ry} ${rx + rw},${ry + rh} ${rx},${ry + rh}`;
-        return `<g data-el-id="${esc(el.id)}"><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"${dashAttr}/></g>`;
       }
       case 'line':
-        return `<g data-el-id="${esc(el.id)}"><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"${dashAttr}/></g>`;
       case 'arrow': {
         const x2 = x + w;
         const y2 = y + h;
@@ -347,7 +495,7 @@
         const a1y = y2 - head * Math.sin(ang - Math.PI / 6);
         const a2x = x2 - head * Math.cos(ang + Math.PI / 6);
         const a2y = y2 - head * Math.sin(ang + Math.PI / 6);
-        return `<g data-el-id="${esc(el.id)}"><line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"/><polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"${dashAttr}/><polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
       }
       case 'text': {
         const fs = Math.max(11, Math.min(72, Number(el.fontSize) || 18));
@@ -533,16 +681,24 @@
   /* ---------- Reusable Studio Instance Factory (Powers BOTH Dedicated Tab & Rich Text Modal!) ---------- */
   function createStudioInstance(container, { isEmbedded = false, onSceneChange, onOpenShare, onToast } = {}) {
     let scene = createDefaultScene();
-    let tool = 'pen'; // select | pen | text | rect | ellipse | diamond | triangle | line | arrow
+    let tool = 'pen'; // select | pan | pen | pencil | brush | highlighter | eraser | text | rect | ellipse | diamond | triangle | line | arrow
     let strokeColor = '#3b82f6';
     let fillColor = 'transparent';
-    let strokeWidth = 2.5;
+    let strokeWidth = 3;
+    let strokeDash = 'solid'; // solid | dashed | dotted
+    let strokeOpacity = 1;
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
+    let isPadFullScreen = false;
+    let eraserCursor = null; // { x, y }
+    let spacePanning = false;
     let fontSize = 18;
     let selectedId = null;
     let isReadOnly = false;
     let undoStack = [];
     let redoStack = [];
-    let activeDrag = null; // { mode: 'draw'|'move'|'resize', el, startX, startY, origX, origY, origW, origH, origPoints }
+    let activeDrag = null; // { mode: 'draw'|'move'|'resize'|'erase'|'pan', ... }
 
     const isDarkTheme = () => document.documentElement.dataset.theme === 'dark';
 
@@ -692,55 +848,97 @@
       });
     }
 
+    function setPadFullScreen(enabled, skipNative = false) {
+      if (isEmbedded) return;
+      isPadFullScreen = Boolean(enabled);
+      document.body.classList.toggle('draw-pad-fullscreen', isPadFullScreen);
+      const fsBtn = container.querySelector('#draw-btn-fs');
+      if (fsBtn) {
+        fsBtn.classList.toggle('active', isPadFullScreen);
+        fsBtn.innerHTML = isPadFullScreen ? DIC.fullscreenExit : DIC.fullscreen;
+        fsBtn.title = isPadFullScreen ? 'Exit Full Screen Pad (Esc)' : 'Full Screen Draw Pad';
+      }
+      if (!skipNative) {
+        if (global.api && typeof global.api.setFullScreen === 'function') {
+          global.api.setFullScreen(isPadFullScreen).catch(() => {});
+        } else if (isPadFullScreen && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else if (!isPadFullScreen && document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+    }
+
     function buildShell() {
       container.innerHTML = `
         <div class="draw-toolbar">
           <div class="draw-tb-grp" role="group" aria-label="Draw Tools">
-            <button type="button" class="draw-tool-btn" data-tool="select" title="Select, Move & Resize (V)">Select</button>
-            <button type="button" class="draw-tool-btn active" data-tool="pen" title="Freehand Draw (P)">Draw</button>
-            <button type="button" class="draw-tool-btn" data-tool="text" title="Type Text (T)">Type</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="select" title="Select, Move &amp; Resize (V)" aria-label="Select">${DIC.select}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="pan" title="Pan Canvas (H or hold Space + Left Drag)" aria-label="Pan">${DIC.pan}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn active" data-tool="pen" title="Pen — Smooth Solid Ink (P)" aria-label="Pen">${DIC.pen}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="pencil" title="Pencil — Fine Graphite Sketch" aria-label="Pencil">${DIC.pencil}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="brush" title="Brush — Calligraphic Variable Width (B)" aria-label="Brush">${DIC.brush}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="highlighter" title="Highlighter Marker" aria-label="Highlighter">${DIC.highlighter}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="eraser" title="Eraser (E) — Drag over strokes or shapes" aria-label="Eraser">${DIC.eraser}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="text" title="Type Text (T)" aria-label="Text">${DIC.text}</button>
           </div>
           <span class="draw-sep"></span>
           <div class="draw-tb-grp" role="group" aria-label="Shapes">
-            <button type="button" class="draw-tool-btn" data-tool="rect" title="Rectangle">▭ Rect</button>
-            <button type="button" class="draw-tool-btn" data-tool="ellipse" title="Circle / Ellipse">◯ Oval</button>
-            <button type="button" class="draw-tool-btn" data-tool="diamond" title="Diamond">◇</button>
-            <button type="button" class="draw-tool-btn" data-tool="triangle" title="Triangle">△</button>
-            <button type="button" class="draw-tool-btn" data-tool="line" title="Straight Line">╱ Line</button>
-            <button type="button" class="draw-tool-btn" data-tool="arrow" title="Arrow">➔ Arrow</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="rect" title="Rectangle" aria-label="Rectangle">${DIC.rect}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="ellipse" title="Circle / Ellipse" aria-label="Ellipse">${DIC.ellipse}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="diamond" title="Diamond" aria-label="Diamond">${DIC.diamond}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="triangle" title="Triangle" aria-label="Triangle">${DIC.triangle}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="line" title="Straight Line" aria-label="Line">${DIC.line}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" data-tool="arrow" title="Arrow" aria-label="Arrow">${DIC.arrow}</button>
           </div>
           <span class="draw-sep"></span>
           <div class="draw-tb-grp" role="group" aria-label="Charts and Graphs">
-            <button type="button" class="draw-tool-btn chart-btn" id="draw-btn-charts" title="Insert Bar Chart, Line Graph, Area, or Pie Chart">${(Glyph.Icons && Glyph.Icons.chartBar) || ''}<span>Charts &amp; Graphs ▾</span></button>
+            <button type="button" class="draw-tool-btn draw-icon-btn chart-btn" id="draw-btn-charts" title="Insert Bar, Line, Area, or Pie Chart" aria-label="Charts">${DIC.chart}</button>
             <button type="button" class="draw-tool-btn hide" id="draw-btn-edit-chart" title="Edit Selected Chart Data">Edit Data…</button>
           </div>
           <span class="draw-sep"></span>
           <div class="draw-tb-grp">
             <label class="draw-color-lbl" title="Stroke / Text Color">
-              <span>Color</span>
               <input type="color" id="draw-stroke-pick" value="${strokeColor}">
             </label>
             <div class="draw-mini-swatches" id="draw-stroke-swatches">
               ${STROKE_SWATCHES.slice(0, 6).map((c) => `<button type="button" class="draw-sw" data-sw-stroke="${c}" style="background:${c}" title="${c}"></button>`).join('')}
             </div>
             <label class="draw-color-lbl" title="Shape Fill Color">
-              <span>Fill</span>
               <button type="button" class="draw-fill-none active" id="draw-fill-none" title="Transparent Fill">∅</button>
               <input type="color" id="draw-fill-pick" value="#3b82f6">
             </label>
-            <select id="draw-sw-select" class="draw-select" title="Stroke Width">
-              <option value="1.5">Thin</option>
-              <option value="2.5" selected>Medium</option>
-              <option value="4">Bold</option>
-              <option value="6.5">Heavy</option>
+            <select id="draw-sw-select" class="draw-select" title="Stroke / Eraser Size">
+              <option value="1.5">1.5px</option>
+              <option value="3" selected>3px</option>
+              <option value="5">5px</option>
+              <option value="8">8px</option>
+              <option value="14">14px</option>
+              <option value="22">22px</option>
             </select>
+            <select id="draw-dash-select" class="draw-select" title="Stroke Style">
+              <option value="solid" selected>Solid</option>
+              <option value="dashed">Dashed</option>
+              <option value="dotted">Dotted</option>
+            </select>
+            <label class="draw-color-lbl" title="Opacity">
+              <span id="draw-op-lbl">100%</span>
+              <input type="range" id="draw-op-range" min="15" max="100" value="100" style="width:52px;accent-color:var(--accent)">
+            </label>
+          </div>
+          <span class="draw-sep"></span>
+          <div class="draw-tb-grp" role="group" aria-label="Zoom">
+            <button type="button" class="draw-tool-btn" id="draw-zoom-out" title="Zoom Out (Ctrl+Wheel)">−</button>
+            <button type="button" class="draw-tool-btn" id="draw-zoom-reset" title="Reset Zoom &amp; Center View">100%</button>
+            <button type="button" class="draw-tool-btn" id="draw-zoom-in" title="Zoom In (Ctrl+Wheel)">+</button>
           </div>
           <div class="draw-spacer"></div>
           <div class="draw-tb-grp">
-            <button type="button" class="draw-tool-btn hide" id="draw-btn-dup" title="Duplicate Selected">Dup</button>
-            <button type="button" class="draw-tool-btn danger hide" id="draw-btn-del" title="Delete Selected (Del)">Delete</button>
-            <button type="button" class="draw-tool-btn" id="draw-btn-clear" title="Clear Canvas">Clear</button>
-            ${!isEmbedded ? '<button type="button" class="draw-tool-btn" id="draw-btn-export" title="Export SVG">SVG</button>' : ''}
+            <button type="button" class="draw-tool-btn draw-icon-btn hide" id="draw-btn-dup" title="Duplicate Selected" aria-label="Duplicate">${DIC.dup}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn danger hide" id="draw-btn-del" title="Delete Selected (Del)" aria-label="Delete">${DIC.trash}</button>
+            <button type="button" class="draw-tool-btn draw-icon-btn" id="draw-btn-clear" title="Clear Canvas" aria-label="Clear Canvas">${DIC.clear}</button>
+            ${!isEmbedded ? `<button type="button" class="draw-tool-btn draw-icon-btn" id="draw-btn-export" title="Export Vector SVG" aria-label="Export SVG">${DIC.download}</button>` : ''}
+            ${!isEmbedded ? `<button type="button" class="draw-tool-btn draw-icon-btn" id="draw-btn-fs" title="Full Screen Draw Pad" aria-label="Full Screen Draw Pad">${DIC.fullscreen}</button>` : ''}
           </div>
         </div>
         <div class="draw-canvas-scroll">
@@ -751,7 +949,11 @@
       `;
       const drawSwSel = container.querySelector('#draw-sw-select');
       if (drawSwSel && Glyph.UI && typeof Glyph.UI.upgradeSelect === 'function') {
-        Glyph.UI.upgradeSelect(drawSwSel, { btnClass: 'glyph-select-size', minWidth: 106 });
+        Glyph.UI.upgradeSelect(drawSwSel, { btnClass: 'glyph-select-size', minWidth: 82 });
+      }
+      const drawDashSel = container.querySelector('#draw-dash-select');
+      if (drawDashSel && Glyph.UI && typeof Glyph.UI.upgradeSelect === 'function') {
+        Glyph.UI.upgradeSelect(drawDashSel, { btnClass: 'glyph-select-size', minWidth: 88 });
       }
       bindEvents();
       syncToolbarState();
@@ -770,12 +972,33 @@
       if (svg) svg.dataset.tool = tool;
     }
 
+    function applyPanTransform() {
+      const stage = container.querySelector('.draw-stage');
+      if (stage) {
+        stage.style.transform = panX || panY ? `translate(${Math.round(panX)}px, ${Math.round(panY)}px)` : '';
+      }
+      const scrollWrap = container.querySelector('.draw-canvas-scroll');
+      const isPanActive = Boolean(activeDrag && activeDrag.mode === 'pan');
+      const isPanCursor = tool === 'pan' || spacePanning;
+      if (scrollWrap) {
+        scrollWrap.style.cursor = isPanActive ? 'grabbing' : isPanCursor ? 'grab' : '';
+      }
+    }
+
     function renderCanvas() {
       const svg = container.querySelector('.draw-svg');
       if (!svg) return;
+      const dispW = Math.round(scene.width * zoom);
+      const dispH = Math.round(scene.height * zoom);
       svg.setAttribute('viewBox', `0 0 ${scene.width} ${scene.height}`);
-      svg.setAttribute('width', String(scene.width));
-      svg.setAttribute('height', String(scene.height));
+      svg.setAttribute('width', String(dispW));
+      svg.setAttribute('height', String(dispH));
+      const isPanActive = Boolean(activeDrag && activeDrag.mode === 'pan');
+      svg.style.cursor = isPanActive ? 'grabbing' : (tool === 'pan' || spacePanning) ? 'grab' : tool === 'eraser' ? 'none' : tool === 'select' ? 'default' : 'crosshair';
+      applyPanTransform();
+      const zoomRst = container.querySelector('#draw-zoom-reset');
+      if (zoomRst) zoomRst.textContent = `${Math.round(zoom * 100)}%`;
+
       const dark = isDarkTheme();
       const elemsHtml = scene.elements.map((el) => renderElementSvg(el, dark)).join('');
 
@@ -794,7 +1017,12 @@
             </g>`;
         }
       }
-      svg.innerHTML = elemsHtml + selBoxHtml;
+      let eraserHtml = '';
+      if (tool === 'eraser' && eraserCursor) {
+        const er = Math.max(8, strokeWidth * 2.4);
+        eraserHtml = `<circle cx="${eraserCursor.x}" cy="${eraserCursor.y}" r="${er}" fill="rgba(239,68,68,0.12)" stroke="#ef4444" stroke-width="1.4" pointer-events="none"/>`;
+      }
+      svg.innerHTML = elemsHtml + selBoxHtml + eraserHtml;
     }
 
     function svgPoint(e) {
@@ -887,7 +1115,7 @@
       fillPick?.addEventListener('input', (e) => applyFill(e.target.value));
 
       container.querySelector('#draw-sw-select')?.addEventListener('change', (e) => {
-        strokeWidth = parseFloat(e.target.value) || 2.5;
+        strokeWidth = parseFloat(e.target.value) || 3;
         if (selectedId && !isReadOnly) {
           const el = scene.elements.find((x) => x.id === selectedId);
           if (el) {
@@ -897,6 +1125,80 @@
             renderCanvas();
             notifyChanged();
           }
+        }
+      });
+
+      container.querySelector('#draw-dash-select')?.addEventListener('change', (e) => {
+        strokeDash = e.target.value || 'solid';
+        if (selectedId && !isReadOnly) {
+          const el = scene.elements.find((x) => x.id === selectedId);
+          if (el) {
+            pushUndo();
+            el.dash = strokeDash === 'solid' ? '' : strokeDash;
+            el.updatedAt = Date.now();
+            renderCanvas();
+            notifyChanged();
+          }
+        }
+      });
+
+      const opRange = container.querySelector('#draw-op-range');
+      const opLbl = container.querySelector('#draw-op-lbl');
+      opRange?.addEventListener('input', (e) => {
+        const pct = Math.max(15, Math.min(100, Number(e.target.value) || 100));
+        strokeOpacity = pct / 100;
+        if (opLbl) opLbl.textContent = `${pct}%`;
+        if (selectedId && !isReadOnly) {
+          const el = scene.elements.find((x) => x.id === selectedId);
+          if (el) {
+            el.opacity = strokeOpacity;
+            el.updatedAt = Date.now();
+            renderCanvas();
+            notifyChanged();
+          }
+        }
+      });
+
+      const scrollWrap = container.querySelector('.draw-canvas-scroll');
+      const setDrawZoom = (nextZ) => {
+        zoom = Math.max(0.25, Math.min(4.0, Math.round(nextZ * 100) / 100));
+        renderCanvas();
+      };
+      container.querySelector('#draw-zoom-out')?.addEventListener('click', () => setDrawZoom(zoom - 0.2));
+      container.querySelector('#draw-zoom-in')?.addEventListener('click', () => setDrawZoom(zoom + 0.2));
+      container.querySelector('#draw-zoom-reset')?.addEventListener('click', () => {
+        panX = 0;
+        panY = 0;
+        if (Math.abs(zoom - 1) > 0.04) setDrawZoom(1);
+        else if (scrollWrap) {
+          const fit = Math.min((scrollWrap.clientWidth - 36) / scene.width, (scrollWrap.clientHeight - 36) / scene.height);
+          setDrawZoom(Math.max(0.35, Math.min(1, fit)));
+        } else {
+          applyPanTransform();
+        }
+      });
+      container.querySelector('#draw-btn-fs')?.addEventListener('click', () => setPadFullScreen(!isPadFullScreen));
+      scrollWrap?.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          const step = Math.sign(e.deltaY) < 0 ? 0.12 : -0.12;
+          setDrawZoom(zoom + step);
+        } else {
+          e.preventDefault();
+          panX -= e.deltaX;
+          panY -= e.deltaY;
+          applyPanTransform();
+        }
+      }, { passive: false });
+
+      // Left-drag Pan works anywhere on the Draw pad (canvas OR surrounding backdrop) at ANY zoom level!
+      scrollWrap?.addEventListener('mousedown', (e) => {
+        if (e.button === 1 || ((tool === 'pan' || spacePanning) && e.button === 0)) {
+          e.preventDefault();
+          e.stopPropagation();
+          activeDrag = { mode: 'pan', startClientX: e.clientX, startClientY: e.clientY, origPanX: panX, origPanY: panY };
+          applyPanTransform();
         }
       });
 
@@ -926,9 +1228,34 @@
       });
 
       const svg = container.querySelector('.draw-svg');
+      svg.addEventListener('mouseleave', () => {
+        if (eraserCursor) { eraserCursor = null; renderCanvas(); }
+      });
       svg.addEventListener('mousedown', (e) => {
+        if (e.button === 1 || ((tool === 'pan' || spacePanning) && e.button === 0)) {
+          e.preventDefault();
+          activeDrag = { mode: 'pan', startClientX: e.clientX, startClientY: e.clientY, origPanX: panX, origPanY: panY };
+          applyPanTransform();
+          return;
+        }
         if (e.button !== 0 || isReadOnly) return;
         const pt = svgPoint(e);
+
+        if (tool === 'eraser') {
+          const er = Math.max(8, strokeWidth * 2.4);
+          eraserCursor = pt;
+          const snapBefore = serialize(scene);
+          const erased = eraseAtPointInScene(scene, pt.x, pt.y, er);
+          activeDrag = { mode: 'erase', didErase: erased, snapBefore, pushedUndo: false };
+          if (erased) {
+            undoStack.push(snapBefore);
+            if (undoStack.length > 50) undoStack.shift();
+            redoStack.length = 0;
+            activeDrag.pushedUndo = true;
+          }
+          renderCanvas();
+          return;
+        }
 
         const resizeHandle = e.target.closest('.draw-resize-handle');
         if (resizeHandle && selectedId) {
@@ -976,6 +1303,7 @@
             y: pt.y - 12,
             text: 'Text',
             stroke: strokeColor,
+            opacity: strokeOpacity,
             fontSize,
             updatedAt: Date.now()
           };
@@ -990,13 +1318,18 @@
 
         pushUndo();
         let el;
-        if (tool === 'pen') {
+        const isFreehand = tool === 'pen' || tool === 'pencil' || tool === 'brush' || tool === 'highlighter';
+        if (isFreehand) {
+          const defOp = tool === 'highlighter' ? Math.min(strokeOpacity, 0.42) : tool === 'pencil' ? Math.min(strokeOpacity, 0.82) : strokeOpacity;
           el = {
             id: genElId(),
             type: 'path',
+            toolStyle: tool,
             points: [[pt.x, pt.y]],
             stroke: strokeColor,
             sw: strokeWidth,
+            dash: strokeDash === 'solid' ? '' : strokeDash,
+            opacity: defOp,
             updatedAt: Date.now()
           };
         } else {
@@ -1010,6 +1343,8 @@
             stroke: strokeColor,
             fill: fillColor,
             sw: strokeWidth,
+            dash: strokeDash === 'solid' ? '' : strokeDash,
+            opacity: strokeOpacity,
             updatedAt: Date.now()
           };
         }
@@ -1040,14 +1375,41 @@
       });
 
       const onWinMove = (e) => {
-        if (!activeDrag) return;
+        if (!activeDrag) {
+          if (tool === 'eraser' && e.target && svg.contains(e.target)) {
+            eraserCursor = svgPoint(e);
+            renderCanvas();
+          }
+          return;
+        }
+        if (activeDrag.mode === 'pan') {
+          panX = activeDrag.origPanX + (e.clientX - activeDrag.startClientX);
+          panY = activeDrag.origPanY + (e.clientY - activeDrag.startClientY);
+          applyPanTransform();
+          return;
+        }
         const pt = svgPoint(e);
+        if (activeDrag.mode === 'erase') {
+          const er = Math.max(8, strokeWidth * 2.4);
+          eraserCursor = pt;
+          if (eraseAtPointInScene(scene, pt.x, pt.y, er)) {
+            if (!activeDrag.pushedUndo) {
+              undoStack.push(activeDrag.snapBefore);
+              if (undoStack.length > 50) undoStack.shift();
+              redoStack.length = 0;
+              activeDrag.pushedUndo = true;
+            }
+            activeDrag.didErase = true;
+          }
+          renderCanvas();
+          return;
+        }
         const { mode, el } = activeDrag;
         if (mode === 'draw') {
           if (el.type === 'path') {
             const last = el.points[el.points.length - 1];
             const dist = Math.hypot(pt.x - last[0], pt.y - last[1]);
-            if (dist >= 2.5) {
+            if (dist >= 2.2) {
               el.points.push([pt.x, pt.y]);
               el.updatedAt = Date.now();
               renderCanvas();
@@ -1081,8 +1443,22 @@
 
       const onWinUp = () => {
         if (!activeDrag) return;
-        const el = activeDrag.el;
+        const finished = activeDrag;
         activeDrag = null;
+        if (finished.mode === 'pan') {
+          applyPanTransform();
+          renderCanvas();
+          return;
+        }
+        if (finished.mode === 'erase') {
+          if (finished.didErase) {
+            syncToolbarState();
+            renderCanvas();
+            notifyChanged();
+          }
+          return;
+        }
+        const el = finished.el;
         if (el && el.type !== 'path' && el.type !== 'text' && el.type !== 'chart' && Math.abs(el.w) < 4 && Math.abs(el.h) < 4) {
           el.w = 110;
           el.h = 70;
@@ -1092,14 +1468,41 @@
         notifyChanged();
       };
 
+      const onKeyDown = (e) => {
+        if (!container.offsetParent) return;
+        if (e.key === 'Escape' && isPadFullScreen) {
+          e.preventDefault();
+          setPadFullScreen(false);
+          return;
+        }
+        if (e.target && e.target.closest && e.target.closest('input, textarea, select')) return;
+        if (e.code === 'Space' && !spacePanning) { spacePanning = true; renderCanvas(); }
+        else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          const k = e.key.toLowerCase();
+          if (k === 'e') { tool = 'eraser'; selectedId = null; syncToolbarState(); renderCanvas(); }
+          else if (k === 'p') { tool = 'pen'; selectedId = null; syncToolbarState(); renderCanvas(); }
+          else if (k === 'b') { tool = 'brush'; selectedId = null; syncToolbarState(); renderCanvas(); }
+          else if (k === 'h') { tool = 'pan'; selectedId = null; syncToolbarState(); renderCanvas(); }
+          else if (k === 'v') { tool = 'select'; syncToolbarState(); renderCanvas(); }
+          else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) { e.preventDefault(); deleteSelected(); }
+        }
+      };
+      const onKeyUp = (e) => {
+        if (e.code === 'Space' && spacePanning) { spacePanning = false; renderCanvas(); }
+      };
+
       window.addEventListener('mousemove', onWinMove);
       window.addEventListener('mouseup', onWinUp);
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
       void onOpenShare;
 
       return {
         destroy() {
           window.removeEventListener('mousemove', onWinMove);
           window.removeEventListener('mouseup', onWinUp);
+          window.removeEventListener('keydown', onKeyDown);
+          window.removeEventListener('keyup', onKeyUp);
         }
       };
     }
@@ -1110,6 +1513,8 @@
       loadScene(nextScene) {
         scene = parseOrCreate(nextScene);
         selectedId = null;
+        panX = 0;
+        panY = 0;
         undoStack = [];
         redoStack = [];
         syncToolbarState();
@@ -1124,6 +1529,9 @@
       getScene: () => normalizeScene(scene),
       getSvg: (opts2) => sceneToStandaloneSvg(scene, opts2),
       setReadOnly(ro) { isReadOnly = Boolean(ro); },
+      setFullScreen: setPadFullScreen,
+      toggleFullScreen: () => setPadFullScreen(!isPadFullScreen),
+      isFullScreen: () => isPadFullScreen,
       undo,
       redo,
       deleteSelected,
@@ -1162,6 +1570,14 @@
 
   function setReadOnly(ro) {
     if (mainStudio) mainStudio.setReadOnly(ro);
+  }
+
+  function setFullScreen(enabled, skipNative = false) {
+    if (mainStudio && mainStudio.setFullScreen) mainStudio.setFullScreen(enabled, skipNative);
+  }
+
+  function toggleFullScreen() {
+    if (mainStudio && mainStudio.toggleFullScreen) mainStudio.toggleFullScreen();
   }
 
   function undo() {
@@ -1246,6 +1662,8 @@
     loadTab,
     applyRemoteUpdateToActive,
     setReadOnly,
+    setFullScreen,
+    toggleFullScreen,
     undo,
     redo,
     openRichModal,

@@ -799,6 +799,7 @@
             <span class="trk-date-ico">${Glyph.Icons.calendar}</span>
             <span class="trk-date-lbl">${esc(formatted || 'Pick date')}</span>
           </button>
+          ${hasVal ? `<button type="button" class="trk-date-sched" ${attrs} data-val="${escAttr(val || '')}" title="Schedule reminder for ${escAttr(formatted)}" aria-label="Schedule reminder">${Glyph.Icons.bell}</button>` : ''}
           ${hasVal ? `<button type="button" class="trk-date-clear" ${attrs} title="Clear date" aria-label="Clear date">×</button>` : ''}
         </div>
       </td>`;
@@ -1123,6 +1124,24 @@
     // Click delegation for buttons
     rootEl.addEventListener('click', async (e) => {
       if (!currentData) return;
+
+      const dateSchedBtn = e.target.closest('.trk-date-sched');
+      if (dateSchedBtn) {
+        const sec = findSection(dateSchedBtn.dataset.secId);
+        const row = findRow(sec, dateSchedBtn.dataset.rowId);
+        const ymd = dateSchedBtn.dataset.val || '';
+        const textCol = currentData.columns.find((c) => c.type === 'text');
+        const rowTitle = (row && textCol && row.cells && String(row.cells[textCol.id] || '').trim()) || currentData.title || 'Tracker Reminder';
+        if (Glyph.Schedule && typeof Glyph.Schedule.openModal === 'function') {
+          Glyph.Schedule.openModal({
+            date: ymd,
+            prefillTitle: rowTitle,
+            prefillNotes: `From Tracker: ${currentData.title || 'Tracker'}${sec ? ` (${sec.name})` : ''}`,
+            openNewDraft: true
+          });
+        }
+        return;
+      }
 
       const dateClearBtn = e.target.closest('.trk-date-clear');
       if (dateClearBtn) {
@@ -1484,19 +1503,72 @@
     }
   }
 
+  function exportQrPng(shareCode, label = 'GlyphBook-QR') {
+    if (!shareCode || typeof global.qrcode !== 'function') return false;
+    try {
+      const qr = global.qrcode(0, 'M');
+      qr.addData(String(shareCode), 'Byte');
+      qr.make();
+      const n = qr.getModuleCount();
+      const scale = Math.max(8, Math.floor(640 / (n + 8)));
+      const quiet = 4;
+      const qrPx = (n + quiet * 2) * scale;
+      const padX = 44;
+      const topPad = 48;
+      const botPad = 56;
+      const canvas = document.createElement('canvas');
+      canvas.width = qrPx + padX * 2;
+      canvas.height = qrPx + topPad + botPad;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 22px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(label || 'GlyphBook Live Sync').slice(0, 38), canvas.width / 2, 32);
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect(padX + (c + quiet) * scale, topPad + (r + quiet) * scale, scale, scale);
+          }
+        }
+      }
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 15px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('Scan or Upload in GlyphBook Live Sync', canvas.width / 2, canvas.height - 22);
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      const safeName = String(label || 'glyphbook').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'glyphbook';
+      a.download = `${safeName}-qr.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (Glyph.UI && Glyph.UI.toast) Glyph.UI.toast(`Exported ${safeName}-qr.png`, 'success');
+      return true;
+    } catch {
+      if (Glyph.UI && Glyph.UI.toast) Glyph.UI.toast('Could not export QR image', 'error');
+      return false;
+    }
+  }
+
   function openShareModal({ tab, modeKind = 'tracker', firebaseDbUrl = '', defaultDbUrl = '', rulesJson = '', initialMode = 'share', onSaveDbUrl, onStartShare, onStopShare, onJoinRoom }) {
+    const isSecured = Boolean(tab && tab.security && tab.security.enabled);
     const isMd = Boolean(tab && tab.type === 'md');
     const isDraw = modeKind === 'draw' || Boolean(tab && tab.type === 'draw');
-    const isFile = modeKind === 'file' || Boolean(tab && (tab.type === 'plain' || tab.type === 'md'));
-    const itemWord = isDraw ? 'Drawing' : isMd ? 'Markdown File' : isFile ? 'Note' : 'Tracker';
-    const itemWordLower = isDraw ? 'drawing' : isMd ? 'Markdown file' : isFile ? 'plain text note' : 'tracker';
-    const isSecured = Boolean(tab && tab.security && tab.security.enabled);
-    const canShare = Boolean(tab && !isSecured && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md' || tab.type === 'draw'));
+    const isFile = modeKind === 'file' || Boolean(tab && (tab.type === 'plain' || tab.type === 'md' || (isSecured && tab.type !== 'tracker')));
+    const itemWord = isSecured ? 'Protected File' : isDraw ? 'Drawing' : isMd ? 'Markdown File' : isFile ? 'Note' : 'Tracker';
+    const itemWordLower = isSecured ? 'protected file' : isDraw ? 'drawing' : isMd ? 'Markdown file' : isFile ? 'plain text note' : 'tracker';
+    const canShare = Boolean(tab && (tab.type === 'tracker' || tab.type === 'plain' || tab.type === 'md' || tab.type === 'draw' || (isSecured && tab.type !== 'pdf' && tab.type !== 'excel')));
     const isShared = Boolean(canShare && tab.syncShareCode);
+    const isRestricted = Boolean(tab && tab.syncRestricted);
+    const isViewer = Boolean(tab && tab.syncRole === 'viewer');
+    const ownerShareCode = (tab && tab.syncOwnerShareCode) || '';
     const hasCustomUrl = Boolean(firebaseDbUrl && firebaseDbUrl.trim() && firebaseDbUrl.trim() !== defaultDbUrl);
     let activePane = !canShare || initialMode === 'join' ? 'join' : 'share';
+    const displayShareCode = isShared ? (tab.syncShareCode || '') : '';
     const qrSvgHtml = isShared && Glyph.UI && typeof Glyph.UI.buildQrSvg === 'function'
-      ? Glyph.UI.buildQrSvg(tab.syncShareCode, 148)
+      ? Glyph.UI.buildQrSvg(displayShareCode, 148)
       : '';
 
     const rulesSnippet =
@@ -1531,7 +1603,7 @@
 
     Glyph.UI.openModal({
       title: canShare
-        ? (isMd ? 'Live Sync — Markdown File' : isFile ? 'Live Sync — Plain Text Note' : 'Shared Tracker — Real-Time Auto-Sync')
+        ? (isSecured ? 'Live Sync — Protected File' : isDraw ? 'Live Sync — Drawing & Charts' : isMd ? 'Live Sync — Markdown File' : isFile ? 'Live Sync — Plain Text Note' : 'Shared Tracker — Real-Time Auto-Sync')
         : 'Live Sync — Join Shared File or Tracker',
       cardClass: 'sync-modal-card',
       bodyHtml: `
@@ -1545,40 +1617,61 @@
         <div id="sync-pane-share" class="${activePane === 'share' && canShare ? '' : 'hide'}">
           ${isShared ? `
             <div class="sync-live-banner">
-              <div style="display:flex;align-items:center;gap:8px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <span class="trk-sync-dot live"></span>
                 <strong>Live Sync Active (End-to-End AES-256-GCM Encrypted)</strong>
+                ${isRestricted ? `<span class="sync-role-badge">${isViewer ? 'View-Only (Owner edits)' : 'Restricted · View-only for others'}</span>` : ''}
+                ${isSecured ? `<span class="sync-role-badge lock">Password-Protected Sync</span>` : ''}
               </div>
-              <p>Changes made on Desktop Glyph or Glyph Mobile update automatically in real time. The cloud database only ever stores encrypted ciphertext.</p>
+              <p>${isSecured
+                ? 'This protected file syncs encrypted ciphertext only — recipients must enter your file Password / PIN to view it.'
+                : isRestricted
+                  ? (isViewer ? 'You joined in View-Only mode. Live edits from the owner appear automatically.' : 'Only you (the creator) can edit this room. Anyone joining with the Share Code below can view updates live in read-only mode.')
+                  : 'Changes made on Desktop GlyphBook or GlyphBook Mobile update automatically in real time. The cloud database only ever stores encrypted ciphertext.'}</p>
             </div>
             <div class="sync-qr-row">
               ${qrSvgHtml ? `
               <div class="sync-qr-col">
                 <div class="sync-qr-box" id="sync-qr-box" title="Click to view Large QR for easy scanning">${qrSvgHtml}</div>
-                <button type="button" class="btn-secondary sync-qr-zoom-btn" id="sync-qr-enlarge-btn" title="Open big scannable QR code">${Glyph.Icons.expand}<span>Large QR</span></button>
-                <div class="sync-qr-caption">Scan with Glyph Mobile</div>
+                <div style="display:flex;gap:5px;justify-content:center;width:100%">
+                  <button type="button" class="btn-secondary sync-qr-zoom-btn" id="sync-qr-enlarge-btn" title="Open big scannable QR code">${Glyph.Icons.expand}<span>Large</span></button>
+                  <button type="button" class="btn-secondary sync-qr-zoom-btn" id="sync-qr-export-btn" title="Export QR as PNG image"><span>Export QR</span></button>
+                </div>
+                <div class="sync-qr-caption">Scan or Export QR PNG</div>
               </div>
               ` : ''}
               <div class="sync-code-col">
                 <div class="trk-modal-field" style="margin-bottom:8px">
-                  <label>Share Code (paste on Desktop or scan QR on Phone)</label>
-                  <textarea id="sync-share-code-out" class="find-input sync-code-box" rows="4" readonly>${esc(tab.syncShareCode)}</textarea>
+                  <label>${isRestricted && !isViewer ? 'Viewer Share Code (Read-Only for others)' : 'Share Code (paste on Desktop or scan QR on Phone)'}</label>
+                  <textarea id="sync-share-code-out" class="find-input sync-code-box" rows="4" readonly>${esc(displayShareCode)}</textarea>
                 </div>
                 <div class="sync-code-actions">
                   <button type="button" class="btn-primary" id="sync-copy-code">${Glyph.Icons.copy} Copy Share Code</button>
                   <button type="button" class="btn-danger" id="sync-stop-btn">Stop Syncing</button>
                 </div>
+                ${ownerShareCode && !isViewer ? `
+                <details style="margin-top:8px;font-size:11.5px;color:var(--fg-secondary)">
+                  <summary style="cursor:pointer">Also edit from your own phone / second PC (Owner Code)</summary>
+                  <div style="display:flex;gap:6px;margin-top:6px">
+                    <input type="text" class="find-input" id="sync-owner-code-out" readonly value="${escAttr(ownerShareCode)}" style="flex:1;height:28px;font-size:11px">
+                    <button type="button" class="btn-secondary" id="sync-copy-owner-code" style="height:28px;font-size:11px;white-space:nowrap">Copy Owner Code</button>
+                  </div>
+                </details>` : ''}
               </div>
             </div>
           ` : `
             <div class="sync-ready-hero">
               <div class="sync-ready-top">
                 <span class="sync-ready-badge"><span class="trk-sync-dot live"></span>Ready · Zero Setup</span>
-                <span class="sync-ready-enc">AES-256-GCM End-to-End Encrypted</span>
+                <span class="sync-ready-enc">${isSecured ? 'Double-Encrypted · Password Required to View' : 'AES-256-GCM End-to-End Encrypted'}</span>
               </div>
               <p class="sync-ready-desc">
-                Share this ${itemWordLower} in <b>1 click</b> between Desktop Glyph &amp; Glyph Mobile — no account or Firebase setup required. All content is encrypted locally before upload.
+                Share this ${itemWordLower} in <b>1 click</b> between Desktop GlyphBook &amp; GlyphBook Mobile — no account or Firebase setup required.${isSecured ? ' Because this file is password-protected, only encrypted ciphertext is synced and receivers must enter the file password to unlock it.' : ' All content is encrypted locally before upload.'}
               </p>
+              <label class="sync-restrict-opt">
+                <input type="checkbox" id="sync-restricted-chk">
+                <span><b>Restricted sharing</b> — Only you can edit; others can view live in read-only mode</span>
+              </label>
               <div class="sync-ready-actions">
                 <button type="button" class="btn-primary ai-grad-btn" id="sync-start-btn">${Glyph.Icons.shareSync} Start Live Sync &amp; Generate QR / Code</button>
               </div>
@@ -1615,14 +1708,18 @@
 
         <div id="sync-pane-join" class="${activePane === 'join' || !canShare ? '' : 'hide'}">
           <div class="sync-intro-box">
-            Paste any <b>GLYPH1:…</b> Share Code from Desktop or Mobile to open a live synced <b>Plain Text</b>, <b>Markdown</b>, or <b>TODO Tracker</b>. Zero setup needed!
+            Paste any <b>GLYPH1:…</b> Share Code or upload a <b>QR code image</b> to open a live synced <b>Plain Text</b>, <b>Markdown</b>, <b>Drawing</b>, <b>Protected Note</b>, or <b>TODO Tracker</b>.
           </div>
           <div class="trk-modal-field">
             <label>Share Code</label>
             <textarea id="sync-join-code" class="find-input sync-code-box" rows="3" placeholder="Paste GLYPH1:… Share Code here"></textarea>
             <div id="sync-join-feedback" class="sync-feedback"></div>
           </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px">
+            <label class="btn-secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px">
+              <span>Upload QR Image</span>
+              <input type="file" id="sync-qr-upload-inp" accept="image/*" style="display:none">
+            </label>
             <button type="button" class="btn-primary" id="sync-join-btn">Join &amp; Open Live</button>
           </div>
         </div>
@@ -1657,7 +1754,10 @@
               <div class="sync-qr-lightbox-title">${esc(tab.name || (isFile ? 'Live Shared Note' : 'Live Shared Tracker'))}</div>
               <div class="sync-qr-lightbox-sub">Scan with Glyph Mobile camera</div>
               <div class="sync-qr-lightbox-card">${bigSvg}</div>
-              <button type="button" class="btn-primary" id="sync-qr-lb-close">Close Large QR</button>
+              <div style="display:flex;gap:8px;justify-content:center">
+                <button type="button" class="btn-secondary" id="sync-qr-lb-export">Export QR (PNG)</button>
+                <button type="button" class="btn-primary" id="sync-qr-lb-close">Close Large QR</button>
+              </div>
             </div>
           `;
           const cleanup = () => {
@@ -1671,6 +1771,10 @@
             }
           };
           document.addEventListener('keydown', onEsc, true);
+          lb.querySelector('#sync-qr-lb-export')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            exportQrPng(tab.syncShareCode, tab.name || itemWord);
+          });
           lb.addEventListener('click', (ev) => {
             if (ev.target === lb || ev.target.closest('#sync-qr-lb-close')) cleanup();
           });
@@ -1678,12 +1782,21 @@
         };
         el.querySelector('#sync-qr-box')?.addEventListener('click', openLargeQr);
         el.querySelector('#sync-qr-enlarge-btn')?.addEventListener('click', openLargeQr);
+        el.querySelector('#sync-qr-export-btn')?.addEventListener('click', () => {
+          if (tab && tab.syncShareCode) exportQrPng(tab.syncShareCode, tab.name || itemWord);
+        });
 
         el.querySelector('#sync-copy-code')?.addEventListener('click', async () => {
           const code = el.querySelector('#sync-share-code-out')?.value || '';
           if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(code);
           else await navigator.clipboard?.writeText(code).catch(() => {});
           Glyph.UI.toast('Share Code copied to clipboard!', 'success');
+        });
+        el.querySelector('#sync-copy-owner-code')?.addEventListener('click', async () => {
+          const code = el.querySelector('#sync-owner-code-out')?.value || '';
+          if (global.api && global.api.clipboardWrite) await global.api.clipboardWrite(code);
+          else await navigator.clipboard?.writeText(code).catch(() => {});
+          Glyph.UI.toast('Owner Edit Code copied!', 'success');
         });
 
         el.querySelector('#sync-stop-btn')?.addEventListener('click', async () => {
@@ -1746,10 +1859,11 @@
 
         startBtn?.addEventListener('click', async () => {
           const raw = (urlInp && urlInp.value.trim()) || '';
+          const restricted = Boolean(el.querySelector('#sync-restricted-chk')?.checked);
           startBtn.disabled = true;
           urlFb.textContent = `Encrypting ${itemWordLower} & creating live room…`;
           urlFb.className = 'sync-feedback';
-          const res = typeof onStartShare === 'function' ? await onStartShare(raw) : { ok: false, error: 'Unavailable' };
+          const res = typeof onStartShare === 'function' ? await onStartShare(raw, { restricted }) : { ok: false, error: 'Unavailable' };
           if (res && res.ok) {
             if (typeof onSaveDbUrl === 'function') onSaveDbUrl(raw && !res.isDefault ? (res.dbUrl || raw) : '');
             close();
@@ -1777,6 +1891,53 @@
         const joinInp = el.querySelector('#sync-join-code');
         const joinFb = el.querySelector('#sync-join-feedback');
         const joinBtn = el.querySelector('#sync-join-btn');
+        const qrUploadInp = el.querySelector('#sync-qr-upload-inp');
+
+        qrUploadInp?.addEventListener('change', (ev) => {
+          const file = ev.target.files && ev.target.files[0];
+          ev.target.value = '';
+          if (!file) return;
+          if (typeof global.jsQR !== 'function') {
+            joinFb.textContent = 'QR decoder unavailable — paste the Share Code above.';
+            joinFb.className = 'sync-feedback error';
+            return;
+          }
+          joinFb.textContent = 'Scanning QR image…';
+          joinFb.className = 'sync-feedback';
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const tryDecode = (maxDim) => {
+                const scale = maxDim ? Math.min(1, maxDim / Math.max(img.width, img.height)) : 1;
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(img.width * scale));
+                c.height = Math.max(1, Math.round(img.height * scale));
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0, c.width, c.height);
+                const data = ctx.getImageData(0, 0, c.width, c.height);
+                return global.jsQR(data.data, data.width, data.height, { inversionAttempts: 'attemptBoth' });
+              };
+              const hit = tryDecode(1200) || tryDecode(640) || tryDecode(0);
+              if (hit && hit.data && hit.data.trim().startsWith('GLYPH1:')) {
+                joinInp.value = hit.data.trim();
+                joinFb.textContent = '✓ QR code detected! Joining live room…';
+                joinFb.className = 'sync-feedback ok';
+                joinBtn.click();
+              } else {
+                joinFb.textContent = 'No GlyphBook Share QR found in that image. Try a clearer crop.';
+                joinFb.className = 'sync-feedback error';
+              }
+            };
+            img.onerror = () => {
+              joinFb.textContent = 'Could not read that image file.';
+              joinFb.className = 'sync-feedback error';
+            };
+            img.src = String(reader.result || '');
+          };
+          reader.readAsDataURL(file);
+        });
+
         joinBtn?.addEventListener('click', async () => {
           const code = (joinInp && joinInp.value.trim()) || '';
           if (!code) {
@@ -1809,6 +1970,7 @@
     init,
     loadTab,
     createDefaultData,
+    createEmptyRow,
     parseOrCreate,
     mergeRemoteData,
     applyRemoteUpdateToActive,

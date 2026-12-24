@@ -1,0 +1,7 @@
+GlyphBook v1.3.0 (Android):
+• Offline PDF Viewer (Sections, Read Mode, Full Screen)
+• Draw Studio: Pen, Pencil, Brush, Highlighter, Eraser, Zoom/Pan & Full Screen
+• Password Encryption, Encrypted Live Sync & View-Only Sharing
+• Documents & Photos Bookmarks Vault + Photo Lightbox
+• Schedule Events & Native Alarms + Todo/Tracker reminders
+• Shared Tracker peer notifications, Clipboard Ring, QR upload/export & Quick Capture Tile

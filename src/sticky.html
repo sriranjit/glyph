@@ -34,12 +34,23 @@
     <div id="sticky-card" class="sticky-card">
       <header class="sticky-head">
         <div class="sticky-head-left">
-          <button id="sticky-add-btn" class="st-btn" type="button" title="New Sticky Note">
+          <button id="sticky-add-btn" class="st-btn" type="button" title="New Sticky Note (Ctrl+N)">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
           </button>
-          <div id="sticky-tabs" class="sticky-tabs" role="tablist"></div>
+          <div class="sticky-tabs-wrap" id="sticky-tabs-wrap">
+            <button id="sticky-tabs-left" class="st-tab-scroll hide" type="button" title="Scroll tabs left" aria-label="Scroll tabs left">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="10 3.5 5.5 8 10 12.5"/></svg>
+            </button>
+            <div id="sticky-tabs" class="sticky-tabs" role="tablist"></div>
+            <button id="sticky-tabs-right" class="st-tab-scroll hide" type="button" title="Scroll tabs right" aria-label="Scroll tabs right">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>
+            </button>
+          </div>
         </div>
         <div class="sticky-head-right">
+          <button id="sticky-find-btn" class="st-btn" type="button" title="Find &amp; Replace (Ctrl+F / Ctrl+H)">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.3"/><path d="M10.4 10.4L13.5 13.5"/></svg>
+          </button>
           <button id="sticky-open-glyph-btn" class="st-btn" type="button" title="Open GlyphBook main window">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 5.5h12"/></svg>
           </button>
@@ -57,6 +68,30 @@
 
       <div class="sticky-title-row">
         <input id="sticky-title" class="sticky-title" type="text" placeholder="Note title…" spellcheck="false" />
+      </div>
+
+      <!-- Compact Find & Replace Bar (Ctrl+F / Ctrl+H) -->
+      <div id="sticky-find-bar" class="sticky-find-bar hide" role="search">
+        <div class="sf-row">
+          <button id="sf-toggle-rep" class="sf-btn" type="button" title="Toggle Replace (Ctrl+H)">▸</button>
+          <input id="sf-query" class="sf-inp" type="text" placeholder="Find in note…" autocomplete="off" />
+          <button id="sf-case" class="sf-btn" type="button" title="Match Case">Aa</button>
+          <span id="sf-count" class="sf-count">0/0</span>
+          <button id="sf-prev" class="sf-btn" type="button" title="Previous (Shift+Enter)">↑</button>
+          <button id="sf-next" class="sf-btn" type="button" title="Next (Enter)">↓</button>
+          <button id="sf-close" class="sf-btn" type="button" title="Close (Esc)">×</button>
+        </div>
+        <div id="sf-rep-row" class="sf-row hide">
+          <span class="sf-spacer"></span>
+          <input id="sf-replace" class="sf-inp" type="text" placeholder="Replace with…" autocomplete="off" />
+          <button id="sf-rep-one" class="sf-act" type="button">Replace</button>
+          <button id="sf-rep-all" class="sf-act" type="button">All</button>
+        </div>
+      </div>
+
+      <div id="sticky-undo-toast" class="sticky-undo-toast hide">
+        <span id="sticky-undo-msg">Tab closed</span>
+        <button id="sticky-undo-btn" type="button">Undo</button>
       </div>
 
       <textarea id="sticky-body" class="sticky-body" placeholder="Write a quick note, checklist, or snippet…&#10;&#10;Tip: Click the circle icon top-right to shrink into the floating GlyphBook icon!" spellcheck="true"></textarea>

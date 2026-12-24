@@ -26,7 +26,12 @@
 
   const DIC = {
     select: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5l10 6.5-4.8 1.2-2.2 4.8L5 3.5z"/></svg>',
+    pan: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v7M7.5 4.5v5.5M12.5 4.5v5.5M15 7v5.5a4.5 4.5 0 0 1-9 0V8.5"/></svg>',
     pen: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.8 3.6a1.8 1.8 0 0 1 2.6 2.6L7.2 15.4 3.5 16.5l1.1-3.7 9.2-9.2z"/></svg>',
+    pencil: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 3.2l2.6 2.6L6.8 15.8 3.2 16.8l1-3.6L14.2 3.2z"/><path d="M12.2 5.2l2.6 2.6M4.2 13.2l2.6 2.6"/></svg>',
+    brush: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.8 3.5a2 2 0 0 1 0 2.8l-6.4 6.4-2.8-2.8 6.4-6.4a2 2 0 0 1 2.8 0z"/><path d="M6.6 10.5c-1.8.6-2.5 2.4-2.8 4.7 2.3-.3 4.1-1 4.7-2.8"/></svg>',
+    highlighter: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3.5l4 4-7.5 7.5-4.5.8.8-4.5L12.5 3.5z"/><path d="M3.5 17h13"/></svg>',
+    eraser: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5l4.5 4.5-6.8 6.8H5.5L3.2 13.5 12 4.5z"/><path d="M8.5 8l4.5 4.5M9.5 15.8h7"/></svg>',
     text: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 5h11M10 5v10.5M7.5 15.5h5"/></svg>',
     rect: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="5" width="13" height="10" rx="2"/></svg>',
     ellipse: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="10" cy="10" rx="6.8" ry="5"/></svg>',
@@ -37,7 +42,9 @@
     chart: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5h13"/><rect x="4.5" y="10" width="2.8" height="6.5" rx="0.8"/><rect x="8.6" y="5.5" width="2.8" height="11" rx="0.8"/><rect x="12.7" y="8" width="2.8" height="8.5" rx="0.8"/></svg>',
     undo: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 6.5 3.5 10l4 3.5"/><path d="M4 10h8.5a4 4 0 1 1 0 8H9"/></svg>',
     redo: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5 16.5 10l-4 3.5"/><path d="M16 10H7.5a4 4 0 1 0 0 8H11"/></svg>',
-    trash: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 5.5 16.5 5.5"/><path d="M15 5.5l-.8 10.5a1.5 1.5 0 0 1-1.5 1.4H7.3a1.5 1.5 0 0 1-1.5-1.4L5 5.5"/><path d="M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/></svg>'
+    trash: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 5.5 16.5 5.5"/><path d="M15 5.5l-.8 10.5a1.5 1.5 0 0 1-1.5 1.4H7.3a1.5 1.5 0 0 1-1.5-1.4L5 5.5"/><path d="M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/></svg>',
+    fullscreen: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5V4.5a1 1 0 0 1 1-1h3M12.5 3.5h3a1 1 0 0 1 1 1v3M16.5 12.5v3a1 1 0 0 1-1 1h-3M7.5 16.5h-3a1 1 0 0 1-1-1v-3"/></svg>',
+    fullscreenExit: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 3.5v3a1 1 0 0 1-1 1h-3M16.5 7.5h-3a1 1 0 0 1-1-1v-3M12.5 16.5v-3a1 1 0 0 1 1-1h3M3.5 12.5h3a1 1 0 0 1 1 1v3"/></svg>'
   };
 
   function esc(s) {
@@ -164,6 +171,101 @@
     const last = points[points.length - 1];
     d += ` L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
     return d;
+  }
+
+  function buildBrushRibbonD(points, baseWidth) {
+    if (!Array.isArray(points) || points.length < 2) return '';
+    const left = [];
+    const right = [];
+    let prevR = baseWidth * 0.7;
+    for (let i = 0; i < points.length; i++) {
+      const prev = points[Math.max(0, i - 1)];
+      const cur = points[i];
+      const next = points[Math.min(points.length - 1, i + 1)];
+      const dx = next[0] - prev[0];
+      const dy = next[1] - prev[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const segDist = i > 0 ? Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) : 4;
+      const speedFactor = Math.max(0.42, Math.min(1.45, 1.38 - segDist / 28));
+      const endTaper = (i === 0 || i === points.length - 1) ? 0.55 : 1;
+      const targetR = Math.max(0.9, baseWidth * 0.85 * speedFactor * endTaper);
+      const r = prevR * 0.55 + targetR * 0.45;
+      prevR = r;
+      left.push([cur[0] + nx * r, cur[1] + ny * r]);
+      right.push([cur[0] - nx * r, cur[1] - ny * r]);
+    }
+    let d = `M ${left[0][0].toFixed(1)} ${left[0][1].toFixed(1)}`;
+    for (let i = 1; i < left.length; i++) d += ` L ${left[i][0].toFixed(1)} ${left[i][1].toFixed(1)}`;
+    for (let i = right.length - 1; i >= 0; i--) d += ` L ${right[i][0].toFixed(1)} ${right[i][1].toFixed(1)}`;
+    return d + ' Z';
+  }
+
+  function dashAttrFor(dash, sw) {
+    if (dash === 'dashed') return ` stroke-dasharray="${Math.max(6, sw * 3.2).toFixed(1)} ${Math.max(4, sw * 2.1).toFixed(1)}"`;
+    if (dash === 'dotted') return ` stroke-dasharray="${Math.max(1.2, sw * 0.7).toFixed(1)} ${Math.max(4, sw * 2.2).toFixed(1)}"`;
+    return '';
+  }
+
+  function pointToSegDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 0.001) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function eraseAtPointInScene(sc, px, py, radius) {
+    const next = [];
+    let changed = false;
+    const now = Date.now();
+    for (const el of sc.elements) {
+      if (el.type === 'path' && Array.isArray(el.points) && el.points.length) {
+        const hitR = radius + (Number(el.sw) || 3) * 0.6;
+        let anyHit = false;
+        const chunks = [];
+        let curChunk = [];
+        for (let i = 0; i < el.points.length; i++) {
+          const [ptx, pty] = el.points[i];
+          const prev = i > 0 ? el.points[i - 1] : null;
+          const hit = Math.hypot(ptx - px, pty - py) <= hitR ||
+            (prev && pointToSegDist(px, py, prev[0], prev[1], ptx, pty) <= hitR);
+          if (hit) {
+            anyHit = true;
+            if (curChunk.length >= 2) chunks.push(curChunk);
+            curChunk = [];
+          } else {
+            curChunk.push([ptx, pty]);
+          }
+        }
+        if (curChunk.length >= 2) chunks.push(curChunk);
+        if (!anyHit) next.push(el);
+        else {
+          changed = true;
+          if (!chunks.length) sc.deletedIds[el.id] = now;
+          else {
+            next.push({ ...el, points: chunks[0], updatedAt: now });
+            for (let ci = 1; ci < chunks.length; ci++) {
+              next.push({ ...el, id: genElId(), points: chunks[ci], updatedAt: now });
+            }
+          }
+        }
+      } else {
+        const b = getElementBounds(el);
+        const pad = Math.max(6, radius);
+        const inside = px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad;
+        let hit = inside;
+        if (inside && (el.type === 'line' || el.type === 'arrow')) {
+          hit = pointToSegDist(px, py, el.x, el.y, el.x + el.w, el.y + el.h) <= radius + (Number(el.sw) || 3);
+        }
+        if (hit) { changed = true; sc.deletedIds[el.id] = now; }
+        else next.push(el);
+      }
+    }
+    if (changed) sc.elements = next;
+    return changed;
   }
 
   function renderChartSvg(el, isDark) {
@@ -317,6 +419,9 @@
     const stroke = el.stroke || '#3b82f6';
     const fill = el.fill || 'transparent';
     const sw = Number(el.sw) || 2.5;
+    const opacity = el.opacity !== undefined ? Math.max(0.1, Math.min(1, Number(el.opacity))) : 1;
+    const opAttr = opacity < 0.99 ? ` opacity="${opacity.toFixed(2)}"` : '';
+    const dashAttr = dashAttrFor(el.dash, sw);
     const x = Number(el.x) || 0;
     const y = Number(el.y) || 0;
     const w = Number(el.w) || 0;
@@ -328,25 +433,42 @@
 
     switch (el.type) {
       case 'path': {
-        const d = buildSmoothPathD(el.points || []);
-        return `<g data-el-id="${esc(el.id)}"><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+        const pts = el.points || [];
+        const style = el.toolStyle || 'pen';
+        if (style === 'brush' && pts.length >= 2 && !el.dash) {
+          const ribbonD = buildBrushRibbonD(pts, sw);
+          const brushOp = el.opacity !== undefined ? opacity : 0.92;
+          return `<g data-el-id="${esc(el.id)}" opacity="${brushOp.toFixed(2)}"><path d="${ribbonD}" fill="${esc(stroke)}" stroke="none"/></g>`;
+        }
+        const d = buildSmoothPathD(pts);
+        if (style === 'highlighter') {
+          const hiOp = el.opacity !== undefined ? opacity : 0.36;
+          const hiW = Math.max(12, sw * 3.4);
+          return `<g data-el-id="${esc(el.id)}" opacity="${hiOp.toFixed(2)}"><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${hiW.toFixed(1)}" stroke-linecap="square" stroke-linejoin="round"${dashAttr}/></g>`;
+        }
+        if (style === 'pencil') {
+          const pOp = el.opacity !== undefined ? opacity : 0.78;
+          const pW = Math.max(1.1, sw * 0.72);
+          return `<g data-el-id="${esc(el.id)}" opacity="${pOp.toFixed(2)}"><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${pW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${el.dash ? (el.dash === 'dotted' ? '1.5 4' : '6 4') : '1.4 0.7'}"/><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${(pW * 0.55).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" transform="translate(0.6,0.5)"/></g>`;
+        }
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><path d="${d}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}/></g>`;
       }
       case 'rect':
-        return `<g data-el-id="${esc(el.id)}"><rect x="${rx}" y="${ry}" width="${Math.max(2, rw)}" height="${Math.max(2, rh)}" rx="8" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><rect x="${rx}" y="${ry}" width="${Math.max(2, rw)}" height="${Math.max(2, rh)}" rx="8" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dashAttr}/></g>`;
       case 'ellipse':
-        return `<g data-el-id="${esc(el.id)}"><ellipse cx="${rx + rw / 2}" cy="${ry + rh / 2}" rx="${Math.max(2, rw / 2)}" ry="${Math.max(2, rh / 2)}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><ellipse cx="${rx + rw / 2}" cy="${ry + rh / 2}" rx="${Math.max(2, rw / 2)}" ry="${Math.max(2, rh / 2)}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dashAttr}/></g>`;
       case 'diamond': {
         const cx = rx + rw / 2;
         const cy = ry + rh / 2;
         const pts = `${cx},${ry} ${rx + rw},${cy} ${cx},${ry + rh} ${rx},${cy}`;
-        return `<g data-el-id="${esc(el.id)}"><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"${dashAttr}/></g>`;
       }
       case 'triangle': {
         const pts = `${rx + rw / 2},${ry} ${rx + rw},${ry + rh} ${rx},${ry + rh}`;
-        return `<g data-el-id="${esc(el.id)}"><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linejoin="round"${dashAttr}/></g>`;
       }
       case 'line':
-        return `<g data-el-id="${esc(el.id)}"><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"${dashAttr}/></g>`;
       case 'arrow': {
         const x2 = x + w;
         const y2 = y + h;
@@ -356,7 +478,7 @@
         const a1y = y2 - head * Math.sin(ang - Math.PI / 6);
         const a2x = x2 - head * Math.cos(ang + Math.PI / 6);
         const a2y = y2 - head * Math.sin(ang + Math.PI / 6);
-        return `<g data-el-id="${esc(el.id)}"><line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"/><polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+        return `<g data-el-id="${esc(el.id)}"${opAttr}><line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round"${dashAttr}/><polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${esc(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
       }
       case 'text': {
         const fs = Math.max(11, Math.min(72, Number(el.fontSize) || 20));
@@ -432,15 +554,22 @@
   }
 
   /* ---------- Interactive Touch Draw & Charts Studio Mount ---------- */
-  function mountStudio(container, { initialScene, openSheet, onChange, onToast }) {
+  function mountStudio(container, { initialScene, readOnly = false, openSheet, onChange, onToast, onFullScreenChange }) {
     let scene = parseOrCreate(initialScene);
-    let tool = 'pen'; // Default to Pen on mobile for instant finger drawing!
+    let isReadOnly = Boolean(readOnly);
+    let tool = isReadOnly ? 'pan' : 'pen';
     let strokeColor = '#3b82f6';
     let fillColor = 'transparent';
     let strokeWidth = 3;
+    let strokeDash = 'solid';
+    let strokeOpacity = 1;
     let selectedId = null;
     let activeDrag = null;
+    let eraserCursor = null;
     let zoom = 0; // 0 = auto fit width
+    let panX = 0;
+    let panY = 0;
+    let isPadFs = false;
     const undoStack = [];
     const redoStack = [];
 
@@ -466,6 +595,13 @@
       return zoom > 0 ? zoom : computeFitScale();
     }
 
+    function applyPanTransform() {
+      const stage = container.querySelector('.mdraw-stage');
+      if (stage) {
+        stage.style.transform = panX || panY ? `translate(${Math.round(panX)}px, ${Math.round(panY)}px)` : '';
+      }
+    }
+
     function renderCanvas() {
       const svg = container.querySelector('.mdraw-svg');
       const stage = container.querySelector('.mdraw-stage');
@@ -476,6 +612,7 @@
       const dispH = Math.round(scene.height * sc);
       stage.style.width = `${dispW}px`;
       stage.style.height = `${dispH}px`;
+      applyPanTransform();
       svg.setAttribute('viewBox', `0 0 ${scene.width} ${scene.height}`);
       svg.setAttribute('width', String(dispW));
       svg.setAttribute('height', String(dispH));
@@ -498,7 +635,12 @@
             </g>`;
         }
       }
-      svg.innerHTML = elemsHtml + selBoxHtml;
+      let eraserHtml = '';
+      if (tool === 'eraser' && eraserCursor) {
+        const er = Math.max(10, strokeWidth * 2.6);
+        eraserHtml = `<circle cx="${eraserCursor[0]}" cy="${eraserCursor[1]}" r="${er}" fill="rgba(239,68,68,0.14)" stroke="#ef4444" stroke-width="1.8" pointer-events="none"/>`;
+      }
+      svg.innerHTML = elemsHtml + selBoxHtml + eraserHtml;
 
       const zoomLbl = container.querySelector('#mdraw-zoom-lbl');
       if (zoomLbl) zoomLbl.textContent = `${Math.round(sc * 100)}%`;
@@ -744,10 +886,20 @@
             </div>
           </div>
           <div class="field-group">
-            <label>Stroke Width</label>
+            <label>Stroke / Eraser Size</label>
             <div class="seg-group" id="mds-sw">
-              ${[[2, 'Thin'], [3, 'Medium'], [5, 'Bold'], [8, 'Heavy']].map(([v, lbl]) => `<button type="button" data-sw="${v}" class="${strokeWidth === v ? 'active' : ''}">${lbl}</button>`).join('')}
+              ${[[2, 'Thin'], [3, 'Med'], [6, 'Bold'], [12, 'Thick'], [20, 'XL']].map(([v, lbl]) => `<button type="button" data-sw="${v}" class="${strokeWidth === v ? 'active' : ''}">${lbl}</button>`).join('')}
             </div>
+          </div>
+          <div class="field-group">
+            <label>Stroke Style</label>
+            <div class="seg-group" id="mds-dash">
+              ${[['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']].map(([v, lbl]) => `<button type="button" data-dash="${v}" class="${strokeDash === v ? 'active' : ''}">${lbl}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field-group">
+            <label>Opacity: <span id="mds-op-val">${Math.round(strokeOpacity * 100)}%</span></label>
+            <input type="range" id="mds-op" min="15" max="100" value="${Math.round(strokeOpacity * 100)}" style="width:100%;accent-color:var(--accent)">
           </div>
           <button type="button" class="btn btn-primary" id="mds-done" style="width:100%">Done</button>
         `,
@@ -796,14 +948,39 @@
               applyToSelected();
             });
           });
+          body.querySelectorAll('[data-dash]').forEach((b) => {
+            b.addEventListener('click', () => {
+              strokeDash = b.dataset.dash || 'solid';
+              body.querySelectorAll('[data-dash]').forEach((k) => k.classList.toggle('active', k === b));
+              if (selectedId) {
+                const el = scene.elements.find((e) => e.id === selectedId);
+                if (el) { el.dash = strokeDash === 'solid' ? '' : strokeDash; el.updatedAt = Date.now(); renderCanvas(); notifyChange(); }
+              }
+            });
+          });
+          body.querySelector('#mds-op')?.addEventListener('input', (e) => {
+            const pct = Math.max(15, Math.min(100, Number(e.target.value) || 100));
+            strokeOpacity = pct / 100;
+            const lbl = body.querySelector('#mds-op-val');
+            if (lbl) lbl.textContent = `${pct}%`;
+            if (selectedId) {
+              const el = scene.elements.find((x) => x.id === selectedId);
+              if (el) { el.opacity = strokeOpacity; el.updatedAt = Date.now(); renderCanvas(); notifyChange(); }
+            }
+          });
           body.querySelector('#mds-done').addEventListener('click', close);
         }
       });
     }
 
     container.innerHTML = `
-      <div class="mdraw-tools-row">
-        <button type="button" class="mdraw-tbtn active" data-mtool="pen" title="Draw">${DIC.pen}</button>
+      <div class="mdraw-tools-row${isReadOnly ? ' hide' : ''}">
+        <button type="button" class="mdraw-tbtn active" data-mtool="pen" title="Pen">${DIC.pen}</button>
+        <button type="button" class="mdraw-tbtn" data-mtool="pencil" title="Pencil">${DIC.pencil}</button>
+        <button type="button" class="mdraw-tbtn" data-mtool="brush" title="Brush">${DIC.brush}</button>
+        <button type="button" class="mdraw-tbtn" data-mtool="highlighter" title="Marker">${DIC.highlighter}</button>
+        <button type="button" class="mdraw-tbtn" data-mtool="eraser" title="Eraser">${DIC.eraser}</button>
+        <button type="button" class="mdraw-tbtn" data-mtool="pan" title="Pan / Move Canvas">${DIC.pan}</button>
         <button type="button" class="mdraw-tbtn" data-mtool="select" title="Select / Move">${DIC.select}</button>
         <button type="button" class="mdraw-tbtn" data-mtool="text" title="Text">${DIC.text}</button>
         <button type="button" class="mdraw-tbtn" data-mtool="rect" title="Rectangle">${DIC.rect}</button>
@@ -812,13 +989,12 @@
         <button type="button" class="mdraw-tbtn" data-mtool="triangle" title="Triangle">${DIC.triangle}</button>
         <button type="button" class="mdraw-tbtn" data-mtool="line" title="Line">${DIC.line}</button>
         <button type="button" class="mdraw-tbtn" data-mtool="arrow" title="Arrow">${DIC.arrow}</button>
-        <button type="button" class="mdraw-tbtn mdraw-chart-btn" id="mdraw-btn-chart" title="Add Chart">${DIC.chart}<span>Chart</span></button>
+        <button type="button" class="mdraw-tbtn mdraw-chart-btn" id="mdraw-btn-chart" title="Add Chart" aria-label="Add Chart">${DIC.chart}</button>
       </div>
 
       <div class="mdraw-subbar">
         <button type="button" class="mdraw-mini-btn" id="mdraw-btn-style" title="Color &amp; Stroke">
           <span class="mdraw-col-dot" id="mdraw-cur-col-dot" style="background:${strokeColor}"></span>
-          <span>Style</span>
         </button>
         <button type="button" class="mdraw-mini-btn" id="mdraw-btn-undo" title="Undo">${DIC.undo}</button>
         <button type="button" class="mdraw-mini-btn" id="mdraw-btn-redo" title="Redo">${DIC.redo}</button>
@@ -826,8 +1002,9 @@
         <button type="button" class="mdraw-mini-btn danger hide" id="mdraw-btn-del" title="Delete Selected">${DIC.trash}</button>
         <div style="flex:1"></div>
         <button type="button" class="mdraw-mini-btn" id="mdraw-zoom-out" title="Zoom Out">−</button>
-        <button type="button" class="mdraw-mini-btn" id="mdraw-zoom-fit" title="Fit Canvas"><span id="mdraw-zoom-lbl">Fit</span></button>
+        <button type="button" class="mdraw-mini-btn" id="mdraw-zoom-fit" title="Fit &amp; Center"><span id="mdraw-zoom-lbl">Fit</span></button>
         <button type="button" class="mdraw-mini-btn" id="mdraw-zoom-in" title="Zoom In">+</button>
+        <button type="button" class="mdraw-mini-btn" id="mdraw-btn-fs" title="Full Screen Draw Pad" aria-label="Full Screen">${DIC.fullscreen}</button>
       </div>
 
       <div class="mdraw-canvas-wrap">
@@ -902,12 +1079,26 @@
     });
     container.querySelector('#mdraw-zoom-fit').addEventListener('click', () => {
       zoom = 0;
+      panX = 0;
+      panY = 0;
       renderCanvas();
     });
     container.querySelector('#mdraw-zoom-in').addEventListener('click', () => {
-      zoom = Math.min(2.0, Number((effectiveScale() + 0.15).toFixed(2)));
+      zoom = Math.min(4.0, Number((effectiveScale() + 0.25).toFixed(2)));
       renderCanvas();
     });
+    const setPadFs = (next, isAuto = false) => {
+      isPadFs = Boolean(next);
+      document.body.classList.toggle('mob-draw-fs', isPadFs);
+      const b = container.querySelector('#mdraw-btn-fs');
+      if (b) {
+        b.classList.toggle('active', isPadFs);
+        b.innerHTML = isPadFs ? DIC.fullscreenExit : DIC.fullscreen;
+      }
+      if (typeof onFullScreenChange === 'function') onFullScreenChange(isPadFs, Boolean(isAuto));
+      requestAnimationFrame(renderCanvas);
+    };
+    container.querySelector('#mdraw-btn-fs')?.addEventListener('click', () => setPadFs(!isPadFs, false));
 
     container.querySelector('#mdraw-btn-clear').addEventListener('click', () => {
       if (!scene.elements.length) return;
@@ -936,18 +1127,94 @@
       if (onToast) onToast('Exported SVG', 'success');
     });
 
-    // Touch & Mouse unified Pointer Events on SVG canvas!
+    // Touch & Mouse unified Pointer Events on SVG canvas (with 2-finger Pinch-to-Zoom + Pan + Eraser + Brushes!)
+    const wrap = container.querySelector('.mdraw-canvas-wrap');
     const svg = container.querySelector('.mdraw-svg');
     let activePointerId = null;
+    const touchPoints = new Map();
+    let pinchState = null;
+
+    if (wrap) {
+      wrap.addEventListener('pointerdown', (e) => {
+        if (e.target === wrap && (tool === 'pan' || isReadOnly)) {
+          activePointerId = e.pointerId;
+          try { wrap.setPointerCapture(e.pointerId); } catch {}
+          activeDrag = { mode: 'pan', startClientX: e.clientX, startClientY: e.clientY, origPanX: panX, origPanY: panY };
+          e.preventDefault();
+        }
+      });
+      wrap.addEventListener('pointermove', (e) => {
+        if (activeDrag && activeDrag.mode === 'pan' && e.pointerId === activePointerId && e.target === wrap) {
+          panX = activeDrag.origPanX + (e.clientX - activeDrag.startClientX);
+          panY = activeDrag.origPanY + (e.clientY - activeDrag.startClientY);
+          applyPanTransform();
+        }
+      });
+      wrap.addEventListener('pointerup', (e) => {
+        if (activeDrag && activeDrag.mode === 'pan' && e.pointerId === activePointerId && e.target === wrap) {
+          activeDrag = null;
+          activePointerId = null;
+        }
+      });
+    }
 
     svg.addEventListener('pointerdown', (e) => {
+      touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // 2-finger Pinch-to-Zoom & Pan anywhere on canvas!
+      if (touchPoints.size === 2) {
+        activeDrag = null;
+        activePointerId = null;
+        eraserCursor = null;
+        const pts = [...touchPoints.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        pinchState = {
+          startDist: dist,
+          startZoom: effectiveScale(),
+          startMidX: midX,
+          startMidY: midY,
+          origPanX: panX,
+          origPanY: panY
+        };
+        e.preventDefault();
+        return;
+      }
+
       if (activePointerId !== null) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       activePointerId = e.pointerId;
       try { svg.setPointerCapture(e.pointerId); } catch {}
       e.preventDefault();
 
+      if (tool === 'pan' || isReadOnly) {
+        activeDrag = {
+          mode: 'pan',
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origPanX: panX,
+          origPanY: panY
+        };
+        return;
+      }
+
       const [px, py] = svgPoint(e);
+
+      if (tool === 'eraser') {
+        const er = Math.max(10, strokeWidth * 2.6);
+        eraserCursor = [px, py];
+        const snapBefore = serialize(scene);
+        const erased = eraseAtPointInScene(scene, px, py, er);
+        activeDrag = { mode: 'erase', didErase: erased, snapBefore, pushedUndo: false };
+        if (erased) {
+          undoStack.push(snapBefore);
+          if (undoStack.length > 40) undoStack.shift();
+          redoStack.length = 0;
+          activeDrag.pushedUndo = true;
+        }
+        renderCanvas();
+        return;
+      }
 
       const resizeHandle = e.target.closest('[data-resize]');
       if (resizeHandle && selectedId && tool === 'select') {
@@ -993,13 +1260,18 @@
       }
 
       pushUndo();
-      if (tool === 'pen') {
+      const isFreehand = tool === 'pen' || tool === 'pencil' || tool === 'brush' || tool === 'highlighter';
+      if (isFreehand) {
+        const defOp = tool === 'highlighter' ? Math.min(strokeOpacity, 0.42) : tool === 'pencil' ? Math.min(strokeOpacity, 0.82) : strokeOpacity;
         const el = {
           id: genElId(),
           type: 'path',
+          toolStyle: tool,
           points: [[px, py]],
           stroke: strokeColor,
           sw: strokeWidth,
+          dash: strokeDash === 'solid' ? '' : strokeDash,
+          opacity: defOp,
           updatedAt: Date.now()
         };
         scene.elements.push(el);
@@ -1019,6 +1291,8 @@
         stroke: strokeColor,
         fill: fillColor,
         sw: strokeWidth,
+        dash: strokeDash === 'solid' ? '' : strokeDash,
+        opacity: strokeOpacity,
         updatedAt: Date.now()
       };
       scene.elements.push(shapeEl);
@@ -1028,15 +1302,55 @@
     });
 
     svg.addEventListener('pointermove', (e) => {
+      if (touchPoints.has(e.pointerId)) {
+        touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (pinchState && touchPoints.size >= 2) {
+        e.preventDefault();
+        const pts = [...touchPoints.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        zoom = Math.max(0.25, Math.min(4.0, Number((pinchState.startZoom * (dist / pinchState.startDist)).toFixed(2))));
+        panX = pinchState.origPanX + (midX - pinchState.startMidX);
+        panY = pinchState.origPanY + (midY - pinchState.startMidY);
+        renderCanvas();
+        return;
+      }
+
       if (!activeDrag || e.pointerId !== activePointerId) return;
       e.preventDefault();
+
+      if (activeDrag.mode === 'pan') {
+        panX = activeDrag.origPanX + (e.clientX - activeDrag.startClientX);
+        panY = activeDrag.origPanY + (e.clientY - activeDrag.startClientY);
+        applyPanTransform();
+        return;
+      }
+
       const [px, py] = svgPoint(e);
+      if (activeDrag.mode === 'erase') {
+        const er = Math.max(10, strokeWidth * 2.6);
+        eraserCursor = [px, py];
+        if (eraseAtPointInScene(scene, px, py, er)) {
+          if (!activeDrag.pushedUndo) {
+            undoStack.push(activeDrag.snapBefore);
+            if (undoStack.length > 40) undoStack.shift();
+            redoStack.length = 0;
+            activeDrag.pushedUndo = true;
+          }
+          activeDrag.didErase = true;
+        }
+        renderCanvas();
+        return;
+      }
+
       const { mode, el } = activeDrag;
 
       if (mode === 'draw') {
         if (el.type === 'path') {
           const last = el.points[el.points.length - 1];
-          if (!last || Math.hypot(px - last[0], py - last[1]) >= 2.5) {
+          if (!last || Math.hypot(px - last[0], py - last[1]) >= 2.2) {
             el.points.push([px, py]);
             el.updatedAt = Date.now();
             renderCanvas();
@@ -1067,11 +1381,25 @@
     });
 
     const finishPointer = (e) => {
+      touchPoints.delete(e.pointerId);
+      if (touchPoints.size < 2) pinchState = null;
       if (e.pointerId !== activePointerId) return;
       activePointerId = null;
+      eraserCursor = null;
       if (!activeDrag) return;
       const finished = activeDrag;
       activeDrag = null;
+      if (finished.mode === 'pan') return;
+      if (finished.mode === 'erase') {
+        if (finished.didErase) {
+          renderCanvas();
+          syncToolbar();
+          notifyChange();
+        } else {
+          renderCanvas();
+        }
+        return;
+      }
 
       if (finished.mode === 'draw' && finished.el.type !== 'path') {
         if (Math.abs(finished.el.w) < 6 && Math.abs(finished.el.h) < 6) {
@@ -1096,6 +1424,8 @@
 
     return {
       getScene: () => normalizeScene(scene),
+      setFullScreen: setPadFs,
+      isFullScreen: () => isPadFs,
       applyRemoteScene(nextScene) {
         scene = parseOrCreate(nextScene, scene.title);
         if (!activeDrag) {
@@ -1104,6 +1434,7 @@
         }
       },
       destroy() {
+        if (isPadFs) setPadFs(false);
         global.removeEventListener('resize', onResize);
       }
     };

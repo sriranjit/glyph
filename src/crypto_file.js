@@ -19,6 +19,7 @@ const FOOTER = '-----END GLYPH ENCRYPTED FILE-----';
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
+const PBKDF2_ITER = 210000;
 const KEY_LEN = 32;
 
 function isEncryptedBuffer(buf) {
@@ -69,7 +70,15 @@ function parseEnvelopeMeta(armoredText) {
   };
 }
 
-function deriveKey(secret, saltBuf, n = SCRYPT_N, r = SCRYPT_R, p = SCRYPT_P) {
+function deriveKey(secret, saltBuf, opts = {}) {
+  const kdf = opts.kdf || 'pbkdf2';
+  if (kdf === 'pbkdf2') {
+    const iter = Math.min(600000, Math.max(10000, Number(opts.iter) || PBKDF2_ITER));
+    return crypto.pbkdf2Sync(Buffer.from(String(secret), 'utf8'), saltBuf, iter, KEY_LEN, 'sha256');
+  }
+  const n = Math.min(65536, Math.max(1024, Number(opts.n) || SCRYPT_N));
+  const r = Math.min(16, Math.max(1, Number(opts.r) || SCRYPT_R));
+  const p = Math.min(4, Math.max(1, Number(opts.p) || SCRYPT_P));
   return crypto.scryptSync(Buffer.from(String(secret), 'utf8'), saltBuf, KEY_LEN, {
     N: n,
     r,
@@ -95,7 +104,8 @@ function encryptDocument({ content, type = 'plain', eol = 'LF', secret, mode = '
   const cleanHint = String(hint || '').trim().slice(0, 120);
   const salt = crypto.randomBytes(16);
   const iv = crypto.randomBytes(12);
-  const key = deriveKey(cleanSecret, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P);
+  // Use PBKDF2-HMAC-SHA256 (210k iterations) so protected files unlock natively on BOTH Desktop & Mobile WebCrypto!
+  const key = deriveKey(cleanSecret, salt, { kdf: 'pbkdf2', iter: PBKDF2_ITER });
 
   const innerPayload = JSON.stringify({
     v: 1,
@@ -118,10 +128,8 @@ function encryptDocument({ content, type = 'plain', eol = 'LF', secret, mode = '
     mode: cleanMode,
     autoLockMinutes: cleanAutoLock,
     alg: 'aes-256-gcm',
-    kdf: 'scrypt',
-    n: SCRYPT_N,
-    r: SCRYPT_R,
-    p: SCRYPT_P,
+    kdf: 'pbkdf2',
+    iter: PBKDF2_ITER,
     salt: salt.toString('base64'),
     iv: iv.toString('base64'),
     tag: tag.toString('base64'),
@@ -142,15 +150,13 @@ function decryptDocument(armoredText, secret) {
     throw new Error('Enter your password or PIN to unlock this file.');
   }
   const mode = env.mode === 'pin' ? 'pin' : 'encrypt';
-  const n = Math.min(65536, Math.max(1024, Number(env.n) || SCRYPT_N));
-  const r = Math.min(16, Math.max(1, Number(env.r) || SCRYPT_R));
-  const p = Math.min(4, Math.max(1, Number(env.p) || SCRYPT_P));
+  const kdf = env.kdf === 'pbkdf2' ? 'pbkdf2' : 'scrypt';
   const salt = Buffer.from(String(env.salt), 'base64');
   const iv = Buffer.from(String(env.iv), 'base64');
   const tag = Buffer.from(String(env.tag), 'base64');
   const ct = Buffer.from(String(env.ct), 'base64');
 
-  const key = deriveKey(cleanSecret, salt, n, r, p);
+  const key = deriveKey(cleanSecret, salt, { kdf, iter: env.iter, n: env.n, r: env.r, p: env.p });
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     decipher.setAAD(Buffer.from(`GLYPH-ENC-V1:${mode}`, 'utf8'));

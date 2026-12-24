@@ -37,6 +37,8 @@
           updatedAt: now
         }
       ],
+      schedules: [],
+      bookmarks: [],
       settings: {
         theme: 'dark', // dark | light
         fontSize: 15,
@@ -64,6 +66,8 @@
         todos: Array.isArray(parsed.todos) ? parsed.todos : def.todos,
         trackers: Array.isArray(parsed.trackers) ? parsed.trackers : [],
         stickies: Array.isArray(parsed.stickies) ? parsed.stickies : def.stickies,
+        schedules: Array.isArray(parsed.schedules) ? parsed.schedules : [],
+        bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
         settings: mergedSettings
       };
     } catch {
@@ -104,6 +108,8 @@
       todos: Array.isArray(data.todos) ? data.todos : [],
       trackers: Array.isArray(data.trackers) ? data.trackers : [],
       stickies: Array.isArray(data.stickies) ? data.stickies : [],
+      schedules: Array.isArray(data.schedules) ? data.schedules : [],
+      bookmarks: Array.isArray(data.bookmarks) ? data.bookmarks : [],
       settings: { ...def.settings, ...(data.settings || {}) }
     };
   }

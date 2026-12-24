@@ -22,6 +22,16 @@
     check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
     floatWin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><rect x="11" y="11" width="8" height="8" rx="1.5" fill="currentColor" fill-opacity="0.22"/></svg>',
     draw: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/></svg>',
+    bell: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+    calendar: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+    bookmark: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
+    fullscreen: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+    fullscreenExit: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>',
+    shield: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    pdf: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+    photo: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+    upload: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
     close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
   };
 
@@ -31,7 +41,14 @@
   let activeTab = 'notes'; // notes | todo | tracker | stickies
   let activeNoteId = null;
   let activeTrackerId = null;
+  let activePdfView = null; // { id, title, blobId, bytes, ctrl }
   let activeDrawController = null;
+  let userFullScreen = false;
+  let landscapeAutoFs = false;
+  let landscapeFsDismissed = false;
+  let unlockedNoteSecrets = new Map(); // noteId -> plaintext secret in-memory ONLY
+  let firedScheduleIds = new Set();
+  let importMode = 'txt'; // 'txt' | 'json' | 'bm-doc' | 'bm-photo' | 'pdf'
   let noteSearch = '';
   let noteSelectMode = false;
   let selectedNoteIds = new Set();
@@ -105,6 +122,9 @@
       try { activeDrawController.destroy(); } catch {}
       activeDrawController = null;
     }
+    userFullScreen = false;
+    document.body.classList.remove('mob-draw-fs');
+    syncNativeFullScreen(false);
   }
 
   function renderSanitizedMarkdown(mdText) {
@@ -369,7 +389,59 @@
     }
   }
 
-  async function copyText(text) {
+  function recordMobileClip(text, sensitive = false) {
+    if (sensitive) return;
+    const clean = String(text || '').trim();
+    if (!clean || clean.length > 20000) return;
+    state.clipRing = state.clipRing || [];
+    state.clipRing = state.clipRing.filter((x) => x.text !== clean);
+    state.clipRing.unshift({ id: GM.Storage.genId('clp'), text: clean, ts: Date.now() });
+    if (state.clipRing.length > 15) state.clipRing.length = 15;
+    persist();
+  }
+
+  function openMobileClipRingSheet(onInsert = null) {
+    state.clipRing = state.clipRing || [];
+    const listHtml = state.clipRing.length
+      ? `<div class="msch-list">${state.clipRing.map((c) => `
+          <div class="msch-card">
+            <div class="msch-info" data-mclip-use="${esc(c.id)}">
+              <div class="msch-title">${esc(c.text.replace(/\s+/g, ' ').slice(0, 80))}</div>
+              <div class="msch-meta">${c.text.length} chars · ${esc(formatRelTime(c.ts))}</div>
+            </div>
+            <button type="button" class="mini-del" data-mclip-del="${esc(c.id)}" aria-label="Remove">×</button>
+          </div>`).join('')}</div>`
+      : '<div style="text-align:center;padding:22px 8px;color:var(--fg-muted);font-size:13px">Clipboard Ring is empty. Copy non-encrypted notes or stickies to populate your paste stack.</div>';
+
+    openSheet({
+      title: 'Clipboard Ring',
+      bodyHtml: `
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px">Tap any snippet to ${onInsert ? 'insert at cursor' : 'copy'}. Encrypted notes are never stored here.</div>
+        ${listHtml}
+      `,
+      onBind(body, close) {
+        body.querySelectorAll('[data-mclip-use]').forEach((el) => {
+          el.addEventListener('click', async () => {
+            const it = (state.clipRing || []).find((x) => x.id === el.dataset.mclipUse);
+            if (!it) return;
+            close();
+            if (typeof onInsert === 'function') onInsert(it.text);
+            else { await copyText(it.text); toast('Copied snippet', 'success'); }
+          });
+        });
+        body.querySelectorAll('[data-mclip-del]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.clipRing = (state.clipRing || []).filter((x) => x.id !== btn.dataset.mclipDel);
+            persist();
+            openMobileClipRingSheet(onInsert);
+          });
+        });
+      }
+    });
+  }
+
+  async function copyText(text, sensitive = false) {
+    if (!sensitive) recordMobileClip(text, false);
     try {
       if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.Clipboard) {
         await global.Capacitor.Plugins.Clipboard.write({ string: String(text || '') });
@@ -537,9 +609,17 @@
     }
   }
 
+  function getSafeStateForStorage() {
+    return {
+      ...state,
+      notes: (state.notes || []).map((n) => (n && n.encrypted ? { ...n, content: '' } : n))
+    };
+  }
+
   function persist() {
-    GM.Storage.save(state);
+    GM.Storage.save(getSafeStateForStorage());
     pushStickiesToOverlay();
+    syncSharedTrackerWatchers();
   }
 
   function applyTheme() {
@@ -575,7 +655,7 @@
         if (activeTrackerId === itemId) updateTrackerSyncPill(trk);
       }
     },
-    onRemoteUpdate({ itemId, kind, data }) {
+    onRemoteUpdate({ itemId, kind, data, isInitial = false, isOwnSender = false }) {
       if (kind === 'draw' || (data && data.kind === 'glyph-draw')) {
         const note = state.notes.find((n) => n.id === itemId);
         if (!note || !note.syncShareCode || !GM.Draw) return;
@@ -614,9 +694,31 @@
         if (!note || !note.syncShareCode) return;
         const remoteContent = String((data && data.content) ?? '').replace(/\r\n/g, '\n');
         const remoteTitle = String((data && data.title) || '').trim();
+        const isEncRemote = Boolean((data && data.encrypted) || (GM.CryptoFile && GM.CryptoFile.isEncryptedContent(remoteContent)));
+        if (isEncRemote) {
+          note.encrypted = true;
+          note.encryptedBlob = remoteContent;
+          if (remoteTitle && remoteTitle !== note.title) note.title = remoteTitle;
+          const sec = unlockedNoteSecrets.get(note.id);
+          if (sec && GM.CryptoFile) {
+            GM.CryptoFile.decryptDocument(remoteContent, sec).then((dec) => {
+              note.content = dec.content;
+              note.updatedAt = Date.now();
+              persist();
+              if (activeNoteId === note.id) renderNoteEditor(note);
+            }).catch(() => {});
+          } else {
+            note.content = '';
+            persist();
+            if (activeNoteId === note.id) renderNoteEditor(note);
+          }
+          return;
+        }
         const remoteIsMd = Boolean((data && data.fileType === 'md') || /\.(md|markdown)$/i.test(remoteTitle));
         if (remoteIsMd && note.fileType !== 'md') note.fileType = 'md';
-        const merged = GM.Merge.mergeText3Way(note.syncBaseContent, note.content, remoteContent);
+        const merged = note.syncReadOnly
+          ? remoteContent
+          : GM.Merge.mergeText3Way(note.syncBaseContent, note.content, remoteContent);
         note.syncBaseContent = merged;
         if (remoteTitle && remoteTitle !== note.title) note.title = remoteTitle;
         if (merged !== note.content) {
@@ -642,7 +744,7 @@
             updateNoteStats(merged);
           }
         }
-        if (merged !== remoteContent) {
+        if (!note.syncReadOnly && merged !== remoteContent) {
           scheduleLivePush('file', note, 250);
         }
         return;
@@ -650,36 +752,131 @@
 
       const trk = state.trackers.find((t) => t.id === itemId);
       if (!trk || !trk.syncShareCode) return;
-      const mergedData = GM.Merge.mergeTrackerRemoteData(trk.data, data);
+      const beforeObj = trk.data;
+      const mergedData = trk.syncReadOnly
+        ? GM.Merge.normalizeTrackerData(data, trk.data.title)
+        : GM.Merge.mergeTrackerRemoteData(trk.data, data);
       const mergedStr = JSON.stringify(mergedData);
       const remoteStr = JSON.stringify(GM.Merge.normalizeTrackerData(data, trk.data.title));
-      if (mergedStr !== JSON.stringify(trk.data)) {
+      if (mergedStr !== JSON.stringify(beforeObj)) {
+        const changeSummary = (!isInitial && !isOwnSender) ? summarizeMobTrackerChanges(beforeObj, mergedData) : '';
         trk.data = mergedData;
         trk.updatedAt = Date.now();
         persist();
         if (activeTrackerId === trk.id) renderTrackerDetail(trk);
+        else if (activeTab === 'tracker' && !activeNoteId && !activePdfView) renderTrackerList();
+        if (changeSummary) {
+          notifyMobPeerTrackerChange(trk, changeSummary);
+        }
       }
-      if (mergedStr !== remoteStr) {
+      if (!trk.syncReadOnly && mergedStr !== remoteStr) {
         scheduleLivePush('tracker', trk, 250);
       }
     }
   });
 
+  const mobTrackerNotifCooldown = new Map();
+  function summarizeMobTrackerChanges(prevObj, nextObj) {
+    if (!prevObj || !nextObj) return 'Tracker updated';
+    const doneCol = (nextObj.columns || []).find((c) => c.type === 'checkbox');
+    const textCol = (nextObj.columns || []).find((c) => c.type === 'text') || (nextObj.columns || []).find((c) => c.type !== 'checkbox');
+    const colNames = new Map((nextObj.columns || []).map((c) => [c.id, c.name || 'Field']));
+    const mapRows = (obj) => {
+      const m = new Map();
+      for (const s of obj.sections || []) for (const r of s.rows || []) m.set(r.id, r);
+      return m;
+    };
+    const prevRows = mapRows(prevObj);
+    const nextRows = mapRows(nextObj);
+    const changes = [];
+    for (const [id, r] of nextRows.entries()) {
+      const label = String((textCol && r.cells && r.cells[textCol.id]) || '').trim().slice(0, 36) || 'an item';
+      if (!prevRows.has(id)) { changes.push(`Added "${label}"`); continue; }
+      const old = prevRows.get(id);
+      if (doneCol && Boolean(old.cells?.[doneCol.id]) !== Boolean(r.cells?.[doneCol.id])) {
+        changes.push(`${r.cells[doneCol.id] ? 'Completed' : 'Reopened'} "${label}"`);
+      } else {
+        for (const [cid, val] of Object.entries(r.cells || {})) {
+          if (cid === (doneCol && doneCol.id)) continue;
+          if (String(old.cells?.[cid] ?? '') !== String(val ?? '')) {
+            changes.push(`Updated ${colNames.get(cid) || 'field'} on "${label}"`);
+            break;
+          }
+        }
+      }
+    }
+    let removed = 0;
+    for (const id of prevRows.keys()) if (!nextRows.has(id)) removed++;
+    if (removed > 0) changes.push(`Removed ${removed} item${removed === 1 ? '' : 's'}`);
+    if (!changes.length && prevObj.title !== nextObj.title) changes.push(`Renamed to "${nextObj.title}"`);
+    return !changes.length ? 'Updated tracker' : changes.length === 1 ? changes[0] : `${changes[0]} (+${changes.length - 1} more)`;
+  }
+
+  function notifyMobPeerTrackerChange(trk, summary) {
+    const now = Date.now();
+    const last = mobTrackerNotifCooldown.get(trk.id) || 0;
+    if (now - last < 2200) return;
+    mobTrackerNotifCooldown.set(trk.id, now);
+    const title = (trk.data && trk.data.title) || 'Shared Tracker';
+    toast(`🔔 ${title}: ${summary}`, 'info', 4600);
+    const sys = getSystemPlugin();
+    if (sys && typeof sys.showInstantNotification === 'function') {
+      sys.showInstantNotification({ id: `trk_${trk.id}_${Math.floor(now / 3000)}`, title: `Shared Tracker · ${title}`, body: summary }).catch(() => {});
+    }
+  }
+
+  function syncSharedTrackerWatchers() {
+    if (!syncClient || typeof syncClient.watchTrackers !== 'function') return;
+    const entries = (state.trackers || [])
+      .filter((t) => !t.archived && t.syncShareCode)
+      .map((t) => ({ itemId: t.id, shareCode: t.syncOwnerShareCode || t.syncShareCode }));
+    syncClient.watchTrackers(entries);
+  }
+
   function scheduleLivePush(kind, item, delayMs = 450) {
-    if (!item || !item.syncShareCode) return;
+    if (!item || !item.syncShareCode || item.syncReadOnly) return;
     clearTimeout(syncPushTimer);
     syncPushTimer = setTimeout(async () => {
       syncPushTimer = null;
-      if (!item.syncShareCode) return;
+      if (!item.syncShareCode || item.syncReadOnly) return;
+      const pushCode = item.syncOwnerShareCode || item.syncShareCode;
+      if (item.encrypted && GM.CryptoFile) {
+        const sec = unlockedNoteSecrets.get(item.id);
+        let armored = item.encryptedBlob || '';
+        if (sec) {
+          try {
+            armored = await GM.CryptoFile.encryptDocument({
+              content: String(item.content || ''),
+              type: isDrawNote(item) ? 'draw' : isMarkdownNote(item) ? 'md' : 'plain',
+              secret: sec,
+              mode: item.encMode || 'encrypt',
+              hint: item.encHint || ''
+            });
+            item.encryptedBlob = armored;
+            persist();
+          } catch {}
+        }
+        if (!armored) return;
+        await syncClient.pushPayload(item.id, pushCode, {
+          v: 1,
+          kind: 'file',
+          encrypted: true,
+          fileType: isDrawNote(item) ? 'draw' : isMarkdownNote(item) ? 'md' : 'plain',
+          title: item.title || 'Protected Note.gsec',
+          content: armored,
+          updatedAt: Date.now()
+        });
+        return;
+      }
       if (kind === 'draw') {
         if (!GM.Draw) return;
         const scene = GM.Draw.parseOrCreate(item.content, item.title);
         scene.title = String(item.title || scene.title || 'Shared Drawing').replace(/\.gdraw$/i, '');
-        await syncClient.pushPayload(item.id, item.syncShareCode, scene);
+        await syncClient.pushPayload(item.id, pushCode, scene);
       } else if (kind === 'file') {
         const text = String(item.content || '').replace(/\r\n/g, '\n');
         const isMd = isMarkdownNote(item);
-        const res = await syncClient.pushPayload(item.id, item.syncShareCode, {
+        const res = await syncClient.pushPayload(item.id, pushCode, {
           v: 1,
           kind: 'file',
           fileType: isMd ? 'md' : 'plain',
@@ -692,7 +889,7 @@
           persist();
         }
       } else {
-        await syncClient.pushPayload(item.id, item.syncShareCode, item.data);
+        await syncClient.pushPayload(item.id, pushCode, item.data);
       }
     }, delayMs);
   }
@@ -772,6 +969,55 @@
     if (lb) lb.remove();
   }
 
+  function exportQrPng(shareCode, label = 'GlyphBook-QR') {
+    if (!shareCode || typeof global.qrcode !== 'function') return false;
+    try {
+      const qr = global.qrcode(0, 'M');
+      qr.addData(String(shareCode), 'Byte');
+      qr.make();
+      const n = qr.getModuleCount();
+      const scale = Math.max(8, Math.floor(640 / (n + 8)));
+      const quiet = 4;
+      const qrPx = (n + quiet * 2) * scale;
+      const padX = 44;
+      const topPad = 48;
+      const botPad = 56;
+      const canvas = document.createElement('canvas');
+      canvas.width = qrPx + padX * 2;
+      canvas.height = qrPx + topPad + botPad;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 22px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(label || 'GlyphBook Live Sync').slice(0, 38), canvas.width / 2, 32);
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect(padX + (c + quiet) * scale, topPad + (r + quiet) * scale, scale, scale);
+          }
+        }
+      }
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 15px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('Scan or Upload in GlyphBook Live Sync', canvas.width / 2, canvas.height - 22);
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      const safeName = String(label || 'glyphbook').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'glyphbook';
+      a.download = `${safeName}-qr.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast(`Exported ${safeName}-qr.png`, 'success');
+      return true;
+    } catch {
+      toast('Could not export QR image', 'error');
+      return false;
+    }
+  }
+
   function openLargeQrLightbox(shareCode, label = 'Live Sync QR') {
     closeLargeQrLightbox();
     const bigSvg = buildQrSvg(shareCode, 340);
@@ -781,32 +1027,149 @@
     el.className = 'qr-lightbox';
     el.innerHTML = `
       <div class="qr-lightbox-title">${esc(label)}</div>
-      <div class="qr-lightbox-sub">Hold camera steady to scan</div>
+      <div class="qr-lightbox-sub">Hold camera steady to scan or export PNG</div>
       <div class="qr-lightbox-card" id="qr-lightbox-card">${bigSvg}</div>
-      <button type="button" class="btn btn-primary" id="qr-lightbox-close" style="min-width:140px">Close Large QR</button>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button type="button" class="btn" id="qr-lightbox-export" style="min-width:130px">Export QR (PNG)</button>
+        <button type="button" class="btn btn-primary" id="qr-lightbox-close" style="min-width:130px">Close Large QR</button>
+      </div>
     `;
+    el.querySelector('#qr-lightbox-export')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      exportQrPng(shareCode, label);
+    });
     el.addEventListener('click', (e) => {
       if (e.target === el || e.target.closest('#qr-lightbox-close')) closeLargeQrLightbox();
     });
     document.body.appendChild(el);
   }
 
+  /* ---------- Full Screen (Portrait Manual + Auto Landscape on Rotate) & Native System ---------- */
+  function getSystemPlugin() {
+    if (global.__GLYPH_MOCK_SYSTEM) return global.__GLYPH_MOCK_SYSTEM;
+    return (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.GlyphSystem) || null;
+  }
+
+  function detectLandscape() {
+    const orientType = (global.screen && global.screen.orientation && global.screen.orientation.type) || '';
+    const isWideShort = global.innerWidth > global.innerHeight && global.innerHeight <= 640;
+    if (/^landscape/i.test(orientType) && global.innerWidth > global.innerHeight) return true;
+    return isWideShort;
+  }
+
+  function syncNativeFullScreen(enabled) {
+    const on = Boolean(enabled);
+    const exitPill = $('#btn-exit-fs');
+    if (exitPill) exitPill.classList.toggle('hide', !on);
+    const sys = getSystemPlugin();
+    if (sys && typeof sys.setFullScreen === 'function') {
+      sys.setFullScreen({ enabled: on }).catch(() => {});
+    }
+  }
+
+  function applyFullScreenState() {
+    const isLand = detectLandscape();
+    if (!isLand) landscapeFsDismissed = false;
+    landscapeAutoFs = isLand;
+    const inDraw = Boolean(activeDrawController);
+    const inPdf = Boolean(activePdfView && activePdfView.ctrl);
+
+    // Full Screen Mode ONLY inside Draw Pad or PDF Viewer (auto-engages on landscape phone rotation!)
+    if (!inDraw && !inPdf) {
+      document.body.classList.remove('mob-draw-fs', 'mob-pdf-fs');
+      syncNativeFullScreen(false);
+      return;
+    }
+
+    const wantAutoLand = Boolean(landscapeAutoFs && !landscapeFsDismissed);
+    if (inDraw && typeof activeDrawController.setFullScreen === 'function') {
+      const target = wantAutoLand || userFullScreen;
+      if (activeDrawController.isFullScreen() !== target) activeDrawController.setFullScreen(target, true);
+      syncNativeFullScreen(target);
+    } else if (inPdf && typeof activePdfView.ctrl.setFullScreen === 'function') {
+      const target = wantAutoLand || userFullScreen;
+      if (activePdfView.ctrl.isFullScreen() !== target) activePdfView.ctrl.setFullScreen(target, true);
+      syncNativeFullScreen(target);
+    }
+  }
+
+  function toggleMobileFullScreen() {
+    const inDraw = Boolean(activeDrawController);
+    const inPdf = Boolean(activePdfView && activePdfView.ctrl);
+    if (!inDraw && !inPdf) {
+      userFullScreen = false;
+      syncNativeFullScreen(false);
+      return;
+    }
+    const currentlyFs = inDraw ? activeDrawController.isFullScreen() : activePdfView.ctrl.isFullScreen();
+    if (currentlyFs) {
+      userFullScreen = false;
+      if (landscapeAutoFs) landscapeFsDismissed = true;
+    } else {
+      userFullScreen = true;
+      landscapeFsDismissed = false;
+    }
+    applyFullScreenState();
+  }
+
+  function cleanupActivePdf() {
+    if (activePdfView) {
+      if (activePdfView.ctrl && typeof activePdfView.ctrl.destroy === 'function') {
+        try { activePdfView.ctrl.destroy(); } catch {}
+      }
+      activePdfView = null;
+    }
+    userFullScreen = false;
+    document.body.classList.remove('mob-pdf-fs');
+    syncNativeFullScreen(false);
+  }
+
+  async function openPdfViewer({ title = 'Document.pdf', blobId = null, bytes = null }) {
+    cleanupActiveDraw();
+    cleanupActivePdf();
+    syncClient.unwatch();
+    activeNoteId = null;
+    activeTrackerId = null;
+    activePdfView = { title, blobId, bytes, ctrl: null };
+    updateChrome();
+    if (!GM.PdfViewer) {
+      toast('PDF viewer unavailable', 'error');
+      return;
+    }
+    activePdfView.ctrl = await GM.PdfViewer.mount($('#main-surface'), {
+      title,
+      blobId,
+      bytes,
+      openSheet,
+      onFullScreenChange(enabled, isAuto) {
+        if (!isAuto) {
+          userFullScreen = Boolean(enabled);
+          if (!enabled && landscapeAutoFs) landscapeFsDismissed = true;
+        }
+        syncNativeFullScreen(enabled);
+      }
+    });
+    applyFullScreenState();
+  }
+
   /* ---------- Navigation & Header Chrome ---------- */
   function updateChrome() {
-    const isDetail = Boolean(activeNoteId || activeTrackerId);
+    const isDetail = Boolean(activeNoteId || activeTrackerId || activePdfView);
     const pill = $('#top-section-pill');
     $('#btn-back').classList.toggle('hide', !isDetail);
     $('#brand-icon').classList.toggle('hide', isDetail);
     if (pill) pill.classList.toggle('hide', isDetail);
     $('#bottom-nav').classList.toggle('hide', isDetail);
     $('#fab-add').classList.toggle('hide', isDetail || activeTab === 'todo' || (activeTab === 'notes' && noteSelectMode));
-    $('#main-surface').classList.toggle('editor-mode', Boolean(activeNoteId));
+    $('#main-surface').classList.toggle('editor-mode', Boolean(activeNoteId || activePdfView));
 
     document.querySelectorAll('.nav-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === activeTab);
     });
 
-    if (activeNoteId) {
+    if (activePdfView) {
+      $('#top-title').textContent = activePdfView.title || 'PDF Document';
+    } else if (activeNoteId) {
       const note = state.notes.find((n) => n.id === activeNoteId);
       $('#top-title').textContent = (note && note.title) || 'Note';
     } else if (activeTrackerId) {
@@ -834,8 +1197,13 @@
   }
 
   function goBack() {
-    if (noteSelectMode && activeTab === 'notes' && !activeNoteId) {
+    if (noteSelectMode && activeTab === 'notes' && !activeNoteId && !activePdfView) {
       exitNoteSelectMode(true);
+      return true;
+    }
+    if (activePdfView) {
+      cleanupActivePdf();
+      render();
       return true;
     }
     if (activeNoteId || activeTrackerId) {
@@ -851,6 +1219,7 @@
 
   function switchTab(tab) {
     if (noteSelectMode) exitNoteSelectMode(false);
+    if (activePdfView) cleanupActivePdf();
     if (activeNoteId || activeTrackerId) {
       cleanupActiveDraw();
       syncClient.unwatch();
@@ -929,7 +1298,7 @@
     const list = [...state.notes]
       .filter((n) => Boolean(n.archived) === viewingArchived)
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .filter((n) => !q || (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q));
+      .filter((n) => !q || (n.title || '').toLowerCase().includes(q) || (!n.encrypted && (n.content || '').toLowerCase().includes(q)));
 
     // Keep selection scoped cleanly to currently visible notes
     if (noteSelectMode) {
@@ -948,10 +1317,14 @@
           .map((n) => {
             const isDraw = isDrawNote(n);
             const isMd = !isDraw && isMarkdownNote(n);
+            const isLocked = isNoteLocked(n);
             const isSel = noteSelectMode && selectedNoteIds.has(n.id);
             let bodySnippetHtml = '';
             let metaLeft = '';
-            if (isDraw && GM.Draw) {
+            if (isLocked) {
+              bodySnippetHtml = '<div class="card-snippet">🔒 Password-protected note — tap to unlock</div>';
+              metaLeft = 'AES-256-GCM Encrypted';
+            } else if (isDraw && GM.Draw) {
               const st = GM.Draw.getStats(n.content);
               const thumbSvg = GM.Draw.renderThumbnailSvg(n.content);
               bodySnippetHtml = thumbSvg
@@ -972,6 +1345,8 @@
                     <div class="card-title">${esc(n.title || (isDraw ? 'Untitled Drawing' : 'Untitled Note'))}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+                    ${n.encrypted ? `<span class="mob-sync-badge lock" style="margin:0;padding:1px 6px;font-size:9.5px">${isLocked ? 'LOCKED' : 'ENC'}</span>` : ''}
+                    ${n.syncReadOnly ? '<span class="mob-ro-badge" style="margin:0;padding:1px 6px;font-size:9.5px">VIEW</span>' : ''}
                     ${isDraw ? '<span class="badge-draw">DRAW</span>' : ''}
                     ${isMd ? '<span class="badge-md">MD</span>' : ''}
                     ${n.syncShareCode ? '<span class="badge-live">LIVE</span>' : ''}
@@ -1105,16 +1480,200 @@
     el.textContent = `${lines} lines · ${words} words · ${str.length} chars`;
   }
 
+  /* ---------- Mobile Password Encryption (AES-256-GCM + PBKDF2-SHA256) ---------- */
+  function isNoteLocked(note) {
+    return Boolean(note && note.encrypted && !unlockedNoteSecrets.has(note.id));
+  }
+
+  function renderLockedNoteView(note) {
+    const meta = (note.encryptedBlob && GM.CryptoFile && GM.CryptoFile.parseMeta(note.encryptedBlob)) || {};
+    const hint = note.encHint || meta.hint || '';
+    const isPin = (note.encMode || meta.mode) === 'pin';
+    $('#main-surface').innerHTML = `
+      <div class="editor-meta-bar">
+        <div style="flex:1;font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(note.title || 'Protected Note')}</div>
+        <button type="button" class="sync-pill" id="btn-note-sync"></button>
+      </div>
+      <div class="mob-lock-screen">
+        <div class="mob-lock-ico">${ICONS.lock}</div>
+        <h3>Protected ${isDrawNote(note) ? 'Drawing' : 'Note'}</h3>
+        <p>Encrypted with AES-256-GCM. Enter your ${isPin ? 'PIN' : 'Password / PIN'} to unlock and view.</p>
+        ${hint ? `<div class="mob-lock-hint">Hint: ${esc(hint)}</div>` : ''}
+        <form id="mob-unlock-form" style="width:100%;max-width:300px;display:flex;flex-direction:column;gap:10px;margin-top:6px">
+          <input type="password" class="text-input" id="mob-unlock-inp" inputmode="${isPin ? 'numeric' : 'text'}" placeholder="Enter ${isPin ? 'PIN' : 'Password / PIN'}…" autocomplete="off" required>
+          <div id="mob-unlock-err" style="font-size:12.5px;color:var(--danger);min-height:16px"></div>
+          <button type="submit" class="btn btn-primary" id="mob-unlock-btn" style="width:100%">Unlock</button>
+        </form>
+        <button type="button" class="btn btn-sm btn-danger" id="mob-lock-del" style="margin-top:8px">Delete Local Copy</button>
+      </div>
+    `;
+    updateEditorSyncPill(note);
+    $('#btn-note-sync')?.addEventListener('click', () => openItemSyncSheet(isDrawNote(note) ? 'draw' : 'file', note));
+    $('#mob-lock-del')?.addEventListener('click', () => {
+      if (note.syncShareCode) syncClient.unwatch();
+      unlockedNoteSecrets.delete(note.id);
+      state.notes = state.notes.filter((n) => n.id !== note.id);
+      persist();
+      activeNoteId = null;
+      render();
+      toast('Protected note deleted', 'info');
+    });
+    const form = $('#mob-unlock-form');
+    const inp = $('#mob-unlock-inp');
+    const errEl = $('#mob-unlock-err');
+    const btn = $('#mob-unlock-btn');
+    setTimeout(() => inp && inp.focus(), 80);
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!GM.CryptoFile) { errEl.textContent = 'Encryption engine unavailable.'; return; }
+      const sec = inp.value;
+      if (!sec) { errEl.textContent = 'Enter your password or PIN.'; return; }
+      btn.disabled = true;
+      btn.textContent = 'Unlocking…';
+      errEl.textContent = '';
+      try {
+        const dec = await GM.CryptoFile.decryptDocument(note.encryptedBlob || '', sec);
+        unlockedNoteSecrets.set(note.id, sec);
+        note.content = dec.content;
+        if (dec.type === 'md') note.fileType = 'md';
+        else if (dec.type === 'draw') note.fileType = 'draw';
+        noteHistory = { noteId: note.id, undo: [note.content || ''], redo: [] };
+        if (isDrawNote(note)) renderDrawEditor(note);
+        else renderNoteEditor(note);
+        toast('Unlocked!', 'success', 1600);
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Unlock';
+        errEl.textContent = (err && err.message) || 'Incorrect Password / PIN.';
+        inp.select();
+      }
+    });
+  }
+
+  function openMobileSecuritySheet(note) {
+    if (!GM.CryptoFile) { toast('Encryption engine unavailable', 'error'); return; }
+    const isProt = Boolean(note.encrypted);
+    openSheet({
+      title: isProt ? 'Protected Note Security' : 'Protect with Password / PIN',
+      bodyHtml: isProt
+        ? `
+          <div style="font-size:13px;color:var(--live);font-weight:700;margin-bottom:10px">
+            ● Protected with AES-256-GCM Encryption
+          </div>
+          <p style="font-size:12.5px;color:var(--fg-secondary);margin:0 0 12px;line-height:1.5">
+            Plaintext is never saved to storage or sent over Live Sync. Lock anytime to clear memory immediately.
+          </p>
+          <div style="display:flex;gap:8px;margin-bottom:14px">
+            <button type="button" class="btn btn-primary" id="mob-sec-lock-now" style="flex:1">${ICONS.lock}<span>Lock Now</span></button>
+            <button type="button" class="btn btn-danger" id="mob-sec-remove">Remove Lock</button>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:12px">
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">Change Password / PIN</div>
+            <div class="field-group"><label>New Password / PIN (min 4 chars)</label><input type="password" class="text-input" id="mob-sec-p1" autocomplete="off"></div>
+            <div class="field-group"><label>Confirm</label><input type="password" class="text-input" id="mob-sec-p2" autocomplete="off"></div>
+            <div class="field-group"><label>Hint (optional)</label><input type="text" class="text-input" id="mob-sec-hint" value="${esc(note.encHint || '')}" placeholder="Optional memory hint…"></div>
+            <div id="mob-sec-err" style="font-size:12px;color:var(--danger);margin-bottom:8px"></div>
+            <button type="button" class="btn" id="mob-sec-save" style="width:100%">Update Password / PIN</button>
+          </div>
+        `
+        : `
+          <p style="font-size:13px;color:var(--fg-secondary);margin:0 0 12px;line-height:1.5">
+            Encrypt this note with <b>AES-256-GCM</b>. Anyone opening the file outside GlyphBook—or via Live Sync—will only see encrypted ciphertext until they enter your Password / PIN.
+          </p>
+          <div class="field-group"><label>Password or PIN (min 4 chars)</label><input type="password" class="text-input" id="mob-sec-p1" placeholder="Enter password or PIN…" autocomplete="off"></div>
+          <div class="field-group"><label>Confirm Password / PIN</label><input type="password" class="text-input" id="mob-sec-p2" placeholder="Re-enter to confirm…" autocomplete="off"></div>
+          <div class="field-group"><label>Optional Hint</label><input type="text" class="text-input" id="mob-sec-hint" placeholder="e.g. Bank vault PIN"></div>
+          <div id="mob-sec-err" style="font-size:12px;color:var(--danger);margin-bottom:8px"></div>
+          <button type="button" class="btn btn-primary" id="mob-sec-save" style="width:100%">Encrypt &amp; Protect</button>
+        `,
+      onBind(body, close) {
+        const errEl = body.querySelector('#mob-sec-err');
+        body.querySelector('#mob-sec-lock-now')?.addEventListener('click', () => {
+          unlockedNoteSecrets.delete(note.id);
+          note.content = '';
+          persist();
+          close();
+          if (activeNoteId === note.id) renderLockedNoteView(note);
+          toast('Note locked', 'info');
+        });
+        body.querySelector('#mob-sec-remove')?.addEventListener('click', () => {
+          if (isNoteLocked(note)) { errEl.textContent = 'Unlock the note first to remove protection.'; return; }
+          note.encrypted = false;
+          note.encryptedBlob = null;
+          note.encHint = '';
+          note.encMode = '';
+          unlockedNoteSecrets.delete(note.id);
+          note.updatedAt = Date.now();
+          persist();
+          if (note.syncShareCode) scheduleLivePush(isDrawNote(note) ? 'draw' : 'file', note, 200);
+          close();
+          if (activeNoteId === note.id) {
+            if (isDrawNote(note)) renderDrawEditor(note);
+            else renderNoteEditor(note);
+          }
+          toast('Encryption removed', 'info');
+        });
+        body.querySelector('#mob-sec-save')?.addEventListener('click', async () => {
+          const p1 = body.querySelector('#mob-sec-p1').value;
+          const p2 = body.querySelector('#mob-sec-p2').value;
+          const hint = (body.querySelector('#mob-sec-hint').value || '').trim();
+          if (!p1 || p1.length < 4) { errEl.textContent = 'Must be at least 4 characters.'; return; }
+          if (p1 !== p2) { errEl.textContent = 'Passwords / PINs do not match.'; return; }
+          const saveBtn = body.querySelector('#mob-sec-save');
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Encrypting…';
+          errEl.textContent = '';
+          try {
+            const mode = /^\d{4,12}$/.test(p1) ? 'pin' : 'encrypt';
+            const armored = await GM.CryptoFile.encryptDocument({
+              content: String(note.content || ''),
+              type: isDrawNote(note) ? 'draw' : isMarkdownNote(note) ? 'md' : 'plain',
+              secret: p1,
+              mode,
+              hint
+            });
+            note.encrypted = true;
+            note.encryptedBlob = armored;
+            note.encMode = mode;
+            note.encHint = hint;
+            unlockedNoteSecrets.set(note.id, p1);
+            note.updatedAt = Date.now();
+            persist();
+            if (note.syncShareCode) scheduleLivePush(isDrawNote(note) ? 'draw' : 'file', note, 200);
+            close();
+            if (activeNoteId === note.id) {
+              if (isDrawNote(note)) renderDrawEditor(note);
+              else renderNoteEditor(note);
+            }
+            toast('Protected with AES-256-GCM!', 'success');
+          } catch (err) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = isProt ? 'Update Password / PIN' : 'Encrypt & Protect';
+            errEl.textContent = (err && err.message) || 'Encryption failed.';
+          }
+        });
+      }
+    });
+  }
+
   function openNote(id, initialMdMode = 'preview') {
     const note = state.notes.find((n) => n.id === id);
     if (!note) return;
     cleanupActiveDraw();
+    cleanupActivePdf();
     activeNoteId = id;
     activeTrackerId = null;
+    if (isNoteLocked(note)) {
+      updateChrome();
+      renderLockedNoteView(note);
+      if (note.syncShareCode) syncClient.watch(note.id, note.syncOwnerShareCode || note.syncShareCode);
+      else syncClient.unwatch();
+      return;
+    }
     if (isDrawNote(note)) {
       updateChrome();
       renderDrawEditor(note);
-      if (note.syncShareCode) syncClient.watch(note.id, note.syncShareCode);
+      if (note.syncShareCode) syncClient.watch(note.id, note.syncOwnerShareCode || note.syncShareCode);
       else syncClient.unwatch();
       return;
     }
@@ -1124,7 +1683,7 @@
     updateChrome();
     renderNoteEditor(note);
     if (note.syncShareCode) {
-      syncClient.watch(note.id, note.syncShareCode);
+      syncClient.watch(note.id, note.syncOwnerShareCode || note.syncShareCode);
     } else {
       syncClient.unwatch();
     }
@@ -1132,13 +1691,17 @@
 
   function renderDrawEditor(note) {
     cleanupActiveDraw();
+    if (isNoteLocked(note)) { renderLockedNoteView(note); return; }
     if (!GM.Draw) {
       toast('Draw module unavailable', 'error');
       return;
     }
+    const readOnly = Boolean(note.syncReadOnly);
     $('#main-surface').innerHTML = `
       <div class="editor-meta-bar">
-        <input type="text" class="editor-title-inp" id="note-editor-title" value="${esc(note.title || '')}" placeholder="Drawing title…">
+        <input type="text" class="editor-title-inp" id="note-editor-title" value="${esc(note.title || '')}" placeholder="Drawing title…"${readOnly ? ' readonly' : ''}>
+        ${readOnly ? '<span class="mob-ro-badge" style="margin:0">View Only</span>' : ''}
+        <button type="button" class="icon-btn" id="btn-draw-protect" title="Password Protection" style="width:32px;height:32px;color:${note.encrypted ? 'var(--warn)' : 'var(--fg-secondary)'}">${note.encrypted ? ICONS.lock : ICONS.shield}</button>
         <button type="button" class="sync-pill" id="btn-note-sync"></button>
         <button type="button" class="mini-del" id="btn-draw-delete" title="Delete Drawing" aria-label="Delete">${ICONS.trash}</button>
       </div>
@@ -1147,18 +1710,22 @@
     updateEditorSyncPill(note);
 
     const titleInp = $('#note-editor-title');
-    titleInp.addEventListener('input', () => {
-      note.title = titleInp.value;
-      note.updatedAt = Date.now();
-      $('#top-title').textContent = note.title || 'Drawing';
-      persist();
-      if (note.syncShareCode) scheduleLivePush('draw', note, 450);
-    });
+    if (!readOnly) {
+      titleInp.addEventListener('input', () => {
+        note.title = titleInp.value;
+        note.updatedAt = Date.now();
+        $('#top-title').textContent = note.title || 'Drawing';
+        persist();
+        if (note.syncShareCode) scheduleLivePush('draw', note, 450);
+      });
+    }
 
+    $('#btn-draw-protect')?.addEventListener('click', () => openMobileSecuritySheet(note));
     $('#btn-note-sync').addEventListener('click', () => openItemSyncSheet('draw', note));
     $('#btn-draw-delete').addEventListener('click', () => {
       cleanupActiveDraw();
       if (note.syncShareCode) syncClient.unwatch();
+      unlockedNoteSecrets.delete(note.id);
       state.notes = state.notes.filter((n) => n.id !== note.id);
       persist();
       activeNoteId = null;
@@ -1168,15 +1735,35 @@
 
     activeDrawController = GM.Draw.mountStudio($('#mdraw-host'), {
       initialScene: GM.Draw.parseOrCreate(note.content, note.title),
+      readOnly,
       openSheet,
       onToast: toast,
+      onFullScreenChange(enabled, isAuto) {
+        if (!isAuto) {
+          userFullScreen = Boolean(enabled);
+          if (!enabled && landscapeAutoFs) landscapeFsDismissed = true;
+        }
+        syncNativeFullScreen(enabled);
+      },
       onChange(nextJson) {
+        if (readOnly) return;
         note.content = nextJson;
         note.updatedAt = Date.now();
-        persist();
+        if (note.encrypted && unlockedNoteSecrets.has(note.id) && GM.CryptoFile) {
+          GM.CryptoFile.encryptDocument({
+            content: nextJson,
+            type: 'draw',
+            secret: unlockedNoteSecrets.get(note.id),
+            mode: note.encMode || 'encrypt',
+            hint: note.encHint || ''
+          }).then((arm) => { note.encryptedBlob = arm; persist(); }).catch(() => {});
+        } else {
+          persist();
+        }
         if (note.syncShareCode) scheduleLivePush('draw', note, 380);
       }
     });
+    applyFullScreenState();
   }
 
   function createNewDrawing(name = '') {
@@ -1202,8 +1789,10 @@
 
   function bindMarkdownPreviewCheckboxes(pvEl, note) {
     if (!pvEl || !note) return;
+    const readOnly = Boolean(note.syncReadOnly);
     const boxes = [...pvEl.querySelectorAll('input[type="checkbox"]')];
     boxes.forEach((cb, cbIdx) => {
+      if (readOnly) { cb.disabled = true; return; }
       cb.addEventListener('change', () => {
         let seen = 0;
         const nextText = String(note.content || '').replace(/^(\s*[-*+]\s+\[)([ xX])(\])/gm, (m, pre, mark, post) => {
@@ -1221,13 +1810,36 @@
     });
   }
 
+  let encReencryptTimer = null;
+  function queueNoteReencrypt(note) {
+    if (!note || !note.encrypted || !GM.CryptoFile) return;
+    const sec = unlockedNoteSecrets.get(note.id);
+    if (!sec) return;
+    clearTimeout(encReencryptTimer);
+    encReencryptTimer = setTimeout(async () => {
+      try {
+        note.encryptedBlob = await GM.CryptoFile.encryptDocument({
+          content: String(note.content || ''),
+          type: isMarkdownNote(note) ? 'md' : 'plain',
+          secret: sec,
+          mode: note.encMode || 'encrypt',
+          hint: note.encHint || ''
+        });
+        persist();
+      } catch {}
+    }, 300);
+  }
+
   function renderNoteEditor(note) {
+    if (isNoteLocked(note)) { renderLockedNoteView(note); return; }
     const isMd = isMarkdownNote(note);
+    const readOnly = Boolean(note.syncReadOnly);
     const showingPreview = isMd && noteMdView === 'preview';
     const wrapClass = state.settings.wordWrap ? '' : ' no-wrap';
     $('#main-surface').innerHTML = `
       <div class="editor-meta-bar">
-        <input type="text" class="editor-title-inp" id="note-editor-title" value="${esc(note.title || '')}" placeholder="Note title…">
+        <input type="text" class="editor-title-inp" id="note-editor-title" value="${esc(note.title || '')}" placeholder="Note title…"${readOnly ? ' readonly' : ''}>
+        ${readOnly ? '<span class="mob-ro-badge" style="margin:0">View Only</span>' : ''}
         <button type="button" class="sync-pill" id="btn-note-sync"></button>
       </div>
       <div class="editor-tools-bar">
@@ -1237,22 +1849,24 @@
           <button type="button" data-mdv="source" class="${!showingPreview ? 'active' : ''}">Source</button>
         </div>
         ` : ''}
-        <button type="button" class="editor-tool-btn" id="btn-ed-type" title="Switch between Plain Text & Markdown">${isMd ? 'MD' : 'TXT'}</button>
-        ${!showingPreview ? `
+        ${!readOnly ? `<button type="button" class="editor-tool-btn" id="btn-ed-type" title="Switch between Plain Text & Markdown">${isMd ? 'MD' : 'TXT'}</button>` : ''}
+        ${!readOnly && !showingPreview ? `
         <button type="button" class="editor-tool-btn" id="btn-ed-undo">Undo</button>
         <button type="button" class="editor-tool-btn" id="btn-ed-redo">Redo</button>
         ` : ''}
+        ${!readOnly ? `<button type="button" class="editor-tool-btn" id="btn-ed-protect" style="${note.encrypted ? 'color:var(--warn);border-color:rgba(245,158,11,0.45)' : ''}">${note.encrypted ? '🔒 Locked' : '🛡 Protect'}</button>` : ''}
+        ${!readOnly && !showingPreview ? '<button type="button" class="editor-tool-btn" id="btn-ed-ring" title="Clipboard Ring">Ring</button>' : ''}
         <button type="button" class="editor-tool-btn" id="btn-ed-copy">Copy</button>
-        <button type="button" class="editor-tool-btn" id="btn-ed-export">Export ${isMd ? '.md' : '.txt'}</button>
+        <button type="button" class="editor-tool-btn" id="btn-ed-export">Export ${note.encrypted ? '.gsec' : isMd ? '.md' : '.txt'}</button>
         <button type="button" class="editor-tool-btn" id="btn-ed-delete" style="color:var(--danger)">Delete</button>
       </div>
       ${showingPreview
         ? `<div class="md-preview-surface" id="note-md-preview" style="font-size:${Number(state.settings.fontSize) || 15}px">${renderSanitizedMarkdown(note.content || '')}</div>`
-        : `<textarea class="editor-textarea${wrapClass}" id="note-editor-ta" style="font-size:${Number(state.settings.fontSize) || 15}px" placeholder="${isMd ? 'Write Markdown…' : 'Start typing…'}">${esc(note.content || '')}</textarea>`
+        : `<textarea class="editor-textarea${wrapClass}" id="note-editor-ta" style="font-size:${Number(state.settings.fontSize) || 15}px" placeholder="${isMd ? 'Write Markdown…' : 'Start typing…'}"${readOnly ? ' readonly' : ''}>${esc(note.content || '')}</textarea>`
       }
       <div class="editor-status-bar">
         <span id="note-editor-stats"></span>
-        <span>${note.syncShareCode ? 'AES-256-GCM Live Sync' : isMd ? (showingPreview ? 'Markdown Preview' : 'Markdown Source') : 'Saved locally'}</span>
+        <span>${readOnly ? 'View-Only Live Sync' : note.encrypted ? '🔒 AES-256-GCM Protected' : note.syncShareCode ? 'AES-256-GCM Live Sync' : isMd ? (showingPreview ? 'Markdown Preview' : 'Markdown Source') : 'Saved locally'}</span>
       </div>
     `;
     updateEditorSyncPill(note);
@@ -1271,7 +1885,10 @@
       });
     });
 
-    $('#btn-ed-type').addEventListener('click', () => {
+    $('#btn-ed-protect')?.addEventListener('click', () => openMobileSecuritySheet(note));
+
+    $('#btn-ed-type')?.addEventListener('click', () => {
+      if (readOnly) return;
       const nextMd = !isMarkdownNote(note);
       note.fileType = nextMd ? 'md' : 'plain';
       if (nextMd && /\.txt$/i.test(note.title || '')) {
@@ -1283,35 +1900,39 @@
       note.updatedAt = Date.now();
       $('#top-title').textContent = note.title || 'Note';
       persist();
+      queueNoteReencrypt(note);
       if (note.syncShareCode) scheduleLivePush('file', note, 250);
       renderNoteEditor(note);
     });
 
-    titleInp.addEventListener('input', () => {
-      note.title = titleInp.value;
-      const nowMd = /\.(md|markdown)$/i.test(note.title || '');
-      if (nowMd && note.fileType !== 'md') note.fileType = 'md';
-      note.updatedAt = Date.now();
-      $('#top-title').textContent = note.title || 'Note';
-      persist();
-      if (note.syncShareCode) scheduleLivePush('file', note, 450);
-    });
+    if (!readOnly) {
+      titleInp.addEventListener('input', () => {
+        note.title = titleInp.value;
+        const nowMd = /\.(md|markdown)$/i.test(note.title || '');
+        if (nowMd && note.fileType !== 'md') note.fileType = 'md';
+        note.updatedAt = Date.now();
+        $('#top-title').textContent = note.title || 'Note';
+        persist();
+        if (note.syncShareCode) scheduleLivePush('file', note, 450);
+      });
 
-    ta?.addEventListener('input', () => {
-      note.content = ta.value;
-      note.updatedAt = Date.now();
-      if (noteHistory.undo[noteHistory.undo.length - 1] !== ta.value) {
-        noteHistory.undo.push(ta.value);
-        if (noteHistory.undo.length > 60) noteHistory.undo.shift();
-        noteHistory.redo = [];
-      }
-      updateNoteStats(ta.value);
-      persist();
-      if (note.syncShareCode) scheduleLivePush('file', note, 450);
-    });
+      ta?.addEventListener('input', () => {
+        note.content = ta.value;
+        note.updatedAt = Date.now();
+        if (noteHistory.undo[noteHistory.undo.length - 1] !== ta.value) {
+          noteHistory.undo.push(ta.value);
+          if (noteHistory.undo.length > 60) noteHistory.undo.shift();
+          noteHistory.redo = [];
+        }
+        updateNoteStats(ta.value);
+        persist();
+        queueNoteReencrypt(note);
+        if (note.syncShareCode) scheduleLivePush('file', note, 450);
+      });
+    }
 
     $('#btn-ed-undo')?.addEventListener('click', () => {
-      if (!ta || noteHistory.undo.length <= 1) return;
+      if (readOnly || !ta || noteHistory.undo.length <= 1) return;
       const cur = noteHistory.undo.pop();
       noteHistory.redo.push(cur);
       const prev = noteHistory.undo[noteHistory.undo.length - 1];
@@ -1320,11 +1941,12 @@
       note.updatedAt = Date.now();
       updateNoteStats(prev);
       persist();
+      queueNoteReencrypt(note);
       if (note.syncShareCode) scheduleLivePush('file', note, 300);
     });
 
     $('#btn-ed-redo')?.addEventListener('click', () => {
-      if (!ta || !noteHistory.redo.length) return;
+      if (readOnly || !ta || !noteHistory.redo.length) return;
       const next = noteHistory.redo.pop();
       noteHistory.undo.push(next);
       ta.value = next;
@@ -1332,15 +1954,48 @@
       note.updatedAt = Date.now();
       updateNoteStats(next);
       persist();
+      queueNoteReencrypt(note);
       if (note.syncShareCode) scheduleLivePush('file', note, 300);
     });
 
+    $('#btn-ed-ring')?.addEventListener('click', () => {
+      openMobileClipRingSheet((txt) => {
+        if (!ta || readOnly) return;
+        const s = ta.selectionStart ?? ta.value.length;
+        const en = ta.selectionEnd ?? s;
+        ta.value = ta.value.slice(0, s) + txt + ta.value.slice(en);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.focus();
+        try { ta.setSelectionRange(s + txt.length, s + txt.length); } catch {}
+      });
+    });
+
     $('#btn-ed-copy').addEventListener('click', async () => {
-      await copyText(note.content || '');
+      await copyText(note.content || '', Boolean(note.encrypted));
       toast('Note copied', 'success');
     });
 
-    $('#btn-ed-export').addEventListener('click', () => {
+    $('#btn-ed-export').addEventListener('click', async () => {
+      if (note.encrypted && GM.CryptoFile) {
+        let blob = note.encryptedBlob || '';
+        const sec = unlockedNoteSecrets.get(note.id);
+        if (sec) {
+          try {
+            blob = await GM.CryptoFile.encryptDocument({
+              content: String(note.content || ''),
+              type: isMarkdownNote(note) ? 'md' : 'plain',
+              secret: sec,
+              mode: note.encMode || 'encrypt',
+              hint: note.encHint || ''
+            });
+            note.encryptedBlob = blob;
+          } catch {}
+        }
+        const base = (note.title || 'protected-note').replace(/\.(txt|md|markdown|gsec)$/i, '');
+        downloadTextFile(`${base}.gsec`, blob, 'text/plain');
+        toast(`Exported encrypted ${base}.gsec`, 'success');
+        return;
+      }
       const ext = isMarkdownNote(note) ? '.md' : '.txt';
       const base = (note.title || 'note').replace(/\.(txt|md|markdown)$/i, '');
       const fname = base + ext;
@@ -1350,6 +2005,7 @@
 
     $('#btn-ed-delete').addEventListener('click', () => {
       if (note.syncShareCode) syncClient.unwatch();
+      unlockedNoteSecrets.delete(note.id);
       state.notes = state.notes.filter((n) => n.id !== note.id);
       persist();
       activeNoteId = null;
@@ -1377,10 +2033,15 @@
     const listHtml = visible.length
       ? `<div class="card-list">${visible
           .map((t) => {
+            const linkedSched = (state.schedules || []).find((s) => s.sourceTodoId === t.id && !s.done);
             const inner = `
               <div class="todo-item${t.done ? ' done' : ''}" data-todo-id="${esc(t.id)}">
                 <input type="checkbox" class="todo-check" data-todo-toggle="${esc(t.id)}"${t.done ? ' checked' : ''}>
-                <div class="todo-text">${esc(t.text)}</div>
+                <div class="todo-text">
+                  <div>${esc(t.text)}</div>
+                  ${linkedSched ? `<div class="todo-sched-tag">${ICONS.bell}<span>${esc(linkedSched.date)} ${esc(linkedSched.time || '')}</span></div>` : ''}
+                </div>
+                <button type="button" class="todo-sched-btn${linkedSched ? ' has-sched' : ''}" data-todo-sched="${esc(t.id)}" title="Schedule reminder notification" aria-label="Schedule reminder">${ICONS.bell}</button>
                 <button type="button" class="prio-chip prio-${esc(t.priority || 'Medium')}" data-todo-prio="${esc(t.id)}" title="Tap to change priority">${esc(t.priority || 'Medium')}</button>
                 <button type="button" class="mini-del" data-todo-del="${esc(t.id)}" aria-label="Delete">×</button>
               </div>`;
@@ -1479,6 +2140,19 @@
     document.querySelectorAll('[data-todo-del]').forEach((btn) => {
       btn.addEventListener('click', () => deleteItemWithUndo('todo', btn.dataset.todoDel));
     });
+
+    document.querySelectorAll('[data-todo-sched]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = state.todos.find((t) => t.id === btn.dataset.todoSched);
+        if (item) {
+          openScheduleSheet({
+            prefillTitle: item.text,
+            prefillNotes: 'Todo reminder',
+            sourceTodoId: item.id
+          });
+        }
+      });
+    });
   }
 
   /* ---------- TAB 3: TRACKER (100% Compatible with Desktop Glyph TODO Tracker) ---------- */
@@ -1565,16 +2239,19 @@
   function openTracker(id) {
     const trk = state.trackers.find((t) => t.id === id);
     if (!trk) return;
+    cleanupActiveDraw();
+    cleanupActivePdf();
     activeTrackerId = id;
     activeNoteId = null;
     updateChrome();
     renderTrackerDetail(trk);
-    if (trk.syncShareCode) syncClient.watch(trk.id, trk.syncShareCode);
+    if (trk.syncShareCode) syncClient.watch(trk.id, trk.syncOwnerShareCode || trk.syncShareCode);
     else syncClient.unwatch();
   }
 
   function renderTrackerDetail(trk) {
     const data = trk.data;
+    const readOnly = Boolean(trk.syncReadOnly);
     const st = trackerStats(data);
     const doneCol = data.columns.find((c) => c.type === 'checkbox');
     const primaryTextCol = data.columns.find((c) => c.type === 'text') || data.columns.find((c) => c.type !== 'checkbox');
@@ -1592,18 +2269,19 @@
                 if (col.type === 'select') {
                   const opts = col.options && col.options.length ? col.options : ['High', 'Medium', 'Low'];
                   return `<label class="trk-field-chip">${esc(col.name)}:
-                    <select data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}">
+                    <select data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}"${readOnly ? ' disabled' : ''}>
                       ${opts.map((o) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}
                     </select>
                   </label>`;
                 }
                 if (col.type === 'date') {
                   return `<label class="trk-field-chip">${esc(col.name)}:
-                    <input type="date" value="${esc(v)}" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}">
+                    <input type="date" value="${esc(v)}" data-trk-date="1" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}"${readOnly ? ' disabled' : ''}>
+                    ${v ? `<button type="button" class="trk-mob-sched-btn" data-trk-sched="${esc(v)}|${esc(taskVal || data.title || 'Tracker Task')}|${esc(col.name)}" title="Schedule notification for ${esc(v)}" aria-label="Schedule">${ICONS.bell}</button>` : ''}
                   </label>`;
                 }
                 return `<label class="trk-field-chip">${esc(col.name)}:
-                  <input type="${col.type === 'number' ? 'number' : 'text'}" value="${esc(v)}" placeholder="…" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}">
+                  <input type="${col.type === 'number' ? 'number' : 'text'}" value="${esc(v)}" placeholder="…" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(col.id)}"${readOnly ? ' readonly' : ''}>
                 </label>`;
               })
               .join('');
@@ -1611,9 +2289,9 @@
             return `
               <div class="trk-row-card${isDone ? ' row-done' : ''}">
                 <div class="trk-row-top">
-                  ${doneCol ? `<input type="checkbox" class="todo-check" data-trk-cb="${esc(sec.id)}|${esc(row.id)}|${esc(doneCol.id)}"${isDone ? ' checked' : ''}>` : ''}
-                  ${primaryTextCol ? `<input type="text" class="trk-row-task" value="${esc(taskVal)}" placeholder="Task description…" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(primaryTextCol.id)}">` : ''}
-                  <button type="button" class="mini-del" data-trk-del-row="${esc(sec.id)}|${esc(row.id)}" aria-label="Delete item">×</button>
+                  ${doneCol ? `<input type="checkbox" class="todo-check" data-trk-cb="${esc(sec.id)}|${esc(row.id)}|${esc(doneCol.id)}"${isDone ? ' checked' : ''}${readOnly ? ' disabled' : ''}>` : ''}
+                  ${primaryTextCol ? `<input type="text" class="trk-row-task" value="${esc(taskVal)}" placeholder="Task description…" data-trk-cell="${esc(sec.id)}|${esc(row.id)}|${esc(primaryTextCol.id)}"${readOnly ? ' readonly' : ''}>` : ''}
+                  ${!readOnly ? `<button type="button" class="mini-del" data-trk-del-row="${esc(sec.id)}|${esc(row.id)}" aria-label="Delete item">×</button>` : ''}
                 </div>
                 ${extrasHtml ? `<div class="trk-row-fields">${extrasHtml}</div>` : ''}
               </div>
@@ -1625,20 +2303,21 @@
           <div class="trk-section">
             <div class="trk-sec-hdr">
               <span class="trk-sec-dot" style="background:${esc(sec.color || '#3b82f6')}"></span>
-              <input type="text" class="trk-sec-title" value="${esc(sec.name)}" data-trk-sec-name="${esc(sec.id)}">
+              <input type="text" class="trk-sec-title" value="${esc(sec.name)}" data-trk-sec-name="${esc(sec.id)}"${readOnly ? ' readonly' : ''}>
               <span class="trk-sec-cnt">${sec.rows.length}</span>
-              <button type="button" class="mini-del" data-trk-del-sec="${esc(sec.id)}" aria-label="Delete section">×</button>
+              ${!readOnly ? `<button type="button" class="mini-del" data-trk-del-sec="${esc(sec.id)}" aria-label="Delete section">×</button>` : ''}
             </div>
             <div>${rowsHtml || '<div style="padding:10px 12px;font-size:12.5px;color:var(--fg-muted)">No items yet</div>'}</div>
-            <button type="button" class="trk-add-row" data-trk-add-row="${esc(sec.id)}">+ Add Item</button>
+            ${!readOnly ? `<button type="button" class="trk-add-row" data-trk-add-row="${esc(sec.id)}">+ Add Item</button>` : ''}
           </div>
         `;
       })
       .join('');
 
     $('#main-surface').innerHTML = `
+      ${readOnly ? '<div class="mob-ro-badge">View-Only Restricted Live Tracker</div>' : ''}
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-        <input type="text" class="text-input" id="trk-title-inp" value="${esc(data.title || 'TODO Tracker')}" style="flex:1;font-weight:700">
+        <input type="text" class="text-input" id="trk-title-inp" value="${esc(data.title || 'TODO Tracker')}" style="flex:1;font-weight:700"${readOnly ? ' readonly' : ''}>
         <button type="button" class="sync-pill" id="btn-trk-sync"></button>
       </div>
       <div class="progress-card">
@@ -1650,13 +2329,14 @@
       </div>
       ${sectionsHtml}
       <div style="display:flex;gap:8px;margin-top:8px">
-        <button type="button" class="btn" id="btn-trk-add-sec" style="flex:1">+ Add Section</button>
-        <button type="button" class="btn btn-danger" id="btn-trk-delete">Delete Tracker</button>
+        ${!readOnly ? '<button type="button" class="btn" id="btn-trk-add-sec" style="flex:1">+ Add Section</button>' : ''}
+        <button type="button" class="btn btn-danger" id="btn-trk-delete" style="${readOnly ? 'flex:1' : ''}">Delete Tracker</button>
       </div>
     `;
     updateTrackerSyncPill(trk);
 
     const commitTrk = (rerender = false) => {
+      if (readOnly) return;
       trk.updatedAt = Date.now();
       persist();
       if (trk.syncShareCode) scheduleLivePush('tracker', trk, 260);
@@ -1665,98 +2345,114 @@
 
     $('#btn-trk-sync').addEventListener('click', () => openItemSyncSheet('tracker', trk));
 
-    $('#trk-title-inp').addEventListener('input', (e) => {
-      data.title = e.target.value;
-      data.titleUpdatedAt = Date.now();
-      $('#top-title').textContent = data.title || 'Tracker';
-      commitTrk(false);
-    });
-
-    document.querySelectorAll('[data-trk-sec-name]').forEach((inp) => {
-      inp.addEventListener('input', () => {
-        const sec = data.sections.find((s) => s.id === inp.dataset.trkSecName);
-        if (sec) { sec.name = inp.value; sec.updatedAt = Date.now(); commitTrk(false); }
+    document.querySelectorAll('[data-trk-sched]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const [dt, taskLabel, colName] = btn.dataset.trkSched.split('|');
+        openScheduleSheet({
+          prefillTitle: taskLabel || data.title || 'Tracker Task',
+          prefillDate: dt,
+          prefillNotes: `${data.title || 'Tracker'} (${colName || 'Date'})`
+        });
       });
     });
 
-    document.querySelectorAll('[data-trk-cb]').forEach((cb) => {
-      cb.addEventListener('change', () => {
-        const [sid, rid, cid] = cb.dataset.trkCb.split('|');
-        const sec = data.sections.find((s) => s.id === sid);
-        const row = sec && sec.rows.find((r) => r.id === rid);
-        if (row) {
-          const now = Date.now();
-          row.cells[cid] = cb.checked;
-          row.cellTimes = row.cellTimes || {};
-          row.cellTimes[cid] = now;
-          row.updatedAt = now;
+    if (!readOnly) {
+      $('#trk-title-inp').addEventListener('input', (e) => {
+        data.title = e.target.value;
+        data.titleUpdatedAt = Date.now();
+        $('#top-title').textContent = data.title || 'Tracker';
+        commitTrk(false);
+      });
+
+      document.querySelectorAll('[data-trk-sec-name]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          const sec = data.sections.find((s) => s.id === inp.dataset.trkSecName);
+          if (sec) { sec.name = inp.value; sec.updatedAt = Date.now(); commitTrk(false); }
+        });
+      });
+
+      document.querySelectorAll('[data-trk-cb]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const [sid, rid, cid] = cb.dataset.trkCb.split('|');
+          const sec = data.sections.find((s) => s.id === sid);
+          const row = sec && sec.rows.find((r) => r.id === rid);
+          if (row) {
+            const now = Date.now();
+            row.cells[cid] = cb.checked;
+            row.cellTimes = row.cellTimes || {};
+            row.cellTimes[cid] = now;
+            row.updatedAt = now;
+            commitTrk(true);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-trk-cell]').forEach((el) => {
+        const isDate = el.type === 'date';
+        const ev = el.tagName === 'SELECT' || isDate ? 'change' : 'input';
+        el.addEventListener(ev, () => {
+          const [sid, rid, cid] = el.dataset.trkCell.split('|');
+          const sec = data.sections.find((s) => s.id === sid);
+          const row = sec && sec.rows.find((r) => r.id === rid);
+          if (row) {
+            const now = Date.now();
+            row.cells[cid] = el.value;
+            row.cellTimes = row.cellTimes || {};
+            row.cellTimes[cid] = now;
+            row.updatedAt = now;
+            commitTrk(isDate);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-trk-add-row]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sec = data.sections.find((s) => s.id === btn.dataset.trkAddRow);
+          if (sec) {
+            sec.rows.push(GM.Merge.createEmptyRow(data.columns));
+            commitTrk(true);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-trk-del-row]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [sid, rid] = btn.dataset.trkDelRow.split('|');
+          const sec = data.sections.find((s) => s.id === sid);
+          if (sec) {
+            sec.rows = sec.rows.filter((r) => r.id !== rid);
+            data.deletedRows = data.deletedRows || {};
+            data.deletedRows[rid] = Date.now();
+            commitTrk(true);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-trk-del-sec]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.dataset.trkDelSec;
+          data.sections = data.sections.filter((s) => s.id !== sid);
+          data.deletedSections = data.deletedSections || {};
+          data.deletedSections[sid] = Date.now();
           commitTrk(true);
-        }
+        });
       });
-    });
 
-    document.querySelectorAll('[data-trk-cell]').forEach((el) => {
-      const ev = el.tagName === 'SELECT' || el.type === 'date' ? 'change' : 'input';
-      el.addEventListener(ev, () => {
-        const [sid, rid, cid] = el.dataset.trkCell.split('|');
-        const sec = data.sections.find((s) => s.id === sid);
-        const row = sec && sec.rows.find((r) => r.id === rid);
-        if (row) {
-          const now = Date.now();
-          row.cells[cid] = el.value;
-          row.cellTimes = row.cellTimes || {};
-          row.cellTimes[cid] = now;
-          row.updatedAt = now;
-          commitTrk(false);
-        }
-      });
-    });
-
-    document.querySelectorAll('[data-trk-add-row]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sec = data.sections.find((s) => s.id === btn.dataset.trkAddRow);
-        if (sec) {
-          sec.rows.push(GM.Merge.createEmptyRow(data.columns));
-          commitTrk(true);
-        }
-      });
-    });
-
-    document.querySelectorAll('[data-trk-del-row]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const [sid, rid] = btn.dataset.trkDelRow.split('|');
-        const sec = data.sections.find((s) => s.id === sid);
-        if (sec) {
-          sec.rows = sec.rows.filter((r) => r.id !== rid);
-          data.deletedRows = data.deletedRows || {};
-          data.deletedRows[rid] = Date.now();
-          commitTrk(true);
-        }
-      });
-    });
-
-    document.querySelectorAll('[data-trk-del-sec]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sid = btn.dataset.trkDelSec;
-        data.sections = data.sections.filter((s) => s.id !== sid);
-        data.deletedSections = data.deletedSections || {};
-        data.deletedSections[sid] = Date.now();
+      $('#btn-trk-add-sec')?.addEventListener('click', () => {
+        const idx = data.sections.length;
+        data.sections.push({
+          id: GM.Storage.genId('sec'),
+          name: `Section ${idx + 1}`,
+          color: GM.Merge.SECTION_COLORS[idx % GM.Merge.SECTION_COLORS.length],
+          collapsed: false,
+          updatedAt: Date.now(),
+          rows: []
+        });
         commitTrk(true);
       });
-    });
-
-    $('#btn-trk-add-sec').addEventListener('click', () => {
-      const idx = data.sections.length;
-      data.sections.push({
-        id: GM.Storage.genId('sec'),
-        name: `Section ${idx + 1}`,
-        color: GM.Merge.SECTION_COLORS[idx % GM.Merge.SECTION_COLORS.length],
-        collapsed: false,
-        updatedAt: Date.now(),
-        rows: []
-      });
-      commitTrk(true);
-    });
+    }
 
     $('#btn-trk-delete').addEventListener('click', () => {
       if (trk.syncShareCode) syncClient.unwatch();
@@ -1925,13 +2621,14 @@
     });
   }
 
-  /* ---------- LIVE SYNC SHARE SHEET (QR + Share Code) ---------- */
+  /* ---------- LIVE SYNC SHARE SHEET (QR + Share Code + Restricted + Protected) ---------- */
   function openItemSyncSheet(kind, item) {
     const isFile = kind === 'file';
     const isDraw = kind === 'draw';
     const isShared = Boolean(item.syncShareCode);
     const label = isDraw ? 'Drawing' : isFile ? 'Note' : 'Tracker';
     const qrHtml = isShared ? buildQrSvg(item.syncShareCode, 176) : '';
+    const isRestrictedOwner = Boolean(item.syncRestricted && item.syncOwnerShareCode && !item.syncReadOnly);
 
     openSheet({
       title: `Live Sync — ${label}`,
@@ -1940,43 +2637,64 @@
           <div style="font-size:13px;color:var(--live);font-weight:700;margin-bottom:8px">
             ● Live Sync Active (AES-256-GCM Encrypted)
           </div>
+          ${item.syncReadOnly ? '<div class="mob-ro-badge">View-Only Restricted Share</div>' : ''}
+          ${isRestrictedOwner ? '<div class="mob-sync-badge">Restricted: Only You Can Edit (Viewers Read-Only)</div>' : ''}
+          ${item.encrypted ? '<div class="mob-sync-badge lock">🔒 Password-Protected Sync (Ciphertext Only)</div>' : ''}
           ${qrHtml ? `<div class="qr-center">
             <div class="qr-frame" id="mob-qr-frame" title="Tap for large scannable QR">${qrHtml}</div>
-            <button type="button" class="btn btn-sm" id="mob-big-qr-btn">${ICONS.expand}<span>View Large QR</span></button>
-            <div style="font-size:12px;color:var(--fg-muted)">Tap QR to enlarge for easy scanning</div>
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" id="mob-big-qr-btn">${ICONS.expand}<span>Large QR</span></button>
+              <button type="button" class="btn btn-sm" id="mob-export-qr-btn"><span>Export QR (PNG)</span></button>
+            </div>
+            <div style="font-size:12px;color:var(--fg-muted)">${isRestrictedOwner ? 'Share this Viewer QR — others can only view' : 'Tap QR to enlarge or export as PNG'}</div>
           </div>` : ''}
           <div class="field-group">
-            <label>Share Code</label>
+            <label>${isRestrictedOwner ? 'Viewer Share Code (Read-Only)' : 'Share Code'}</label>
             <textarea class="text-area" id="mob-share-code" rows="3" readonly>${esc(item.syncShareCode)}</textarea>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary" id="mob-copy-code" style="flex:1">Copy Share Code</button>
+            <button type="button" class="btn btn-primary" id="mob-copy-code" style="flex:1">Copy ${isRestrictedOwner ? 'Viewer ' : ''}Code</button>
+            ${isRestrictedOwner ? '<button type="button" class="btn" id="mob-copy-owner-code">Copy Owner Code</button>' : ''}
             <button type="button" class="btn btn-danger" id="mob-stop-sync">Stop Sync</button>
           </div>
         `
         : `
           <p style="margin:0 0 12px;font-size:13.5px;color:var(--fg-secondary);line-height:1.5">
-            Start 1-tap Live Sync to edit this ${label.toLowerCase()} in real time between <b>Desktop GlyphBook</b> and <b>GlyphBook Mobile</b>. Everything is encrypted locally (AES-256-GCM) before upload.
+            Start 1-tap Live Sync to collaborate in real time between <b>Desktop GlyphBook</b> and <b>GlyphBook Mobile</b>. Everything is encrypted locally (AES-256-GCM) before upload.
           </p>
+          ${item.encrypted ? '<div class="mob-sync-badge lock">🔒 Protected Note: Only encrypted ciphertext is synced — viewers must enter your Password / PIN to unlock.</div>' : ''}
+          <label class="mob-check-row">
+            <input type="checkbox" id="mob-sync-restricted">
+            <span>
+              <b>Restricted Sharing (View-Only for others)</b><br>
+              <span style="color:var(--fg-muted)">Optional: Only you (the creator) can edit. Anyone who joins can view live updates without making changes.</span>
+            </span>
+          </label>
           <div id="mob-sync-fb" style="font-size:12.5px;color:var(--danger);margin-bottom:8px"></div>
           <button type="button" class="btn btn-primary" id="mob-start-sync" style="width:100%">Start Live Sync &amp; Generate QR</button>
         `,
       onBind(body, close) {
-        const openBig = () => openLargeQrLightbox(
-          item.syncShareCode,
-          isDraw ? (item.title || 'Shared Drawing') : isFile ? (item.title || 'Shared Note') : (item.data && item.data.title) || 'Shared Tracker'
-        );
+        const qrTitle = isDraw ? (item.title || 'Shared Drawing') : isFile ? (item.title || 'Shared Note') : (item.data && item.data.title) || 'Shared Tracker';
+        const openBig = () => openLargeQrLightbox(item.syncShareCode, qrTitle);
         body.querySelector('#mob-qr-frame')?.addEventListener('click', openBig);
         body.querySelector('#mob-big-qr-btn')?.addEventListener('click', openBig);
+        body.querySelector('#mob-export-qr-btn')?.addEventListener('click', () => exportQrPng(item.syncShareCode, qrTitle));
 
         body.querySelector('#mob-copy-code')?.addEventListener('click', async () => {
           await copyText(item.syncShareCode);
           toast('Share Code copied!', 'success');
         });
+        body.querySelector('#mob-copy-owner-code')?.addEventListener('click', async () => {
+          await copyText(item.syncOwnerShareCode || item.syncShareCode);
+          toast('Owner Edit Code copied!', 'success');
+        });
 
         body.querySelector('#mob-stop-sync')?.addEventListener('click', () => {
           syncClient.unwatch();
           item.syncShareCode = null;
+          item.syncOwnerShareCode = null;
+          item.syncRestricted = false;
+          item.syncReadOnly = false;
           item.syncStatus = '';
           if (isFile) item.syncBaseContent = null;
           persist();
@@ -1989,12 +2707,39 @@
         body.querySelector('#mob-start-sync')?.addEventListener('click', async () => {
           const btn = body.querySelector('#mob-start-sync');
           const fb = body.querySelector('#mob-sync-fb');
+          const restricted = Boolean(body.querySelector('#mob-sync-restricted')?.checked);
           btn.disabled = true;
           btn.textContent = 'Encrypting & creating room…';
           fb.textContent = '';
 
           let payload;
-          if (isDraw && GM.Draw) {
+          let pushKind = kind;
+          if (item.encrypted && GM.CryptoFile) {
+            let armored = item.encryptedBlob || '';
+            const sec = unlockedNoteSecrets.get(item.id);
+            if (sec) {
+              try {
+                armored = await GM.CryptoFile.encryptDocument({
+                  content: String(item.content || ''),
+                  type: isDraw ? 'draw' : isMarkdownNote(item) ? 'md' : 'plain',
+                  secret: sec,
+                  mode: item.encMode || 'encrypt',
+                  hint: item.encHint || ''
+                });
+                item.encryptedBlob = armored;
+              } catch {}
+            }
+            pushKind = 'file';
+            payload = {
+              v: 1,
+              kind: 'file',
+              encrypted: true,
+              fileType: isDraw ? 'draw' : isMarkdownNote(item) ? 'md' : 'plain',
+              title: item.title || 'Protected Note.gsec',
+              content: armored,
+              updatedAt: Date.now()
+            };
+          } else if (isDraw && GM.Draw) {
             payload = GM.Draw.parseOrCreate(item.content, item.title);
             payload.title = String(item.title || payload.title || 'Shared Drawing').replace(/\.gdraw$/i, '');
           } else if (isFile) {
@@ -2013,19 +2758,23 @@
 
           const res = await syncClient.createRoom({
             itemId: item.id,
-            kind,
+            kind: pushKind,
             payload,
-            dbUrl: state.settings.firebaseDbUrl || ''
+            dbUrl: state.settings.firebaseDbUrl || '',
+            restricted
           });
           if (res && res.ok) {
             item.syncShareCode = res.shareCode;
+            item.syncOwnerShareCode = res.ownerShareCode || null;
+            item.syncRestricted = Boolean(res.restricted);
+            item.syncReadOnly = false;
             item.syncStatus = 'live';
-            if (isFile) item.syncBaseContent = payload.content;
+            if (isFile && !item.encrypted) item.syncBaseContent = payload.content;
             persist();
             if (isFile || isDraw) updateEditorSyncPill(item);
             else updateTrackerSyncPill(item);
             openItemSyncSheet(kind, item);
-            toast('Live Sync active!', 'success');
+            toast(res.restricted ? 'Restricted Live Sync active!' : 'Live Sync active!', 'success');
           } else {
             btn.disabled = false;
             btn.textContent = 'Start Live Sync & Generate QR';
@@ -2036,19 +2785,19 @@
     });
   }
 
-  /* ---------- UNIFIED JOIN SHEET (Camera QR Scanner + Paste Share Code) ---------- */
+  /* ---------- UNIFIED JOIN SHEET (Camera QR Scanner + Upload QR Image + Paste Share Code) ---------- */
   async function joinByCode(rawCode) {
     const code = String(rawCode || '').trim();
     if (!code) return { ok: false, error: 'Please paste or scan a GLYPH1:… Share Code.' };
 
-    const existingNote = state.notes.find((n) => n.syncShareCode === code);
+    const existingNote = state.notes.find((n) => n.syncShareCode === code || n.syncOwnerShareCode === code);
     if (existingNote) {
       closeSheet();
       activeTab = 'notes';
       openNote(existingNote.id);
       return { ok: true, kind: isDrawNote(existingNote) ? 'draw' : 'file', alreadyOpen: true };
     }
-    const existingTrk = state.trackers.find((t) => t.syncShareCode === code);
+    const existingTrk = state.trackers.find((t) => t.syncShareCode === code || t.syncOwnerShareCode === code);
     if (existingTrk) {
       closeSheet();
       activeTab = 'tracker';
@@ -2058,6 +2807,10 @@
 
     const res = await syncClient.joinRoom(code);
     if (!res || !res.ok) return res || { ok: false, error: 'Could not join shared room.' };
+
+    const readOnly = Boolean(res.readOnly);
+    const restricted = Boolean(res.restricted);
+    const ownerShareCode = (!readOnly && restricted) ? res.shareCode : null;
 
     const isDraw = res.kind === 'draw' || (res.data && res.data.kind === 'glyph-draw');
     if (isDraw && GM.Draw) {
@@ -2071,6 +2824,9 @@
         content: GM.Draw.serialize(scene),
         updatedAt: Date.now(),
         syncShareCode: res.shareCode,
+        syncOwnerShareCode: ownerShareCode,
+        syncRestricted: restricted,
+        syncReadOnly: readOnly,
         syncStatus: 'live',
         syncBaseContent: null
       };
@@ -2079,14 +2835,43 @@
       closeSheet();
       activeTab = 'notes';
       openNote(note.id);
-      toast('Joined Live Drawing!', 'success');
-      return { ok: true, kind: 'draw', item: note };
+      toast(readOnly ? 'Joined Live Drawing (View Only)!' : 'Joined Live Drawing!', 'success');
+      return { ok: true, kind: 'draw', readOnly, item: note };
     }
 
     const isFile = res.kind === 'file' || (res.data && res.data.kind === 'file');
     if (isFile) {
       const content = String((res.data && res.data.content) ?? '').replace(/\r\n/g, '\n');
       const rawTitle = String((res.data && res.data.title) || '').trim();
+      const isEnc = Boolean((res.data && res.data.encrypted) || (GM.CryptoFile && GM.CryptoFile.isEncryptedContent(content)));
+      if (isEnc) {
+        const meta = (GM.CryptoFile && GM.CryptoFile.parseMeta(content)) || {};
+        const note = {
+          id: GM.Storage.genId('note'),
+          title: rawTitle || 'Protected Note.gsec',
+          fileType: (res.data && res.data.fileType) || 'plain',
+          content: '',
+          encrypted: true,
+          encryptedBlob: content,
+          encMode: meta.mode || 'encrypt',
+          encHint: meta.hint || '',
+          updatedAt: Date.now(),
+          syncShareCode: res.shareCode,
+          syncOwnerShareCode: ownerShareCode,
+          syncRestricted: restricted,
+          syncReadOnly: readOnly,
+          syncStatus: 'live',
+          syncBaseContent: null
+        };
+        state.notes.unshift(note);
+        persist();
+        closeSheet();
+        activeTab = 'notes';
+        openNote(note.id);
+        toast('Joined Protected Note — enter password to unlock!', 'info');
+        return { ok: true, kind: 'file', encrypted: true, readOnly, item: note };
+      }
+
       const isMd = Boolean((res.data && res.data.fileType === 'md') || /\.(md|markdown)$/i.test(rawTitle));
       const note = {
         id: GM.Storage.genId('note'),
@@ -2095,6 +2880,9 @@
         content,
         updatedAt: Date.now(),
         syncShareCode: res.shareCode,
+        syncOwnerShareCode: ownerShareCode,
+        syncRestricted: restricted,
+        syncReadOnly: readOnly,
         syncStatus: 'live',
         syncBaseContent: content
       };
@@ -2103,8 +2891,8 @@
       closeSheet();
       activeTab = 'notes';
       openNote(note.id, 'preview');
-      toast(isMd ? 'Joined Live Markdown Note!' : 'Joined Live Shared Note!', 'success');
-      return { ok: true, kind: 'file', fileType: note.fileType, item: note };
+      toast(readOnly ? 'Joined Live Note (View Only)!' : isMd ? 'Joined Live Markdown Note!' : 'Joined Live Shared Note!', 'success');
+      return { ok: true, kind: 'file', fileType: note.fileType, readOnly, item: note };
     }
 
     const trk = {
@@ -2112,6 +2900,9 @@
       data: GM.Merge.normalizeTrackerData(res.data || {}, 'Shared Tracker'),
       updatedAt: Date.now(),
       syncShareCode: res.shareCode,
+      syncOwnerShareCode: ownerShareCode,
+      syncRestricted: restricted,
+      syncReadOnly: readOnly,
       syncStatus: 'live'
     };
     state.trackers.unshift(trk);
@@ -2119,8 +2910,53 @@
     closeSheet();
     activeTab = 'tracker';
     openTracker(trk.id);
-    toast('Joined Live Shared Tracker!', 'success');
-    return { ok: true, kind: 'tracker', item: trk };
+    toast(readOnly ? 'Joined Live Tracker (View Only)!' : 'Joined Live Shared Tracker!', 'success');
+    return { ok: true, kind: 'tracker', readOnly, item: trk };
+  }
+
+  function decodeQrFromImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || typeof global.jsQR !== 'function') {
+        reject(new Error('QR image decoder unavailable.'));
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDims = [1400, 900, 520];
+          for (const maxSide of maxDims) {
+            const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+            const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+            const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+            const c = document.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext('2d', { willReadFrequently: true });
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const qr = global.jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+            if (qr && qr.data) {
+              URL.revokeObjectURL(url);
+              resolve(qr.data);
+              return;
+            }
+          }
+          URL.revokeObjectURL(url);
+          reject(new Error('No QR code found in this image.'));
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Could not read the selected image.'));
+      };
+      img.src = url;
+    });
   }
 
   function openJoinSyncSheet() {
@@ -2136,9 +2972,15 @@
             Point camera at Desktop GlyphBook's QR code…
           </div>
         </div>
-        <button type="button" class="btn" id="btn-toggle-qr-cam" style="width:100%;margin-bottom:12px">
-          ${ICONS.qr}<span>Scan QR Code with Camera</span>
-        </button>
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <button type="button" class="btn" id="btn-toggle-qr-cam" style="flex:1">
+            ${ICONS.qr}<span>Scan Camera</span>
+          </button>
+          <button type="button" class="btn" id="btn-upload-qr-img" style="flex:1">
+            ${ICONS.upload}<span>Upload QR Image</span>
+          </button>
+          <input type="file" id="qr-img-file-inp" class="sr-file-inp" accept="image/*">
+        </div>
         <div class="field-group">
           <label>Or Paste GLYPH1:… Share Code</label>
           <textarea class="text-area" id="join-code-inp" rows="3" placeholder="GLYPH1:…"></textarea>
@@ -2150,6 +2992,8 @@
         const scanArea = body.querySelector('#qr-scan-area');
         const video = body.querySelector('#qr-video');
         const camBtn = body.querySelector('#btn-toggle-qr-cam');
+        const uploadBtn = body.querySelector('#btn-upload-qr-img');
+        const qrFileInp = body.querySelector('#qr-img-file-inp');
         const codeInp = body.querySelector('#join-code-inp');
         const fb = body.querySelector('#join-fb');
         const submitBtn = body.querySelector('#btn-join-submit');
@@ -2163,7 +3007,7 @@
             stream = null;
           }
           scanArea.classList.add('hide');
-          camBtn.innerHTML = `${ICONS.qr}<span>Scan QR Code with Camera</span>`;
+          camBtn.innerHTML = `${ICONS.qr}<span>Scan Camera</span>`;
         };
         activeScannerCleanup = stopCam;
 
@@ -2179,10 +3023,34 @@
           }
         };
 
+        uploadBtn.addEventListener('click', () => {
+          stopCam();
+          qrFileInp.value = '';
+          qrFileInp.click();
+        });
+
+        qrFileInp.addEventListener('change', async () => {
+          const f = qrFileInp.files && qrFileInp.files[0];
+          if (!f) return;
+          fb.textContent = '';
+          try {
+            const decodedText = await decodeQrFromImageFile(f);
+            if (!decodedText.startsWith('GLYPH1:')) {
+              fb.textContent = 'QR decoded, but it is not a GlyphBook Share Code (GLYPH1:…).';
+              return;
+            }
+            codeInp.value = decodedText;
+            toast('QR code detected from image!', 'success', 1600);
+            runJoin(decodedText);
+          } catch (err) {
+            fb.textContent = (err && err.message) || 'Could not decode QR from image.';
+          }
+        });
+
         camBtn.addEventListener('click', async () => {
           if (stream) { stopCam(); return; }
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            fb.textContent = 'Camera unavailable — paste the GLYPH1:… Share Code below.';
+            fb.textContent = 'Camera unavailable — upload a QR image or paste the Share Code below.';
             return;
           }
           try {
@@ -2214,11 +3082,314 @@
             rafId = requestAnimationFrame(tick);
           } catch {
             stopCam();
-            fb.textContent = 'Camera permission denied — paste the Share Code below.';
+            fb.textContent = 'Camera permission denied — upload a QR image or paste the Share Code below.';
           }
         });
 
         submitBtn.addEventListener('click', () => runJoin(codeInp.value));
+      }
+    });
+  }
+
+  /* ---------- MOBILE SCHEDULE EVENTS & NOTIFICATIONS ---------- */
+  function scheduleAlarmNumericId(strId) {
+    let h = 0;
+    const s = String(strId || '');
+    for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return Math.abs(h) % 2000000000 || 1001;
+  }
+
+  function getScheduleTriggerMs(ev) {
+    if (!ev || !ev.date) return 0;
+    const parts = String(ev.date).split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return 0;
+    const [hh, mm] = String(ev.time || '09:00').split(':').map((x) => Number(x) || 0);
+    return new Date(parts[0], parts[1] - 1, parts[2], hh, mm, 0, 0).getTime();
+  }
+
+  async function scheduleNativeReminder(ev) {
+    const sys = getSystemPlugin();
+    const triggerAtMs = getScheduleTriggerMs(ev);
+    if (!sys || !triggerAtMs || triggerAtMs <= Date.now()) return;
+    try {
+      if (typeof sys.requestNotificationPermission === 'function') {
+        await sys.requestNotificationPermission();
+      }
+      if (typeof sys.scheduleNotification === 'function') {
+        await sys.scheduleNotification({
+          id: scheduleAlarmNumericId(ev.id),
+          title: ev.title || 'GlyphBook Reminder',
+          body: ev.notes || `Scheduled for ${ev.date} ${ev.time || ''}`,
+          triggerAtMs
+        });
+      }
+    } catch {}
+  }
+
+  function cancelNativeReminder(evId) {
+    const sys = getSystemPlugin();
+    if (sys && typeof sys.cancelNotification === 'function') {
+      sys.cancelNotification({ id: scheduleAlarmNumericId(evId) }).catch(() => {});
+    }
+  }
+
+  function checkDueMobileSchedules() {
+    const now = Date.now();
+    let changed = false;
+    for (const ev of state.schedules || []) {
+      if (!ev || ev.done || ev.notified || firedScheduleIds.has(ev.id)) continue;
+      const ms = getScheduleTriggerMs(ev);
+      if (ms && ms <= now && now - ms < 15 * 60 * 1000) {
+        firedScheduleIds.add(ev.id);
+        ev.notified = true;
+        changed = true;
+        toast(`🔔 Reminder: ${ev.title}`, 'info', 6000);
+        if (typeof global.Notification === 'function' && global.Notification.permission === 'granted') {
+          try { new global.Notification(`GlyphBook: ${ev.title}`, { body: ev.notes || 'Scheduled reminder' }); } catch {}
+        }
+      }
+    }
+    if (changed) persist();
+  }
+
+  function openScheduleSheet(opts = {}) {
+    state.schedules = state.schedules || [];
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const nextSlot = new Date(Date.now() + 30 * 60000);
+    const defaultTime = `${String(nextSlot.getHours()).padStart(2, '0')}:${String(nextSlot.getMinutes()).padStart(2, '0')}`;
+    const sorted = [...state.schedules].sort((a, b) => {
+      if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+      return getScheduleTriggerMs(a) - getScheduleTriggerMs(b);
+    });
+
+    const listHtml = sorted.length
+      ? `<div class="msch-list">${sorted.map((ev) => `
+          <div class="msch-card${ev.done ? ' done' : ''}">
+            <input type="checkbox" class="todo-check" data-sch-done="${esc(ev.id)}"${ev.done ? ' checked' : ''}>
+            <div class="msch-info">
+              <div class="msch-title">${esc(ev.title)}</div>
+              <div class="msch-meta">${esc(ev.date)} · ${esc(ev.time || '09:00')}</div>
+              ${ev.notes ? `<div class="msch-notes">${esc(ev.notes)}</div>` : ''}
+            </div>
+            <button type="button" class="mini-del" data-sch-del="${esc(ev.id)}" aria-label="Delete">×</button>
+          </div>`).join('')}</div>`
+      : '<div style="text-align:center;padding:18px 8px;color:var(--fg-muted);font-size:13px">No scheduled events yet. Add one above for a reminder notification.</div>';
+
+    openSheet({
+      title: 'Schedule Events & Reminders',
+      bodyHtml: `
+        <form id="msch-add-form" style="margin-bottom:14px;padding:11px;border-radius:12px;background:var(--bg);border:1px solid var(--border)">
+          <div class="field-group" style="margin-bottom:8px">
+            <label>Event / Reminder Title</label>
+            <input type="text" class="text-input" id="msch-title" value="${esc(opts.prefillTitle || '')}" placeholder="e.g. Review release notes…" required>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div class="field-group" style="margin:0"><label>Date</label><input type="date" class="text-input" id="msch-date" value="${esc(opts.prefillDate || todayStr)}" required></div>
+            <div class="field-group" style="margin:0"><label>Time</label><input type="time" class="text-input" id="msch-time" value="${esc(opts.prefillTime || defaultTime)}" required></div>
+          </div>
+          <div class="field-group" style="margin-bottom:10px">
+            <label>Notes (optional)</label>
+            <input type="text" class="text-input" id="msch-notes" value="${esc(opts.prefillNotes || '')}" placeholder="Details…">
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%">${ICONS.bell}<span>Schedule Notification</span></button>
+        </form>
+        <div style="font-size:12px;font-weight:700;color:var(--fg-secondary);margin-bottom:8px">Scheduled (${sorted.length})</div>
+        ${listHtml}
+      `,
+      onBind(body) {
+        body.querySelector('#msch-add-form')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const title = (body.querySelector('#msch-title').value || '').trim();
+          const date = body.querySelector('#msch-date').value || todayStr;
+          const time = body.querySelector('#msch-time').value || '09:00';
+          const notes = (body.querySelector('#msch-notes').value || '').trim();
+          if (!title) return;
+          const ev = {
+            id: GM.Storage.genId('sch'),
+            title,
+            date,
+            time,
+            notes,
+            done: false,
+            notified: false,
+            sourceTodoId: opts.sourceTodoId || null,
+            createdAt: Date.now()
+          };
+          state.schedules.unshift(ev);
+          persist();
+          await scheduleNativeReminder(ev);
+          toast(`Scheduled for ${date} at ${time}`, 'success');
+          if (activeTab === 'todo' && !activeNoteId && !activeTrackerId && !activePdfView) renderTodoTab();
+          openScheduleSheet({});
+        });
+
+        body.querySelectorAll('[data-sch-done]').forEach((cb) => {
+          cb.addEventListener('change', () => {
+            const ev = state.schedules.find((s) => s.id === cb.dataset.schDone);
+            if (!ev) return;
+            ev.done = cb.checked;
+            if (ev.done) cancelNativeReminder(ev.id);
+            else scheduleNativeReminder(ev);
+            persist();
+            if (activeTab === 'todo') renderTodoTab();
+            openScheduleSheet({});
+          });
+        });
+
+        body.querySelectorAll('[data-sch-del]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.dataset.schDel;
+            cancelNativeReminder(id);
+            state.schedules = state.schedules.filter((s) => s.id !== id);
+            persist();
+            if (activeTab === 'todo') renderTodoTab();
+            openScheduleSheet({});
+          });
+        });
+      }
+    });
+  }
+
+  /* ---------- MOBILE DOCUMENTS & PHOTOS BOOKMARKS + PHOTO LIGHTBOX ---------- */
+  function closeMobilePhotoViewer() {
+    const lb = $('#mob-photo-lb');
+    if (lb) {
+      const url = lb.dataset.blobUrl;
+      if (url) { try { URL.revokeObjectURL(url); } catch {} }
+      lb.remove();
+    }
+  }
+
+  async function openMobilePhotoViewer(bm) {
+    closeMobilePhotoViewer();
+    if (!GM.Vault) return;
+    const raw = await GM.Vault.getBlob(bm.blobId);
+    if (!raw) { toast('Photo file not found in local vault', 'error'); return; }
+    const blob = raw instanceof Blob ? raw : new Blob([raw], { type: bm.mime || 'image/png' });
+    const url = URL.createObjectURL(blob);
+    let zoom = 1;
+    let rot = 0;
+
+    const lb = document.createElement('div');
+    lb.id = 'mob-photo-lb';
+    lb.className = 'qr-lightbox';
+    lb.dataset.blobUrl = url;
+    lb.innerHTML = `
+      <div class="qr-lightbox-title">${esc(bm.name || 'Photo')}</div>
+      <div class="mob-photo-stage">
+        <img id="mob-photo-img" src="${url}" alt="${esc(bm.name || 'Photo')}" style="max-width:92vw;max-height:68vh;border-radius:10px;transition:transform 0.15s ease">
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+        <button type="button" class="btn btn-sm" id="mph-zout">−</button>
+        <button type="button" class="btn btn-sm" id="mph-zrst">100%</button>
+        <button type="button" class="btn btn-sm" id="mph-zin">+</button>
+        <button type="button" class="btn btn-sm" id="mph-rot">↻ Rotate</button>
+        <button type="button" class="btn btn-primary btn-sm" id="mph-close">Close</button>
+      </div>
+    `;
+    const img = lb.querySelector('#mob-photo-img');
+    const apply = () => { img.style.transform = `scale(${zoom}) rotate(${rot}deg)`; };
+    lb.querySelector('#mph-zout').addEventListener('click', () => { zoom = Math.max(0.5, zoom - 0.25); apply(); });
+    lb.querySelector('#mph-zin').addEventListener('click', () => { zoom = Math.min(3.5, zoom + 0.25); apply(); });
+    lb.querySelector('#mph-zrst').addEventListener('click', () => { zoom = 1; rot = 0; apply(); });
+    lb.querySelector('#mph-rot').addEventListener('click', () => { rot = (rot + 90) % 360; apply(); });
+    lb.querySelector('#mph-close').addEventListener('click', closeMobilePhotoViewer);
+    lb.addEventListener('click', (e) => { if (e.target === lb) closeMobilePhotoViewer(); });
+    document.body.appendChild(lb);
+  }
+
+  async function openBookmarkItem(bm) {
+    if (!bm || !GM.Vault) return;
+    closeSheet();
+    if (bm.kind === 'photo') {
+      await openMobilePhotoViewer(bm);
+      return;
+    }
+    if (/\.pdf$/i.test(bm.name || '') || bm.mime === 'application/pdf') {
+      await openPdfViewer({ title: bm.name, blobId: bm.blobId });
+      return;
+    }
+    const raw = await GM.Vault.getBlob(bm.blobId);
+    if (!raw) { toast('Bookmarked file not found locally', 'error'); return; }
+    const blob = raw instanceof Blob ? raw : new Blob([raw]);
+    const text = await blob.text();
+    const fname = bm.name || 'Document.txt';
+    const isEnc = Boolean(GM.CryptoFile && GM.CryptoFile.isEncryptedContent(text));
+    const isDraw = !isEnc && /\.gdraw$/i.test(fname);
+    const isMd = !isEnc && !isDraw && /\.(md|markdown)$/i.test(fname);
+    const note = {
+      id: GM.Storage.genId('note'),
+      title: fname,
+      fileType: isDraw ? 'draw' : isMd ? 'md' : 'plain',
+      content: isEnc ? '' : (isDraw && GM.Draw ? GM.Draw.serialize(GM.Draw.parseOrCreate(text, fname)) : text.replace(/\r\n/g, '\n')),
+      encrypted: isEnc,
+      encryptedBlob: isEnc ? text : null,
+      encMode: isEnc && GM.CryptoFile ? (GM.CryptoFile.parseMeta(text).mode || 'encrypt') : '',
+      encHint: isEnc && GM.CryptoFile ? (GM.CryptoFile.parseMeta(text).hint || '') : '',
+      updatedAt: Date.now(),
+      syncShareCode: null,
+      syncStatus: '',
+      syncBaseContent: null
+    };
+    state.notes.unshift(note);
+    persist();
+    activeTab = 'notes';
+    openNote(note.id, 'preview');
+  }
+
+  function openBookmarksSheet(filter = 'all') {
+    state.bookmarks = state.bookmarks || [];
+    const visible = state.bookmarks.filter((b) => filter === 'all' || b.kind === filter);
+    const listHtml = visible.length
+      ? `<div class="msch-list">${visible.map((b) => `
+          <div class="msch-card">
+            <span style="color:var(--accent);display:inline-flex">${b.kind === 'photo' ? ICONS.photo : /\.pdf$/i.test(b.name || '') ? ICONS.pdf : ICONS.notes}</span>
+            <div class="msch-info" data-bm-open="${esc(b.id)}">
+              <div class="msch-title">${esc(b.name)}</div>
+              <div class="msch-meta">${b.kind === 'photo' ? 'Photo' : 'Document'}${b.size ? ` · ${GM.Updater ? GM.Updater.formatBytes(b.size) : b.size + ' B'}` : ''}</div>
+            </div>
+            <button type="button" class="mini-del" data-bm-del="${esc(b.id)}" aria-label="Remove bookmark">×</button>
+          </div>`).join('')}</div>`
+      : `<div style="text-align:center;padding:20px 8px;color:var(--fg-muted);font-size:13px">No ${filter === 'all' ? '' : filter + ' '}bookmarks yet. Add local PDFs, documents, or photos to open anytime right inside GlyphBook.</div>`;
+
+    openSheet({
+      title: 'Documents & Photos Bookmarks',
+      bodyHtml: `
+        <div style="display:flex;gap:8px;margin-bottom:10px">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-bm-add-doc" style="flex:1">${ICONS.pdf}<span>+ Document / PDF</span></button>
+          <button type="button" class="btn btn-sm" id="btn-bm-add-photo" style="flex:1">${ICONS.photo}<span>+ Photo</span></button>
+        </div>
+        <div class="filter-pills" style="margin-bottom:10px">
+          <button type="button" class="pill-btn${filter === 'all' ? ' active' : ''}" data-bmf="all">All (${state.bookmarks.length})</button>
+          <button type="button" class="pill-btn${filter === 'doc' ? ' active' : ''}" data-bmf="doc">Docs (${state.bookmarks.filter((x) => x.kind === 'doc').length})</button>
+          <button type="button" class="pill-btn${filter === 'photo' ? ' active' : ''}" data-bmf="photo">Photos (${state.bookmarks.filter((x) => x.kind === 'photo').length})</button>
+        </div>
+        ${listHtml}
+      `,
+      onBind(body) {
+        body.querySelector('#btn-bm-add-doc')?.addEventListener('click', () => triggerImportFile('bm-doc'));
+        body.querySelector('#btn-bm-add-photo')?.addEventListener('click', () => triggerImportFile('bm-photo'));
+        body.querySelectorAll('[data-bmf]').forEach((b) => {
+          b.addEventListener('click', () => openBookmarksSheet(b.dataset.bmf));
+        });
+        body.querySelectorAll('[data-bm-open]').forEach((el) => {
+          el.addEventListener('click', () => {
+            const bm = state.bookmarks.find((x) => x.id === el.dataset.bmOpen);
+            if (bm) openBookmarkItem(bm);
+          });
+        });
+        body.querySelectorAll('[data-bm-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const idx = state.bookmarks.findIndex((x) => x.id === btn.dataset.bmDel);
+            if (idx >= 0) {
+              const [rem] = state.bookmarks.splice(idx, 1);
+              if (rem.blobId && GM.Vault) await GM.Vault.deleteBlob(rem.blobId);
+              persist();
+              openBookmarksSheet(filter);
+              toast('Bookmark removed', 'info');
+            }
+          });
+        });
       }
     });
   }
@@ -2327,7 +3498,7 @@
         });
 
         body.querySelector('#btn-export-bkp').addEventListener('click', () => {
-          downloadTextFile(`glyph-mobile-backup-${new Date().toISOString().slice(0, 10)}.json`, GM.Storage.exportBackupJson(state), 'application/json');
+          downloadTextFile(`glyph-mobile-backup-${new Date().toISOString().slice(0, 10)}.json`, GM.Storage.exportBackupJson(getSafeStateForStorage()), 'application/json');
           toast('Backup exported!', 'success');
         });
         body.querySelector('#btn-import-bkp').addEventListener('click', () => triggerImportFile('json'));
@@ -2393,12 +3564,13 @@
     });
   }
 
-  /* ---------- File Helpers ---------- */
-  let importMode = 'txt';
+  /* ---------- File Helpers (Fixed Android WebView Import) ---------- */
   function triggerImportFile(mode) {
-    importMode = mode;
+    importMode = mode || 'txt';
     const inp = $('#hidden-file-input');
-    inp.accept = mode === 'json' ? '.json,application/json' : '.txt,.md,.markdown,.gdraw,text/plain,text/markdown,application/json';
+    if (!inp) return;
+    // Always use image/* for photos and */* for all documents/notes/PDFs so Android DocumentsUI never grays out .md/.gdraw/.gsec/.pdf!
+    inp.accept = importMode === 'bm-photo' ? 'image/*' : '*/*';
     inp.value = '';
     inp.click();
   }
@@ -2418,10 +3590,14 @@
   /* ---------- Main Render ---------- */
   function render() {
     updateChrome();
+    if (activePdfView) {
+      return;
+    }
     if (activeNoteId) {
       const note = state.notes.find((n) => n.id === activeNoteId);
       if (note) {
-        if (isDrawNote(note)) renderDrawEditor(note);
+        if (isNoteLocked(note)) renderLockedNoteView(note);
+        else if (isDrawNote(note)) renderDrawEditor(note);
         else renderNoteEditor(note);
         return;
       }
@@ -2440,6 +3616,117 @@
     else if (activeTab === 'todo') renderTodoTab();
     else if (activeTab === 'tracker') renderTrackerList();
     else if (activeTab === 'stickies') renderStickiesTab();
+  }
+
+  /* ---------- Mobile Quick Capture Sheet (Triggered from Android Quick Settings Tile or '+' Menu) ---------- */
+  function openMobileQuickCaptureSheet(defaultMode = 'todo') {
+    let mode = defaultMode;
+    openSheet({
+      title: 'Quick Capture',
+      bodyHtml: `
+        <div class="filter-pills" id="mqc-modes" style="margin-bottom:10px">
+          <button type="button" class="pill-btn${mode === 'todo' ? ' active' : ''}" data-mqc="todo">Todo</button>
+          <button type="button" class="pill-btn${mode === 'daily' ? ' active' : ''}" data-mqc="daily">Daily Note</button>
+          <button type="button" class="pill-btn${mode === 'sticky' ? ' active' : ''}" data-mqc="sticky">Sticky</button>
+          <button type="button" class="pill-btn${mode === 'note' ? ' active' : ''}" data-mqc="note">New Note</button>
+        </div>
+        <div class="field-group">
+          <textarea class="text-area" id="mqc-inp" rows="4" style="font-family:var(--font-ui);font-size:15px" placeholder="Jot down a task, OTP, or quick note…"></textarea>
+        </div>
+        <button type="button" class="btn btn-primary" id="mqc-save" style="width:100%">Capture Now</button>
+      `,
+      onBind(body, close) {
+        const inp = body.querySelector('#mqc-inp');
+        setTimeout(() => inp && inp.focus(), 60);
+        body.querySelectorAll('[data-mqc]').forEach((b) => {
+          b.addEventListener('click', () => {
+            mode = b.dataset.mqc;
+            body.querySelectorAll('[data-mqc]').forEach((x) => x.classList.toggle('active', x === b));
+            inp && inp.focus();
+          });
+        });
+        body.querySelector('#mqc-save').addEventListener('click', () => {
+          const text = (inp.value || '').trim();
+          if (!text) { close(); return; }
+          const now = new Date();
+          const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+          if (mode === 'todo') {
+            state.todos.unshift({
+              id: GM.Storage.genId('todo'),
+              text,
+              done: false,
+              priority: 'Medium',
+              createdAt: Date.now(),
+              updatedAt: Date.now()
+            });
+            persist();
+            close();
+            if (activeTab === 'todo') renderTodoTab();
+            toast('Captured to Todo!', 'success');
+          } else if (mode === 'sticky') {
+            state.stickies.unshift({
+              id: GM.Storage.genId('stk'),
+              title: text.split('\n')[0].slice(0, 32) || 'Quick Sticky',
+              content: text,
+              color: STICKY_COLORS[0],
+              updatedAt: Date.now()
+            });
+            persist();
+            close();
+            if (activeTab === 'stickies') renderStickiesTab();
+            toast('Captured to Sticky Notes!', 'success');
+          } else if (mode === 'daily') {
+            const dayName = `Daily-${now.toISOString().slice(0, 10)}.md`;
+            let note = state.notes.find((n) => n.title === dayName && !n.encrypted);
+            const line = `- **[${hhmm}]** ${text}`;
+            if (!note) {
+              note = {
+                id: GM.Storage.genId('note'),
+                title: dayName,
+                fileType: 'md',
+                content: `# Daily Notes (${now.toISOString().slice(0, 10)})\n\n${line}\n`,
+                updatedAt: Date.now(),
+                syncShareCode: null,
+                syncStatus: '',
+                syncBaseContent: null
+              };
+              state.notes.unshift(note);
+            } else {
+              note.content = (note.content ? note.content.replace(/\s+$/, '') + '\n' : '') + line + '\n';
+              note.updatedAt = Date.now();
+            }
+            persist();
+            close();
+            if (activeTab === 'notes' && !activeNoteId) renderNotesList();
+            toast(`Captured to ${dayName}`, 'success');
+          } else {
+            const note = {
+              id: GM.Storage.genId('note'),
+              title: `${text.split('\n')[0].slice(0, 26).trim() || 'Quick Note'}.txt`,
+              fileType: 'plain',
+              content: text,
+              updatedAt: Date.now(),
+              syncShareCode: null,
+              syncStatus: '',
+              syncBaseContent: null
+            };
+            state.notes.unshift(note);
+            persist();
+            close();
+            if (activeTab === 'notes' && !activeNoteId) renderNotesList();
+            toast('Captured as new Note!', 'success');
+          }
+        });
+      }
+    });
+  }
+
+  function checkPendingQuickCaptureFromNative() {
+    const sys = getSystemPlugin();
+    if (!sys || typeof sys.consumeQuickCapture !== 'function') return;
+    sys.consumeQuickCapture().then((res) => {
+      if (res && res.pending) openMobileQuickCaptureSheet('todo');
+    }).catch(() => {});
   }
 
   function openNewNoteChooser() {
@@ -2465,7 +3752,14 @@
             <span class="nnc-ico nnc-ico-draw">${ICONS.draw}</span>
             <div class="nnc-txt">
               <div class="nnc-title">Drawing &amp; Charts</div>
-              <div class="nnc-sub">Sketch, shapes, text &amp; graphs with Live Sync (.gdraw)</div>
+              <div class="nnc-sub">Pen, Pencil, Brush, Eraser, Zoom &amp; Live Sync (.gdraw)</div>
+            </div>
+          </button>
+          <button type="button" class="new-note-choice" data-new-kind="pdf">
+            <span class="nnc-ico">${ICONS.pdf}</span>
+            <div class="nnc-txt">
+              <div class="nnc-title">Open PDF Document</div>
+              <div class="nnc-sub">Offline PDF viewer with zoom, rotate &amp; night mode (.pdf)</div>
             </div>
           </button>
         </div>
@@ -2475,7 +3769,9 @@
           btn.addEventListener('click', () => {
             const k = btn.dataset.newKind;
             close();
-            if (k === 'draw') {
+            if (k === 'pdf') {
+              triggerImportFile('pdf');
+            } else if (k === 'draw') {
               createNewDrawing();
             } else {
               const isMd = k === 'md';
@@ -2513,6 +3809,8 @@
   function boot() {
     $('#brand-icon').innerHTML = ICONS.glyph;
     $('#btn-back').innerHTML = ICONS.back;
+    $('#btn-mob-schedule').innerHTML = ICONS.calendar;
+    $('#btn-mob-bookmarks').innerHTML = ICONS.bookmark;
     $('#btn-join-sync').innerHTML = ICONS.qr;
     $('#btn-settings').innerHTML = ICONS.settings;
     $('#fab-add').innerHTML = ICONS.plus;
@@ -2522,42 +3820,125 @@
     $('#nav-ico-stickies').innerHTML = ICONS.stickies;
 
     applyTheme();
+    applyFullScreenState();
 
     $('#btn-back').addEventListener('click', goBack);
+    $('#btn-mob-schedule').addEventListener('click', () => openScheduleSheet({}));
+    $('#btn-mob-bookmarks').addEventListener('click', () => openBookmarksSheet('all'));
+    $('#btn-exit-fs').addEventListener('click', toggleMobileFullScreen);
     $('#btn-join-sync').addEventListener('click', openJoinSyncSheet);
     $('#btn-settings').addEventListener('click', openSettingsSheet);
     $('#fab-add').addEventListener('click', handleFabClick);
+
+    global.addEventListener('resize', applyFullScreenState);
+    global.addEventListener('orientationchange', () => setTimeout(applyFullScreenState, 60));
+    if (global.screen && global.screen.orientation && typeof global.screen.orientation.addEventListener === 'function') {
+      global.screen.orientation.addEventListener('change', () => setTimeout(applyFullScreenState, 60));
+    }
 
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    $('#hidden-file-input').addEventListener('change', (e) => {
+    $('#hidden-file-input').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = String(reader.result || '');
-        if (importMode === 'json') {
-          try {
-            state = GM.Storage.parseBackupJson(text);
+      const fname = file.name || 'Imported File';
+      const isPdf = /\.pdf$/i.test(fname) || file.type === 'application/pdf';
+      const isImage = /^image\//i.test(file.type || '') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(fname);
+
+      try {
+        if (importMode === 'bm-doc' || importMode === 'bm-photo') {
+          if (!GM.Vault) { toast('Local vault unavailable', 'error'); return; }
+          const blobId = GM.Storage.genId('blob');
+          const buf = await file.arrayBuffer();
+          await GM.Vault.putBlob(blobId, new Blob([buf], { type: file.type || (isPdf ? 'application/pdf' : 'application/octet-stream') }));
+          const kind = importMode === 'bm-photo' || isImage ? 'photo' : 'doc';
+          state.bookmarks = state.bookmarks || [];
+          state.bookmarks.unshift({
+            id: GM.Storage.genId('bm'),
+            name: fname,
+            kind,
+            mime: file.type || '',
+            size: file.size || buf.byteLength,
+            blobId,
+            addedAt: Date.now()
+          });
+          persist();
+          toast(`Bookmarked ${fname}`, 'success');
+          openBookmarksSheet(kind);
+          return;
+        }
+
+        if (importMode === 'pdf' || isPdf) {
+          const buf = await file.arrayBuffer();
+          let blobId = null;
+          if (GM.Vault) {
+            blobId = GM.Storage.genId('blob');
+            await GM.Vault.putBlob(blobId, new Blob([buf], { type: 'application/pdf' }));
+            state.bookmarks = state.bookmarks || [];
+            state.bookmarks.unshift({
+              id: GM.Storage.genId('bm'),
+              name: fname,
+              kind: 'doc',
+              mime: 'application/pdf',
+              size: file.size || buf.byteLength,
+              blobId,
+              addedAt: Date.now()
+            });
             persist();
-            applyTheme();
-            closeSheet();
-            render();
-            toast('Backup restored!', 'success');
-          } catch (err) {
-            toast((err && err.message) || 'Invalid backup file', 'error');
           }
-        } else {
-          const fname = file.name || 'Imported.txt';
-          const isDraw = /\.gdraw$/i.test(fname);
-          const isMd = !isDraw && /\.(md|markdown)$/i.test(fname);
+          await openPdfViewer({ title: fname, blobId, bytes: new Uint8Array(buf) });
+          toast(`Opened ${fname}`, 'success');
+          return;
+        }
+
+        if (isImage && importMode === 'txt') {
+          if (GM.Vault) {
+            const blobId = GM.Storage.genId('blob');
+            const buf = await file.arrayBuffer();
+            await GM.Vault.putBlob(blobId, new Blob([buf], { type: file.type || 'image/png' }));
+            const bm = {
+              id: GM.Storage.genId('bm'),
+              name: fname,
+              kind: 'photo',
+              mime: file.type || 'image/png',
+              size: file.size || buf.byteLength,
+              blobId,
+              addedAt: Date.now()
+            };
+            state.bookmarks = state.bookmarks || [];
+            state.bookmarks.unshift(bm);
+            persist();
+            await openMobilePhotoViewer(bm);
+            toast(`Bookmarked & opened ${fname}`, 'success');
+          }
+          return;
+        }
+
+        const text = await file.text();
+        if (importMode === 'json') {
+          state = GM.Storage.parseBackupJson(text);
+          persist();
+          applyTheme();
+          closeSheet();
+          render();
+          toast('Backup restored!', 'success');
+          return;
+        }
+
+        const isEnc = Boolean(GM.CryptoFile && GM.CryptoFile.isEncryptedContent(text));
+        if (isEnc) {
+          const meta = GM.CryptoFile.parseMeta(text);
           const note = {
             id: GM.Storage.genId('note'),
             title: fname,
-            fileType: isDraw ? 'draw' : isMd ? 'md' : 'plain',
-            content: isDraw && GM.Draw ? GM.Draw.serialize(GM.Draw.parseOrCreate(text, fname)) : text.replace(/\r\n/g, '\n'),
+            fileType: 'plain',
+            content: '',
+            encrypted: true,
+            encryptedBlob: text,
+            encMode: meta.mode || 'encrypt',
+            encHint: meta.hint || '',
             updatedAt: Date.now(),
             syncShareCode: null,
             syncStatus: '',
@@ -2565,11 +3946,30 @@
           };
           state.notes.unshift(note);
           persist();
-          openNote(note.id, 'preview');
-          toast(`Imported ${note.title}`, 'success');
+          openNote(note.id);
+          toast(`Imported protected file ${fname}`, 'info');
+          return;
         }
-      };
-      reader.readAsText(file);
+
+        const isDraw = /\.gdraw$/i.test(fname);
+        const isMd = !isDraw && /\.(md|markdown)$/i.test(fname);
+        const note = {
+          id: GM.Storage.genId('note'),
+          title: fname,
+          fileType: isDraw ? 'draw' : isMd ? 'md' : 'plain',
+          content: isDraw && GM.Draw ? GM.Draw.serialize(GM.Draw.parseOrCreate(text, fname)) : text.replace(/\r\n/g, '\n'),
+          updatedAt: Date.now(),
+          syncShareCode: null,
+          syncStatus: '',
+          syncBaseContent: null
+        };
+        state.notes.unshift(note);
+        persist();
+        openNote(note.id, 'preview');
+        toast(`Imported ${note.title}`, 'success');
+      } catch (err) {
+        toast((err && err.message) || 'Could not import file', 'error');
+      }
     });
 
     // Battery & Firebase Spark Free-Tier protection: drop SSE immediately when app is backgrounded!
@@ -2578,6 +3978,7 @@
       else {
         syncClient.resumeFromBackground();
         refreshOverlayStatus(true);
+        checkDueMobileSchedules();
       }
     });
 
@@ -2587,11 +3988,14 @@
         if (isActive) {
           syncClient.resumeFromBackground();
           refreshOverlayStatus(true);
+          checkDueMobileSchedules();
+          checkPendingQuickCaptureFromNative();
         } else {
           syncClient.pauseForBackground();
         }
       });
       CapApp.addListener('backButton', () => {
+        if ($('#mob-photo-lb')) { closeMobilePhotoViewer(); return; }
         if ($('#qr-lightbox')) { closeLargeQrLightbox(); return; }
         if ($('#sheet-backdrop')) { closeSheet(); return; }
         if (goBack()) return;
@@ -2607,13 +4011,46 @@
         });
         overlayPlug.addListener('overlayStateChanged', (ev) => {
           overlayStatus.isRunning = Boolean(ev && ev.isRunning);
-          if (activeTab === 'stickies' && !activeNoteId && !activeTrackerId) {
+          if (activeTab === 'stickies' && !activeNoteId && !activeTrackerId && !activePdfView) {
             renderStickiesTab();
           }
         });
       } catch {}
     }
+    const sysPlug = getSystemPlugin();
+    if (sysPlug && typeof sysPlug.addListener === 'function') {
+      try {
+        sysPlug.addListener('quickCaptureRequested', () => {
+          openMobileQuickCaptureSheet('todo');
+        });
+      } catch {}
+    }
     refreshOverlayStatus(true);
+    syncSharedTrackerWatchers();
+    checkDueMobileSchedules();
+    checkPendingQuickCaptureFromNative();
+    setInterval(checkDueMobileSchedules, 15000);
+
+    // Record native copy/cut text inside non-encrypted mobile notes into Clipboard Ring
+    const captureMobNativeCopy = () => {
+      const curNote = activeNoteId ? (state.notes || []).find((n) => n.id === activeNoteId) : null;
+      if (curNote && (curNote.encrypted || isNoteLocked(curNote))) return;
+      setTimeout(() => {
+        try {
+          let txt = '';
+          const ae = document.activeElement;
+          if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT') && typeof ae.selectionStart === 'number' && ae.selectionEnd > ae.selectionStart) {
+            txt = ae.value.slice(ae.selectionStart, ae.selectionEnd);
+          } else {
+            const sel = global.getSelection && global.getSelection();
+            if (sel && sel.toString()) txt = sel.toString();
+          }
+          if (txt && txt.trim()) recordMobileClip(txt, false);
+        } catch {}
+      }, 20);
+    };
+    document.addEventListener('copy', captureMobNativeCopy);
+    document.addEventListener('cut', captureMobNativeCopy);
 
     render();
   }
@@ -2622,14 +4059,23 @@
     getState: () => state,
     switchTab,
     openNote,
+    openPdfViewer,
     createNewDrawing,
     openNewNoteChooser,
     openTracker,
     openStickyEditor,
     openJoinSyncSheet,
+    openScheduleSheet,
+    openBookmarksSheet,
+    openMobileSecuritySheet,
+    openMobileClipRingSheet,
+    openMobileQuickCaptureSheet,
     openSettingsSheet,
     openLargeQrLightbox,
     closeLargeQrLightbox,
+    closeMobilePhotoViewer,
+    toggleMobileFullScreen,
+    applyFullScreenState,
     deleteItemWithUndo,
     toggleArchiveItemWithUndo,
     enterNoteSelectMode,

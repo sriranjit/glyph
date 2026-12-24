@@ -3251,7 +3251,7 @@
           applyColumnTextEdit('', 'delete');
           return;
         }
-        if (e.key === 'Tab') {
+        if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           applyColumnTextEdit('  ', 'replace');
           return;
@@ -3313,7 +3313,7 @@
     const type = typeof opts.getType === 'function' ? opts.getType() : 'plain';
     const autoClose = typeof opts.getAutoClose === 'function' ? opts.getAutoClose() : true;
 
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       indentLines(e.shiftKey);
       return;

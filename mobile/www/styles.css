@@ -85,8 +85,8 @@ input, textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: calc(10px + var(--safe-top)) 14px 10px;
+  gap: 6px;
+  padding: calc(10px + var(--safe-top)) 10px 10px;
   min-height: calc(56px + var(--safe-top));
   background: var(--bg-card);
   border-bottom: 1px solid var(--border);
@@ -97,7 +97,7 @@ input, textarea {
 .top-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
 }
@@ -105,14 +105,14 @@ input, textarea {
 .brand-wrap {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
   flex: 1;
 }
 
 .brand-icon {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: linear-gradient(135deg, #6c5ce7 0%, #8b7bff 52%, #a78bfa 100%);
   color: #ffffff;
@@ -124,7 +124,7 @@ input, textarea {
 }
 
 .top-title {
-  font-size: 18px;
+  font-size: 16.5px;
   font-weight: 800;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -139,16 +139,25 @@ input, textarea {
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 2px 9px;
+  padding: 2px 7px;
   letter-spacing: 0.01em;
   flex-shrink: 0;
+}
+
+@media (max-width: 390px) {
+  .top-section-pill { display: none; }
 }
 
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   flex-shrink: 0;
+}
+
+.top-actions .icon-btn {
+  width: 34px;
+  height: 36px;
 }
 
 .icon-btn {
@@ -1615,12 +1624,12 @@ input, textarea {
 .mdraw-canvas-wrap {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 10px;
-  -webkit-overflow-scrolling: touch;
+  touch-action: none;
 }
 .mdraw-stage {
   position: relative;
@@ -1676,3 +1685,179 @@ input, textarea {
   background: transparent;
   cursor: pointer;
 }
+
+/* Visually hidden file input (never display:none so Android WebView always triggers file chooser!) */
+.sr-file-inp {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Mobile Full Screen Mode — ONLY inside Draw Pad or PDF Viewer! */
+body.mob-draw-fs .top-bar,
+body.mob-draw-fs .bottom-nav,
+body.mob-draw-fs .editor-meta-bar,
+body.mob-pdf-fs .top-bar,
+body.mob-pdf-fs .bottom-nav {
+  display: none !important;
+}
+body.mob-draw-fs .main-surface,
+body.mob-pdf-fs .main-surface {
+  padding: 0 !important;
+}
+.mdraw-mini-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.fs-exit-pill {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 10px));
+  right: 12px;
+  z-index: 9000;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+/* Mobile Lock Screen for Encrypted Notes */
+.mob-lock-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 20px;
+  text-align: center;
+}
+.mob-lock-ico {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mob-lock-ico svg { width: 28px; height: 28px; }
+.mob-lock-screen h3 { margin: 4px 0 0; font-size: 17px; }
+.mob-lock-screen p { margin: 0; font-size: 13px; color: var(--fg-secondary); max-width: 300px; }
+.mob-lock-hint {
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+/* Mobile Badges, Schedule, Todo/Tracker Reminder Buttons & Check Rows */
+.mob-ro-badge,
+.mob-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+.mob-sync-badge.lock {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #f59e0b;
+}
+.mob-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.mob-check-row input { margin-top: 2px; accent-color: var(--accent); }
+.todo-sched-btn,
+.trk-mob-sched-btn {
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.todo-sched-btn.has-sched,
+.todo-sched-btn:active,
+.trk-mob-sched-btn:active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.todo-sched-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--accent);
+  margin-top: 2px;
+}
+.todo-sched-tag svg { width: 11px; height: 11px; }
+.msch-list { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; }
+.msch-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+.msch-card.done { opacity: 0.58; }
+.msch-info { flex: 1; min-width: 0; cursor: pointer; }
+.msch-title { font-size: 13.5px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msch-meta { font-size: 11.5px; color: var(--fg-muted); margin-top: 2px; }
+.msch-notes { font-size: 11.5px; color: var(--fg-secondary); margin-top: 2px; }
+
+/* Mobile Offline PDF Viewer */
+.mpdf-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.mpdf-bar { display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); overflow-x: auto; }
+.mpdf-tone-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-card); }
+.mpdf-page-lbl { font-size: 12px; font-weight: 700; color: var(--fg); white-space: nowrap; }
+.mpdf-scroll { flex: 1; overflow: auto; padding: 10px 8px 24px; -webkit-overflow-scrolling: touch; }
+.mpdf-wrap.mpdf-read-mode .mpdf-scroll { padding: 16px 12px 36px; }
+.mpdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.mpdf-pages.mpdf-invert .mpdf-card canvas { filter: invert(0.92) hue-rotate(180deg) contrast(0.95); }
+.mpdf-pages.mpdf-sepia .mpdf-card canvas { filter: sepia(0.32) brightness(0.96) contrast(0.95); }
+.mpdf-card { position: relative; background: #fff; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28); overflow: hidden; }
+.mpdf-card canvas { display: block; }
+.mpdf-pbadge { position: absolute; right: 6px; bottom: 6px; padding: 2px 7px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); color: #fff; font-size: 11px; font-weight: 700; }
+.mpdf-sec-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-card);
+  color: var(--fg); font-size: 13px; text-align: left; cursor: pointer;
+}
+.mpdf-sec-row.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.mpdf-sec-pg { font-size: 11.5px; color: var(--fg-muted); flex-shrink: 0; }
+.mpdf-msg { padding: 36px 16px; text-align: center; color: var(--fg-muted); font-size: 13px; }
+.mob-photo-stage { display: flex; align-items: center; justify-content: center; overflow: auto; max-width: 96vw; max-height: 76vh; }

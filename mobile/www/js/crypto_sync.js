@@ -72,13 +72,20 @@
     return `${parsed.protocol}//${parsed.host}${cleanPath}`;
   }
 
-  function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker' }) {
+  async function sha256B64Url(text) {
+    const hash = await global.crypto.subtle.digest('SHA-256', te.encode(String(text || '')));
+    return bytesToBase64Url(new Uint8Array(hash));
+  }
+
+  function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker', readOnly = false, ownerSecret = '' }) {
     const payload =
       kind === 'file'
         ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' }
         : kind === 'draw'
           ? { u: dbUrl, r: roomId, k: keyB64, t: 'draw' }
           : { u: dbUrl, r: roomId, k: keyB64 };
+    if (readOnly) payload.ro = 1;
+    if (ownerSecret) payload.ow = ownerSecret;
     return SHARE_PREFIX + bytesToBase64Url(te.encode(JSON.stringify(payload)));
   }
 
@@ -98,11 +105,13 @@
     const roomId = String((parsed && parsed.r) || '').trim();
     const keyB64 = String((parsed && parsed.k) || '').trim();
     const kind = parsed && parsed.t === 'file' ? 'file' : parsed && parsed.t === 'draw' ? 'draw' : 'tracker';
+    const readOnly = Boolean(parsed && parsed.ro === 1);
+    const ownerSecret = typeof (parsed && parsed.ow) === 'string' ? parsed.ow : '';
     if (!dbUrl) throw new Error('Share Code contains an invalid database URL.');
     if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) throw new Error('Share Code contains an invalid room ID.');
     const keyBytes = base64UrlToBytes(keyB64);
     if (keyBytes.length !== 32) throw new Error('Share Code contains an invalid encryption key.');
-    return { dbUrl, roomId, keyB64, keyBytes, kind };
+    return { dbUrl, roomId, keyB64, keyBytes, kind, readOnly, ownerSecret };
   }
 
   async function importAesKey(keyBytes) {
@@ -151,7 +160,8 @@
   function createSyncClient({ onRemoteUpdate, onStatus }) {
     const clientId = 'mob_' + bytesToBase64Url(randomBytes(8));
     let revSeq = 0;
-    let activeSub = null; // { itemId, shareCode, dbUrl, roomId, keyBytes, kind, controller, reconnectTimer, backoffMs, paused, lastPushedRev, pendingPayload }
+    let activeSub = null; // Active Note / Drawing / Tracker stream
+    const bgSubs = new Map(); // Background shared Tracker watchers while app is open -> itemId -> sub
 
     function nextRev() {
       revSeq += 1;
@@ -164,21 +174,30 @@
       }
     }
 
-    function stopActiveStreamOnly() {
-      if (!activeSub) return;
-      if (activeSub.reconnectTimer) {
-        clearTimeout(activeSub.reconnectTimer);
-        activeSub.reconnectTimer = null;
+    function stopStream(sub) {
+      if (!sub) return;
+      if (sub.reconnectTimer) {
+        clearTimeout(sub.reconnectTimer);
+        sub.reconnectTimer = null;
       }
-      if (activeSub.controller) {
-        try { activeSub.controller.abort(); } catch {}
-        activeSub.controller = null;
+      if (sub.controller) {
+        try { sub.controller.abort(); } catch {}
+        sub.controller = null;
       }
+    }
+
+    function isSubLive(sub) {
+      return Boolean(sub && (activeSub === sub || bgSubs.get(sub.itemId) === sub));
     }
 
     async function handleEnvelope(sub, envelope) {
       if (!envelope || typeof envelope !== 'object' || !envelope.ct) return;
-      if (envelope.sender === clientId && Number(envelope.rev) <= sub.lastPushedRev) return;
+      if (envelope.sender === clientId && Number(envelope.rev) <= sub.lastPushedRev) {
+        sub.hasInitialSnapshot = true;
+        return;
+      }
+      const isInitial = !sub.hasInitialSnapshot;
+      sub.hasInitialSnapshot = true;
       try {
         const data = await decryptPayload(envelope, sub.keyBytes);
         if (typeof onRemoteUpdate === 'function') {
@@ -188,7 +207,9 @@
             roomId: sub.roomId,
             data,
             rev: envelope.rev,
-            sender: envelope.sender
+            sender: envelope.sender,
+            isOwnSender: envelope.sender === clientId,
+            isInitial
           });
         }
       } catch (err) {
@@ -197,8 +218,8 @@
     }
 
     async function openSse(sub) {
-      if (!activeSub || activeSub !== sub || sub.paused) return;
-      stopActiveStreamOnly();
+      if (!isSubLive(sub) || sub.paused) return;
+      stopStream(sub);
       const ctrl = new AbortController();
       sub.controller = ctrl;
       emitStatus(sub.itemId, sub.pendingPayload ? 'syncing' : 'connecting');
@@ -260,15 +281,15 @@
           }
         }
 
-        if (activeSub === sub && !sub.paused) scheduleReconnect(sub, 'Reconnecting…');
+        if (isSubLive(sub) && !sub.paused) scheduleReconnect(sub, 'Reconnecting…');
       } catch (err) {
-        if (ctrl.signal.aborted || activeSub !== sub || sub.paused) return;
+        if (ctrl.signal.aborted || !isSubLive(sub) || sub.paused) return;
         scheduleReconnect(sub, (err && err.message) || 'Offline');
       }
     }
 
     function scheduleReconnect(sub, reason) {
-      if (activeSub !== sub || sub.paused) return;
+      if (!isSubLive(sub) || sub.paused) return;
       emitStatus(sub.itemId, sub.pendingPayload ? 'offline-queued' : 'offline', reason);
       const wait = sub.backoffMs;
       sub.backoffMs = Math.min(sub.backoffMs * 1.8, 25000);
@@ -278,23 +299,40 @@
       }, wait);
     }
 
-    function watch(itemId, shareCode) {
-      unwatch();
+    function createSubObj(itemId, shareCode) {
       const decoded = decodeShareCode(shareCode);
-      activeSub = {
+      return {
         itemId,
         shareCode: String(shareCode).trim(),
         dbUrl: decoded.dbUrl,
         roomId: decoded.roomId,
         keyBytes: decoded.keyBytes,
         kind: decoded.kind,
+        readOnly: Boolean(decoded.readOnly && !decoded.ownerSecret),
         controller: null,
         reconnectTimer: null,
         backoffMs: 1200,
         paused: Boolean(global.document && global.document.hidden),
+        hasInitialSnapshot: false,
         lastPushedRev: 0,
         pendingPayload: null
       };
+    }
+
+    function watch(itemId, shareCode) {
+      unwatch();
+      // If already watched as a background tracker, reuse seamlessly!
+      if (bgSubs.has(itemId)) {
+        const existing = bgSubs.get(itemId);
+        if (existing.shareCode === String(shareCode).trim()) {
+          activeSub = existing;
+          if (!activeSub.paused && !activeSub.controller) openSse(activeSub);
+          return;
+        }
+        stopStream(existing);
+        bgSubs.delete(itemId);
+      }
+      activeSub = createSubObj(itemId, shareCode);
       if (activeSub.paused) {
         emitStatus(itemId, 'standby', 'App in background');
       } else {
@@ -304,38 +342,80 @@
 
     function unwatch() {
       if (!activeSub) return;
-      const prevId = activeSub.itemId;
-      stopActiveStreamOnly();
+      const prev = activeSub;
       activeSub = null;
-      emitStatus(prevId, 'standby');
+      if (bgSubs.get(prev.itemId) === prev) return; // keep shared tracker watcher alive while app is open
+      stopStream(prev);
+      emitStatus(prev.itemId, 'standby');
+    }
+
+    function watchTrackers(entries = []) {
+      const wanted = new Map();
+      for (const e of entries) {
+        if (e && e.itemId && e.shareCode) wanted.set(e.itemId, String(e.shareCode).trim());
+      }
+      for (const [id, sub] of [...bgSubs.entries()]) {
+        if (!wanted.has(id) || wanted.get(id) !== sub.shareCode) {
+          bgSubs.delete(id);
+          if (activeSub !== sub) stopStream(sub);
+        }
+      }
+      for (const [id, code] of wanted.entries()) {
+        if (bgSubs.has(id)) continue;
+        try {
+          const sub = activeSub && activeSub.itemId === id && activeSub.shareCode === code ? activeSub : createSubObj(id, code);
+          bgSubs.set(id, sub);
+          if (!sub.paused && !sub.controller) openSse(sub);
+        } catch {}
+      }
     }
 
     function pauseForBackground() {
-      if (!activeSub || activeSub.paused) return;
-      activeSub.paused = true;
-      stopActiveStreamOnly();
-      emitStatus(activeSub.itemId, 'standby', 'Paused in background');
+      const seen = new Set();
+      const pauseOne = (sub) => {
+        if (!sub || seen.has(sub) || sub.paused) return;
+        seen.add(sub);
+        sub.paused = true;
+        stopStream(sub);
+        emitStatus(sub.itemId, 'standby', 'Paused in background');
+      };
+      pauseOne(activeSub);
+      for (const sub of bgSubs.values()) pauseOne(sub);
     }
 
     function resumeFromBackground() {
-      if (!activeSub || !activeSub.paused) return;
-      activeSub.paused = false;
-      activeSub.backoffMs = 1200;
-      openSse(activeSub);
+      const seen = new Set();
+      const resumeOne = (sub) => {
+        if (!sub || seen.has(sub) || !sub.paused) return;
+        seen.add(sub);
+        sub.paused = false;
+        sub.backoffMs = 1200;
+        openSse(sub);
+      };
+      resumeOne(activeSub);
+      for (const sub of bgSubs.values()) resumeOne(sub);
     }
 
-    async function createRoom({ itemId, kind = 'file', payload, dbUrl: rawDbUrl }) {
+    async function createRoom({ itemId, kind = 'file', payload, dbUrl: rawDbUrl, restricted = false }) {
       const chosenUrl = String(rawDbUrl || '').trim() || DEFAULT_SHARED_DB_URL;
       const dbUrl = normalizeDbUrl(chosenUrl);
       if (!dbUrl) return { ok: false, error: 'Invalid Firebase Realtime Database URL.' };
+
+      const isRestricted = Boolean(restricted);
+      const ownerSecret = isRestricted ? bytesToBase64Url(randomBytes(16)) : '';
+      const ownerHash = isRestricted ? await sha256B64Url(ownerSecret) : '';
+      const dataToSend = isRestricted && payload && typeof payload === 'object'
+        ? { ...payload, _restricted: true, _ownerHash: ownerHash }
+        : payload;
 
       const prefix = kind === 'file' ? 'txt_' : kind === 'draw' ? 'drw_' : 'trk_';
       const roomId = prefix + bytesToBase64Url(randomBytes(12));
       const keyBytes = randomBytes(32);
       const keyB64 = bytesToBase64Url(keyBytes);
-      const shareCode = encodeShareCode({ dbUrl, roomId, keyB64, kind });
+      const shareCode = encodeShareCode({ dbUrl, roomId, keyB64, kind, readOnly: isRestricted });
+      const ownerShareCode = isRestricted ? encodeShareCode({ dbUrl, roomId, keyB64, kind, readOnly: false, ownerSecret }) : '';
       const rev = nextRev();
-      const envelope = await encryptPayload(payload, keyBytes, clientId, rev);
+      const envelope = await encryptPayload(dataToSend, keyBytes, clientId, rev);
 
       if (envelope.ct.length > MAX_CIPHERTEXT_CHARS) {
         return { ok: false, error: 'Exceeds the ~150 KB live-sync limit. Trim content before syncing.' };
@@ -348,10 +428,10 @@
         });
         if (!res.ok) return { ok: false, error: `Cloud sync returned HTTP ${res.status}` };
         if (itemId) {
-          watch(itemId, shareCode);
+          watch(itemId, ownerShareCode || shareCode);
           if (activeSub) activeSub.lastPushedRev = rev;
         }
-        return { ok: true, shareCode, roomId, dbUrl, kind };
+        return { ok: true, shareCode, ownerShareCode, ownerSecret, restricted: isRestricted, roomId, dbUrl, kind };
       } catch (err) {
         return { ok: false, error: (err && err.message) || 'Network error — check internet connection.' };
       }
@@ -373,12 +453,23 @@
         const json = await res.json();
         if (!json || !json.ct) return { ok: false, error: 'Shared room not found or empty.' };
         const data = await decryptPayload(json, decoded.keyBytes);
+        const isRestricted = Boolean(decoded.readOnly || (data && data._restricted));
+        const hasValidOwner = Boolean(
+          decoded.ownerSecret &&
+          data &&
+          data._ownerHash &&
+          (await sha256B64Url(decoded.ownerSecret)) === data._ownerHash
+        );
+        const readOnly = isRestricted && !hasValidOwner;
         return {
           ok: true,
           shareCode: String(shareCode).trim(),
           roomId: decoded.roomId,
           dbUrl: decoded.dbUrl,
           kind: decoded.kind,
+          readOnly,
+          restricted: isRestricted,
+          ownerSecret: hasValidOwner ? decoded.ownerSecret : '',
           data
         };
       } catch (err) {
@@ -391,13 +482,17 @@
       try {
         decoded =
           activeSub && activeSub.itemId === itemId
-            ? { dbUrl: activeSub.dbUrl, roomId: activeSub.roomId, keyBytes: activeSub.keyBytes }
+            ? { dbUrl: activeSub.dbUrl, roomId: activeSub.roomId, keyBytes: activeSub.keyBytes, readOnly: activeSub.readOnly }
             : decodeShareCode(shareCode);
       } catch (err) {
         return { ok: false, error: err.message };
       }
+      if (decoded.readOnly) {
+        return { ok: false, error: 'View-only shared room — only the owner can edit.' };
+      }
       const rev = nextRev();
-      if (activeSub && activeSub.itemId === itemId) activeSub.lastPushedRev = rev;
+      const targetSub = (activeSub && activeSub.itemId === itemId) ? activeSub : bgSubs.get(itemId);
+      if (targetSub) targetSub.lastPushedRev = rev;
       emitStatus(itemId, 'syncing');
 
       try {
@@ -433,9 +528,10 @@
       pushPayload,
       watch,
       unwatch,
+      watchTrackers,
       pauseForBackground,
       resumeFromBackground,
-      isWatching: () => Boolean(activeSub && !activeSub.paused)
+      isWatching: () => Boolean((activeSub && !activeSub.paused) || bgSubs.size > 0)
     };
   }
 

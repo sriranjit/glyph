@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor, screen, clipboard, safeStorage, Notification } = require('electron');
+const { app, BrowserWindow, Menu, globalShortcut, ipcMain, dialog, shell, powerMonitor, screen, clipboard, safeStorage, Notification } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -486,9 +486,11 @@ function readDiskFile(filePath) {
   if (!stat.isFile()) {
     throw new Error('Target path is not a readable file.');
   }
-  if (stat.size > MAX_OPEN_FILE_BYTES) {
+  const isPdfExt = /\.pdf$/i.test(String(filePath || ''));
+  const maxBytes = isPdfExt ? 50 * 1024 * 1024 : MAX_OPEN_FILE_BYTES;
+  if (stat.size > maxBytes) {
     const mb = (stat.size / (1024 * 1024)).toFixed(1);
-    throw new Error(`File is too large (${mb} MB). Maximum supported size is 25 MB.`);
+    throw new Error(`File is too large (${mb} MB). Maximum supported size is ${Math.round(maxBytes / (1024 * 1024))} MB.`);
   }
   const buf = fs.readFileSync(filePath);
   if (cryptoFile.isEncryptedBuffer(buf)) {
@@ -542,6 +544,19 @@ function readDiskFile(filePath) {
       content: JSON.stringify(wb),
       forcedType: 'excel',
       isXlsx: true,
+      mtime: stat.mtimeMs,
+      size: stat.size
+    };
+  }
+  const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+  if (isPdfExt || isPdfMagic) {
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      content: '',
+      forcedType: 'pdf',
+      isPdf: true,
+      pdfBase64: buf.toString('base64'),
       mtime: stat.mtimeMs,
       size: stat.size
     };
@@ -861,6 +876,11 @@ function sendFilesToRenderer(filePaths) {
   }
 }
 
+let isRecordingShortcutMain = false;
+ipcMain.on('shortcuts:recording', (_e, flag) => {
+  isRecordingShortcutMain = Boolean(flag);
+});
+
 function createWindow(opts = {}) {
   const isHeadlessOzone = process.argv.some((a) => /ozone-platform=headless/i.test(String(a || '')));
   const startHidden = Boolean(opts && opts.startHidden) || isHeadlessOzone;
@@ -896,6 +916,9 @@ function createWindow(opts = {}) {
 
   rendererReady = false;
   isForceClosing = false;
+  if (process.platform !== 'darwin') {
+    try { Menu.setApplicationMenu(null); } catch {}
+  }
   mainWindow = new BrowserWindow(winOpts);
 
   // Initialize Chromium's built-in Hunspell spell checker
@@ -906,6 +929,30 @@ function createWindow(opts = {}) {
     else if (avail.includes('en-GB')) ses.setSpellCheckerLanguages(['en-GB']);
     else if (avail.length) ses.setSpellCheckerLanguages([avail[0]]);
   } catch {}
+
+  // Ensure Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+Shift+Space / Ctrl+Alt+N (Quick Capture)
+  // always work reliably on Linux (X11/Wayland/ISO_Left_Tab and embedded HTML Preview iframes).
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || isRecordingShortcutMain) return;
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    if (!mod) return;
+    if (!input.alt && (input.code === 'Tab' || input.key === 'Tab' || input.key === 'ISO_Left_Tab')) {
+      event.preventDefault();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app:tab-cycle', input.shift ? -1 : 1);
+      }
+      return;
+    }
+    if (input.shift && !input.alt && (input.code === 'Space' || input.key === ' ')) {
+      event.preventDefault();
+      toggleQuickCaptureWindow();
+      return;
+    }
+    if (input.alt && !input.shift && (input.code === 'KeyN' || String(input.key || '').toLowerCase() === 'n')) {
+      event.preventDefault();
+      toggleQuickCaptureWindow();
+    }
+  });
 
   // Forward native context-menu (with real spelling suggestions!) to renderer's themed menu
   mainWindow.webContents.on('context-menu', (_event, params) => {
@@ -1024,6 +1071,13 @@ function createWindow(opts = {}) {
     }
   });
 
+  mainWindow.on('enter-full-screen', () => {
+    try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('window:fullscreen-changed', true); } catch {}
+  });
+  mainWindow.on('leave-full-screen', () => {
+    try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('window:fullscreen-changed', false); } catch {}
+  });
+
   mainWindow.on('closed', () => {
     rendererReady = false;
     isForceClosing = false;
@@ -1064,7 +1118,7 @@ ipcMain.handle('dialog:open', async () => {
       properties: ['openFile', 'multiSelections'],
       filters: [
         { name: 'All Files', extensions: ['*'] },
-        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'tracker', 'xlsx', 'gdraw', 'eml', 'dat', 'gsec', 'log', 'csv', 'tsv'] },
+        { name: 'Text & Documents', extensions: ['txt', 'md', 'markdown', 'pdf', 'html', 'htm', 'tracker', 'xlsx', 'gdraw', 'eml', 'dat', 'gsec', 'log', 'csv', 'tsv'] },
         { name: 'Code & Config', extensions: ['sql', 'java', 'sh', 'bash', 'ps1', 'bat', 'cmd', 'json', 'js', 'ts', 'py', 'css', 'xml', 'yml', 'yaml'] }
       ]
     };
@@ -1552,9 +1606,318 @@ ipcMain.handle('window:setTitle', (_e, title) => {
   }
 });
 
+let currentMainTheme = null;
 ipcMain.handle('window:setThemeColor', (_e, theme) => {
+  currentMainTheme = theme === 'light' ? 'light' : 'dark';
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setBackgroundColor(theme === 'light' ? '#eef0f5' : '#0d0f14');
+    mainWindow.setBackgroundColor(currentMainTheme === 'light' ? '#eef0f5' : '#0d0f14');
+  }
+});
+
+ipcMain.handle('window:toggleFullScreen', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const next = !mainWindow.isFullScreen();
+  mainWindow.setFullScreen(next);
+  return next;
+});
+
+ipcMain.handle('window:setFullScreen', (_e, enabled) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const next = Boolean(enabled);
+  if (mainWindow.isFullScreen() !== next) mainWindow.setFullScreen(next);
+  return next;
+});
+
+ipcMain.handle('window:isFullScreen', () => {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen());
+});
+
+let quickCaptureWindow = null;
+let activeQuickCaptureHotkey = '';
+let pendingQuickCaptures = [];
+let lastQuickCaptureShownAt = 0;
+let lastQuickCaptureToggleAt = 0;
+
+function getQuickCaptureMetaPayload() {
+  const snap = getStickyThemeSnapshot();
+  return {
+    hotkey: activeQuickCaptureHotkey || 'Ctrl+Shift+Space',
+    theme: currentMainTheme || (snap && snap.theme) || 'dark'
+  };
+}
+
+function showQuickCaptureToastNotification(title, body) {
+  try {
+    if (!Notification || (typeof Notification.isSupported === 'function' && !Notification.isSupported())) return;
+    const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+    const n = new Notification({
+      title: String(title || 'GlyphBook Quick Capture'),
+      body: String(body || ''),
+      icon: fs.existsSync(iconPath) ? iconPath : undefined
+    });
+    n.show();
+  } catch {}
+}
+
+function revealQuickCaptureWindow(win, bounds) {
+  if (!win || win.isDestroyed()) return;
+  lastQuickCaptureShownAt = Date.now();
+  const payload = getQuickCaptureMetaPayload();
+  try {
+    if (bounds) win.setBounds(bounds);
+    win.setSkipTaskbar(true);
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setAlwaysOnTop(true, 'floating');
+    win.show();
+    if (typeof win.moveTop === 'function') win.moveTop();
+    win.focus();
+    win.webContents.focus();
+    win.webContents.send('quickCapture:shown', payload);
+  } catch {}
+  // Second focus pulse after X11/Mutter releases the global Ctrl+Shift+Space key grab
+  setTimeout(() => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    try {
+      win.setAlwaysOnTop(true, 'floating');
+      if (typeof win.moveTop === 'function') win.moveTop();
+      win.focus();
+      win.webContents.focus();
+      win.webContents.send('quickCapture:shown', getQuickCaptureMetaPayload());
+    } catch {}
+  }, 70);
+}
+
+function openQuickCaptureWindow() {
+  const cursorPt = screen.getCursorScreenPoint ? screen.getCursorScreenPoint() : { x: 400, y: 300 };
+  const disp = screen.getDisplayNearestPoint ? screen.getDisplayNearestPoint(cursorPt) : screen.getPrimaryDisplay();
+  const wa = (disp && disp.workArea) || { x: 0, y: 0, width: 1280, height: 800 };
+  const w = 560;
+  const h = 240;
+  const x = Math.round(wa.x + (wa.width - w) / 2);
+  const y = Math.round(wa.y + Math.min(140, Math.max(40, wa.height * 0.15)));
+  const bounds = { x, y, width: w, height: h };
+
+  if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) {
+    revealQuickCaptureWindow(quickCaptureWindow, bounds);
+    return;
+  }
+
+  quickCaptureWindow = new BrowserWindow({
+    x,
+    y,
+    width: w,
+    height: h,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    focusable: true,
+    alwaysOnTop: true,
+    show: false,
+    title: 'GlyphBook Quick Capture',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  quickCaptureWindow.loadFile(resolveRendererHtml('quick_capture.html'));
+  quickCaptureWindow.once('ready-to-show', () => {
+    revealQuickCaptureWindow(quickCaptureWindow, bounds);
+  });
+  quickCaptureWindow.on('blur', () => {
+    // Grace period prevents Linux GNOME/Mutter focus-handoff blur from immediately hiding Quick Capture
+    if (Date.now() - lastQuickCaptureShownAt < 500) return;
+    if (quickCaptureWindow && !quickCaptureWindow.isDestroyed() && quickCaptureWindow.isVisible()) {
+      quickCaptureWindow.hide();
+    }
+  });
+  quickCaptureWindow.on('closed', () => { quickCaptureWindow = null; });
+}
+
+function toggleQuickCaptureWindow() {
+  const now = Date.now();
+  if (now - lastQuickCaptureToggleAt < 220) return;
+  lastQuickCaptureToggleAt = now;
+  if (quickCaptureWindow && !quickCaptureWindow.isDestroyed() && quickCaptureWindow.isVisible()) {
+    quickCaptureWindow.hide();
+  } else {
+    openQuickCaptureWindow();
+  }
+}
+
+function registerGlobalQuickCaptureHotkey() {
+  try {
+    globalShortcut.unregisterAll();
+    const candidates = ['CommandOrControl+Shift+Space', 'CommandOrControl+Alt+N'];
+    const registered = [];
+    for (const acc of candidates) {
+      try {
+        if (globalShortcut.register(acc, () => {
+          // Slight defer on Linux lets X11 release the GrabKey before focusing Quick Capture
+          if (process.platform === 'linux') setTimeout(toggleQuickCaptureWindow, 25);
+          else toggleQuickCaptureWindow();
+        })) {
+          registered.push(acc.replace('CommandOrControl', process.platform === 'darwin' ? 'Cmd' : 'Ctrl'));
+        }
+      } catch {}
+    }
+    activeQuickCaptureHotkey = registered[0] || (process.platform === 'darwin' ? 'Cmd+Shift+Space' : 'Ctrl+Shift+Space');
+  } catch {}
+}
+
+ipcMain.handle('quickCapture:open', () => {
+  openQuickCaptureWindow();
+  return { ok: true, hotkey: activeQuickCaptureHotkey };
+});
+ipcMain.handle('quickCapture:hide', () => {
+  if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) quickCaptureWindow.hide();
+  return { ok: true };
+});
+ipcMain.handle('quickCapture:getMeta', () => getQuickCaptureMetaPayload());
+ipcMain.handle('quickCapture:takePending', () => {
+  const out = pendingQuickCaptures.slice();
+  pendingQuickCaptures = [];
+  return out;
+});
+ipcMain.handle('quickCapture:submit', (_e, { target = 'daily', text = '' } = {}) => {
+  const cleanText = String(text || '').trim();
+  if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) quickCaptureWindow.hide();
+  if (!cleanText) return { ok: false };
+
+  if (target === 'sticky') {
+    const existing = loadStickiesData();
+    const notes = Array.isArray(existing.notes) ? existing.notes : [];
+    const newNote = {
+      id: 'stk_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+      title: cleanText.split('\n')[0].slice(0, 36) || 'Quick Sticky',
+      content: cleanText,
+      updatedAt: Date.now()
+    };
+    notes.unshift(newNote);
+    saveStickiesData({ ...existing, notes, activeId: newNote.id });
+    if (stickyWindow && !stickyWindow.isDestroyed()) {
+      try { stickyWindow.webContents.reload(); } catch {}
+    } else {
+      showQuickCaptureToastNotification('Captured to Sticky Notes', newNote.title);
+    }
+    return { ok: true, target: 'sticky' };
+  }
+
+  const item = { target, text: cleanText, ts: Date.now() };
+  if (mainWindow && !mainWindow.isDestroyed() && rendererReady) {
+    try { mainWindow.webContents.send('app:quick-capture', item); } catch {}
+    if (!mainWindow.isFocused()) {
+      const label = target === 'daily' ? 'Daily Note' : (target === 'tracker' ? 'Tracker Task' : 'New Note');
+      showQuickCaptureToastNotification(`Captured to ${label}`, cleanText.split('\n')[0].slice(0, 72));
+    }
+  } else {
+    pendingQuickCaptures.push(item);
+    showOrCreateMainWindow({});
+  }
+  return { ok: true, target };
+});
+
+ipcMain.handle('notify:show', (_e, { title, body, tabId } = {}) => {
+  try {
+    if (!Notification || (typeof Notification.isSupported === 'function' && !Notification.isSupported())) {
+      return { ok: false };
+    }
+    const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+    const notif = new Notification({
+      title: String(title || 'GlyphBook'),
+      body: String(body || ''),
+      icon: fs.existsSync(iconPath) ? iconPath : undefined
+    });
+    notif.on('click', () => {
+      showOrCreateMainWindow({});
+      if (tabId && mainWindow && !mainWindow.isDestroyed()) {
+        try { mainWindow.webContents.send('app:focus-tab', String(tabId)); } catch {}
+      }
+    });
+    notif.show();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Notification failed' };
+  }
+});
+
+ipcMain.handle('dialog:pickBookmarks', async (_e, kind = 'doc') => {
+  if (isFileDialogOpen) return [];
+  isFileDialogOpen = true;
+  try {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const isPhoto = kind === 'photo';
+    const filters = isPhoto
+      ? [
+          { name: 'Photos & Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'avif'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      : [
+          { name: 'Documents', extensions: ['pdf', 'txt', 'md', 'markdown', 'xlsx', 'csv', 'tsv', 'html', 'htm', 'gdraw', 'tracker', 'eml', 'dat', 'gsec', 'json', 'sql', 'doc', 'docx', 'ppt', 'pptx'] },
+          { name: 'All Files', extensions: ['*'] }
+        ];
+    const optsDlg = { properties: ['openFile', 'multiSelections'], filters };
+    const r = parentWin ? await dialog.showOpenDialog(parentWin, optsDlg) : await dialog.showOpenDialog(optsDlg);
+    if (!r || r.canceled || !Array.isArray(r.filePaths)) return [];
+    const out = [];
+    for (const fp of r.filePaths) {
+      try {
+        const st = fs.statSync(fp);
+        if (!st.isFile()) continue;
+        const ext = path.extname(fp).replace(/^\./, '').toLowerCase();
+        const detectedPhoto = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'avif'].includes(ext);
+        out.push({
+          path: fp,
+          name: path.basename(fp),
+          ext,
+          size: st.size,
+          mtime: st.mtimeMs,
+          kind: isPhoto || detectedPhoto ? 'photo' : 'doc'
+        });
+      } catch {}
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    isFileDialogOpen = false;
+  }
+});
+
+ipcMain.handle('file:readBinaryBase64', async (_e, filePath) => {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return { ok: false, error: 'Not a file' };
+    if (stat.size > 50 * 1024 * 1024) return { ok: false, error: 'File exceeds 50 MB limit' };
+    const buf = fs.readFileSync(filePath);
+    const ext = path.extname(filePath).replace(/^\./, '').toLowerCase();
+    const mimeMap = {
+      pdf: 'application/pdf',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      bmp: 'image/bmp',
+      svg: 'image/svg+xml',
+      avif: 'image/avif'
+    };
+    return {
+      ok: true,
+      name: path.basename(filePath),
+      size: stat.size,
+      mime: mimeMap[ext] || 'application/octet-stream',
+      base64: buf.toString('base64'),
+      fileUrl: pathToFileURL(filePath).href
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Could not read file' };
   }
 });
 
@@ -3154,6 +3517,19 @@ function createOrShowStickyWindow(opts) {
 
   stickyWindow = new BrowserWindow(stickyWinOpts);
 
+  stickyWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    if (!mod) return;
+    if (input.shift && !input.alt && (input.code === 'Space' || input.key === ' ')) {
+      event.preventDefault();
+      toggleQuickCaptureWindow();
+    } else if (input.alt && !input.shift && (input.code === 'KeyN' || String(input.key || '').toLowerCase() === 'n')) {
+      event.preventDefault();
+      toggleQuickCaptureWindow();
+    }
+  });
+
   try {
     stickyWindow.setSkipTaskbar(true);
     stickyWindow.setAlwaysOnTop(true, 'floating');
@@ -3470,6 +3846,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    try { globalShortcut.unregisterAll(); } catch {}
     if (syncManager) syncManager.disposeAll();
     if (scheduleManager) scheduleManager.stop();
   });
@@ -3478,6 +3855,7 @@ if (!gotLock) {
     initHotPatchSystem();
     initScheduleAndSyncSystems();
     registerTaskbarJumpList();
+    registerGlobalQuickCaptureHotkey();
     if (STARTED_STICKY_ONLY) {
       createOrShowStickyWindow({ mode: 'card' });
     } else {

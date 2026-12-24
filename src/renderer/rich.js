@@ -2913,7 +2913,7 @@
     if (tblCell && rt.contains(tblCell)) {
       const wrap = tblCell.closest('.rt-table-wrap');
       const table = tblCell.closest('table.rt-table');
-      if (e.key === 'Tab' && table) {
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && table) {
         e.preventDefault();
         const cells = [...table.querySelectorAll('th, td')];
         const idx = cells.indexOf(tblCell);
@@ -2957,7 +2957,7 @@
     }
 
     /* --- 2. Tab indentation --- */
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const inList = activeEl && activeEl.closest('li');
       if (inList) {

@@ -1,0 +1,177 @@
+package com.sriranjit.glyph;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.view.View;
+import android.view.Window;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "GlyphSystem")
+public class GlyphSystemPlugin extends Plugin {
+
+    @PluginMethod
+    public void setFullScreen(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        Activity act = getActivity();
+        if (act == null) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+        }
+        act.runOnUiThread(() -> {
+            try {
+                Window window = act.getWindow();
+                View decor = window.getDecorView();
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
+                if (controller != null) {
+                    if (enabled) {
+                        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        controller.hide(WindowInsetsCompat.Type.systemBars());
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars());
+                    }
+                }
+                call.resolve(new JSObject().put("ok", true).put("enabled", enabled));
+            } catch (Exception e) {
+                call.resolve(new JSObject().put("ok", false).put("error", e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void requestNotificationPermission(PluginCall call) {
+        Activity act = getActivity();
+        if (act == null) {
+            call.resolve(new JSObject().put("granted", false));
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(act, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(act, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4201);
+                call.resolve(new JSObject().put("requested", true));
+                return;
+            }
+        }
+        call.resolve(new JSObject().put("granted", true));
+    }
+
+    @PluginMethod
+    public void scheduleNotification(PluginCall call) {
+        Context ctx = getContext();
+        String idStr = call.getString("id", "");
+        String title = call.getString("title", "GlyphBook Reminder");
+        String body = call.getString("body", "");
+        Long triggerAt = call.getLong("triggerAtMs");
+        if (ctx == null || triggerAt == null || triggerAt <= System.currentTimeMillis() - 60000L) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+        }
+        int notifId = idStr.isEmpty() ? (int) (System.currentTimeMillis() & 0x7fffffff) : (idStr.hashCode() & 0x7fffffff);
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                call.resolve(new JSObject().put("ok", false));
+                return;
+            }
+            Intent intent = new Intent(ctx, GlyphAlarmReceiver.class);
+            intent.putExtra("notifId", notifId);
+            intent.putExtra("title", title);
+            intent.putExtra("body", body);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, notifId, intent, flags);
+            long fireAt = Math.max(System.currentTimeMillis() + 1500L, triggerAt);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, fireAt, pi);
+            }
+            call.resolve(new JSObject().put("ok", true).put("notifId", notifId));
+        } catch (Exception e) {
+            call.resolve(new JSObject().put("ok", false).put("error", e.getMessage()));
+        }
+    }
+
+    private static volatile boolean pendingQuickCapture = false;
+    private static GlyphSystemPlugin liveInstance = null;
+
+    @Override
+    public void load() {
+        super.load();
+        liveInstance = this;
+    }
+
+    public static void triggerQuickCaptureFromNative() {
+        pendingQuickCapture = true;
+        if (liveInstance != null) {
+            try {
+                liveInstance.notifyListeners("quickCaptureRequested", new JSObject().put("source", "qs_tile"));
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @PluginMethod
+    public void consumeQuickCapture(PluginCall call) {
+        boolean pending = pendingQuickCapture;
+        pendingQuickCapture = false;
+        call.resolve(new JSObject().put("pending", pending));
+    }
+
+    @PluginMethod
+    public void showInstantNotification(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+        }
+        String title = call.getString("title", "GlyphBook");
+        String body = call.getString("body", "");
+        int notifId = (call.getString("id", String.valueOf(System.currentTimeMillis())).hashCode()) & 0x7fffffff;
+        try {
+            Intent intent = new Intent(ctx, GlyphAlarmReceiver.class);
+            intent.putExtra("notifId", notifId);
+            intent.putExtra("title", title);
+            intent.putExtra("body", body);
+            ctx.sendBroadcast(intent);
+            call.resolve(new JSObject().put("ok", true));
+        } catch (Exception e) {
+            call.resolve(new JSObject().put("ok", false).put("error", e.getMessage()));
+        }
+    }
+
+    @PluginMethod
+    public void cancelNotification(PluginCall call) {
+        Context ctx = getContext();
+        String idStr = call.getString("id", "");
+        if (ctx == null || idStr.isEmpty()) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+        }
+        int notifId = idStr.hashCode() & 0x7fffffff;
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            Intent intent = new Intent(ctx, GlyphAlarmReceiver.class);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, notifId, intent, flags);
+            if (am != null) am.cancel(pi);
+            call.resolve(new JSObject().put("ok", true));
+        } catch (Exception e) {
+            call.resolve(new JSObject().put("ok", false));
+        }
+    }
+}

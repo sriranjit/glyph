@@ -66,13 +66,15 @@ function normalizeDbUrl(rawUrl) {
   return `${parsed.protocol}//${parsed.host}${cleanPath}`;
 }
 
-function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker' }) {
+function encodeShareCode({ dbUrl, roomId, keyB64, kind = 'tracker', readOnly = false, ownerSecret = '' }) {
   const payload =
     kind === 'file'
       ? { u: dbUrl, r: roomId, k: keyB64, t: 'file' }
       : kind === 'draw'
         ? { u: dbUrl, r: roomId, k: keyB64, t: 'draw' }
         : { u: dbUrl, r: roomId, k: keyB64 };
+  if (readOnly) payload.ro = 1;
+  if (ownerSecret) payload.ow = ownerSecret;
   return SHARE_PREFIX + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
@@ -92,11 +94,13 @@ function decodeShareCode(rawCode) {
   const roomId = String((parsed && parsed.r) || '').trim();
   const keyB64 = String((parsed && parsed.k) || '').trim();
   const kind = parsed && parsed.t === 'file' ? 'file' : parsed && parsed.t === 'draw' ? 'draw' : 'tracker';
+  const readOnly = Boolean(parsed && parsed.ro === 1);
+  const ownerSecret = typeof (parsed && parsed.ow) === 'string' ? parsed.ow : '';
   if (!dbUrl) throw new Error('Share Code contains an invalid database URL.');
   if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) throw new Error('Share Code contains an invalid room ID.');
   const keyBuf = Buffer.from(keyB64, 'base64url');
   if (keyBuf.length !== 32) throw new Error('Share Code contains an invalid encryption key.');
-  return { dbUrl, roomId, keyB64, keyBuf, kind };
+  return { dbUrl, roomId, keyB64, keyBuf, kind, readOnly, ownerSecret };
 }
 
 function encryptTrackerPayload(trackerObj, keyBuf, senderId, rev) {
@@ -323,9 +327,12 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
               const payload = JSON.parse(rawData);
               const node = payload && payload.path === '/' ? payload.data : null;
               if (!node || typeof node !== 'object' || !node.ct) return;
-              if (node.sender === clientId && Number(node.rev) === Number(sub.lastPushedRev)) {
+              if (node.sender === clientId && Number(node.rev) <= Number(sub.lastPushedRev)) {
+                sub.hasInitialSnapshot = true;
                 return; // Own echo — ignore cleanly
               }
+              const isInitial = !sub.hasInitialSnapshot;
+              sub.hasInitialSnapshot = true;
               const decrypted = decryptTrackerPayload(node, sub.keyBuf);
               if (typeof onRemoteUpdate === 'function') {
                 onRemoteUpdate({
@@ -335,7 +342,9 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
                   data: decrypted,
                   rev: node.rev,
                   updatedAt: node.updatedAt || Date.now(),
-                  sender: node.sender || ''
+                  sender: node.sender || '',
+                  isOwnSender: node.sender === clientId,
+                  isInitial
                 });
               }
             } catch {
@@ -434,7 +443,8 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     const graceMs = typeof opts.graceMs === 'number' ? Math.max(0, opts.graceMs) : 45000;
     for (const [id, sub] of subs.entries()) {
       if (sub.closed) continue;
-      if (id === activeTabId) {
+      // Keep shared Trackers live while app is open so peers receive instant change notifications!
+      if (id === activeTabId || sub.kind === 'tracker') {
         resumeTab(id);
       } else if (!sub.paused) {
         if (graceMs === 0) {
@@ -471,13 +481,14 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       return { ok: false, error: err.message };
     }
     unsubscribe(tabId);
-    const startPaused = Boolean(opts && opts.startPaused);
+    const startPaused = decoded.kind === 'tracker' ? false : Boolean(opts && opts.startPaused);
     const sub = {
       shareCode: String(shareCode).trim(),
       dbUrl: decoded.dbUrl,
       roomId: decoded.roomId,
       keyBuf: decoded.keyBuf,
       kind: decoded.kind || 'tracker',
+      readOnly: Boolean(decoded.readOnly && !decoded.ownerSecret),
       req: null,
       res: null,
       reconnectTimer: null,
@@ -485,6 +496,7 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
       backoffMs: 1000,
       closed: false,
       paused: startPaused,
+      hasInitialSnapshot: false,
       lastPushedRev: 0,
       pendingData: null,
       status: startPaused ? 'standby' : 'connecting'
@@ -498,9 +510,9 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     return { ok: true, roomId: decoded.roomId, dbUrl: decoded.dbUrl, kind: sub.kind };
   }
 
-  async function createRoom({ tabId, dbUrl: rawDbUrl, kind: rawKind, trackerData, fileData, drawData, payload }) {
+  async function createRoom({ tabId, dbUrl: rawDbUrl, kind: rawKind, trackerData, fileData, drawData, payload, restricted = false }) {
     const kind = rawKind === 'file' ? 'file' : rawKind === 'draw' ? 'draw' : 'tracker';
-    const dataToEncrypt =
+    const baseData =
       payload !== undefined
         ? payload
         : kind === 'file'
@@ -508,6 +520,12 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
           : kind === 'draw'
             ? drawData
             : trackerData;
+    const isRestricted = Boolean(restricted);
+    const ownerSecret = isRestricted ? crypto.randomBytes(16).toString('base64url') : '';
+    const ownerHash = isRestricted ? crypto.createHash('sha256').update(ownerSecret).digest('base64url') : '';
+    const dataToEncrypt = isRestricted && baseData && typeof baseData === 'object'
+      ? { ...baseData, _restricted: true, _ownerHash: ownerHash }
+      : baseData;
     const chosenUrl = String(rawDbUrl || '').trim() || DEFAULT_SHARED_DB_URL;
     const dbUrl = normalizeDbUrl(chosenUrl);
     if (!dbUrl) {
@@ -517,7 +535,8 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     const roomId = prefix + crypto.randomBytes(12).toString('base64url');
     const keyBuf = crypto.randomBytes(32);
     const keyB64 = keyBuf.toString('base64url');
-    const shareCode = encodeShareCode({ dbUrl, roomId, keyB64, kind });
+    const shareCode = encodeShareCode({ dbUrl, roomId, keyB64, kind, readOnly: isRestricted });
+    const ownerShareCode = isRestricted ? encodeShareCode({ dbUrl, roomId, keyB64, kind, readOnly: false, ownerSecret }) : '';
     const rev = nextRev();
     const envelope = encryptTrackerPayload(dataToEncrypt, keyBuf, clientId, rev);
     if (envelope.ct.length > MAX_CIPHERTEXT_CHARS) {
@@ -543,10 +562,20 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         }
         return { ok: false, error: `Firebase returned HTTP ${res.status}` };
       }
-      subscribe(tabId, shareCode);
+      subscribe(tabId, ownerShareCode || shareCode);
       const sub = subs.get(tabId);
       if (sub) sub.lastPushedRev = rev;
-      return { ok: true, shareCode, roomId, dbUrl, kind, isDefault: dbUrl === DEFAULT_SHARED_DB_URL };
+      return {
+        ok: true,
+        shareCode,
+        ownerShareCode,
+        ownerSecret,
+        restricted: isRestricted,
+        roomId,
+        dbUrl,
+        kind,
+        isDefault: dbUrl === DEFAULT_SHARED_DB_URL
+      };
     } catch (err) {
       return { ok: false, error: (err && err.message) || 'Could not create live shared room.' };
     }
@@ -568,6 +597,14 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         return { ok: false, error: 'Shared room not found or empty. Double-check the Share Code.' };
       }
       const data = decryptTrackerPayload(res.json, decoded.keyBuf);
+      const isRestrictedRoom = Boolean(decoded.readOnly || (data && data._restricted));
+      const hasValidOwner = Boolean(
+        decoded.ownerSecret &&
+        data &&
+        data._ownerHash &&
+        crypto.createHash('sha256').update(decoded.ownerSecret).digest('base64url') === data._ownerHash
+      );
+      const readOnly = isRestrictedRoom && !hasValidOwner;
       if (tabId) {
         subscribe(tabId, shareCode);
       }
@@ -577,6 +614,9 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
         roomId: decoded.roomId,
         dbUrl: decoded.dbUrl,
         kind: decoded.kind,
+        readOnly,
+        restricted: isRestrictedRoom,
+        ownerSecret: hasValidOwner ? decoded.ownerSecret : '',
         data
       };
     } catch (err) {
@@ -589,10 +629,13 @@ function createSyncManager({ onRemoteUpdate, onStatus }) {
     let decoded;
     try {
       decoded = sub
-        ? { dbUrl: sub.dbUrl, roomId: sub.roomId, keyBuf: sub.keyBuf }
+        ? { dbUrl: sub.dbUrl, roomId: sub.roomId, keyBuf: sub.keyBuf, readOnly: sub.readOnly }
         : decodeShareCode(shareCode);
     } catch (err) {
       return { ok: false, error: err.message };
+    }
+    if (decoded.readOnly) {
+      return { ok: false, error: 'This shared item is view-only (only the owner can edit).' };
     }
 
     const rev = nextRev();

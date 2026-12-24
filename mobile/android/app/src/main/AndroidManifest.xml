@@ -42,6 +42,21 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating sticky notes overlay displayed over other apps while enabled by the user" />
         </service>
+
+        <receiver
+            android:name=".GlyphAlarmReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".GlyphQuickCaptureTileService"
+            android:label="Glyph Capture"
+            android:icon="@drawable/ic_qs_glyph_capture"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 
     <!-- Permissions -->

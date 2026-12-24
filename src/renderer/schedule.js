@@ -801,6 +801,19 @@
     let calMode = 'days'; // 'days' | 'months' | 'years'
     let listMode = 'day'; // 'day' | 'upcoming' | 'all'
     let editingEvent = null;
+    if (opts.prefillTitle || opts.openNewDraft) {
+      editingEvent = {
+        id: '',
+        title: String(opts.prefillTitle || '').trim(),
+        date: selectedDate,
+        time: opts.prefillTime || defaultStartTime(),
+        endTime: '',
+        reminderMin: 5,
+        repeat: 'none',
+        color: EVENT_COLORS[cachedEvents.length % EVENT_COLORS.length].hex,
+        notes: String(opts.prefillNotes || '').trim()
+      };
+    }
     let highlightEventId = opts.focusEventId || '';
 
     function defaultStartTime() {

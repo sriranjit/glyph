@@ -17,10 +17,11 @@
 
     { id: 'view.commandPalette', category: 'View',   label: 'Command Palette',            defaultCombo: 'Ctrl+K' },
     { id: 'view.sidebar',        category: 'View',   label: 'Toggle Sidebar',             defaultCombo: 'Ctrl+\\' },
+    { id: 'view.fullscreen',     category: 'View',   label: 'Toggle Full Screen',         defaultCombo: 'Shift+F11' },
     { id: 'view.zen',            category: 'View',   label: 'Focus / Zen Mode',           defaultCombo: 'F11' },
     { id: 'view.theme',          category: 'View',   label: 'Toggle Light / Dark Mode',   defaultCombo: 'Ctrl+Shift+L' },
     { id: 'view.wordWrap',       category: 'View',   label: 'Toggle Word Wrap',           defaultCombo: 'Alt+Z' },
-    { id: 'view.mdCycle',        category: 'View',   label: 'Cycle Markdown View',        defaultCombo: 'Ctrl+Shift+V' },
+    { id: 'view.mdCycle',        category: 'View',   label: 'Cycle Markdown View',        defaultCombo: 'Ctrl+Alt+M' },
     { id: 'view.zoomIn',         category: 'View',   label: 'Zoom In',                    defaultCombo: 'Ctrl+=' },
     { id: 'view.zoomOut',        category: 'View',   label: 'Zoom Out',                   defaultCombo: 'Ctrl+-' },
     { id: 'view.zoomReset',      category: 'View',   label: 'Reset Zoom (100%)',          defaultCombo: 'Ctrl+0' },
@@ -50,6 +51,9 @@
     { id: 'tools.diff',          category: 'Tools',  label: 'Diff Checker (Side-by-Side)',defaultCombo: 'Ctrl+Alt+D' },
     { id: 'tools.stickyNotes',   category: 'Tools',  label: 'Floating Sticky Notes',      defaultCombo: 'Ctrl+Alt+S' },
     { id: 'tools.schedule',      category: 'Tools',  label: 'Schedule Events & Calendar', defaultCombo: 'Ctrl+Alt+E' },
+    { id: 'tools.clipboardRing', category: 'Tools',  label: 'Clipboard Ring & Paste Stack', defaultCombo: 'Ctrl+Shift+V' },
+    { id: 'tools.quickCapture',  category: 'Tools',  label: 'Quick Capture Spotlight',    defaultCombo: 'Ctrl+Shift+Space' },
+    { id: 'edit.smartPaste',     category: 'Edit',   label: 'Smart Paste Auto-Clean',     defaultCombo: 'Ctrl+Alt+V' },
 
     { id: 'format.bold',         category: 'Format', label: 'Bold (Rich & Markdown)',     defaultCombo: 'Ctrl+B' },
     { id: 'format.italic',       category: 'Format', label: 'Italic (Rich & Markdown)',   defaultCombo: 'Ctrl+I' },
@@ -66,6 +70,7 @@
   const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta']);
 
   function normalizeKeyName(rawKey, code) {
+    if (code === 'Tab' || rawKey === 'ISO_Left_Tab') return 'Tab';
     if (!rawKey) return '';
     if (rawKey === ' ') return 'Space';
     if (rawKey === '+' || rawKey === '=') return '=';

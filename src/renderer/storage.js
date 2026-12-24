@@ -52,6 +52,7 @@
       sidebarTab: state.sidebarTab,
       color: state.color || '',
       colorExplicit: Boolean(state.colorExplicit),
+      bookmarks: (state.bookmarks || []).slice(0, 200),
       recentFiles: (state.recentFiles || []).slice(0, 20),
       closedTabs: (state.closedTabs || [])
         .filter((t) => !(t.security && t.security.enabled))
@@ -76,8 +77,11 @@
         scrollTop: t.scrollTop || 0,
         selStart: t.selStart || 0,
         selEnd: t.selEnd || 0,
-        syncShareCode: t.security && t.security.enabled ? null : (t.syncShareCode || null),
-        syncKind: t.security && t.security.enabled ? null : (t.syncKind || null),
+        syncShareCode: t.syncShareCode || null,
+        syncKind: t.syncKind || null,
+        syncRole: t.syncRole || null,
+        syncOwnerSecret: t.syncOwnerSecret || null,
+        syncRestricted: Boolean(t.syncRestricted),
         security:
           t.security && t.security.enabled
             ? {

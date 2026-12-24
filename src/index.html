@@ -37,6 +37,7 @@
         <span>Commands</span>
         <kbd>Ctrl+K</kbd>
       </button>
+      <button type="button" class="icon-btn" id="btn-bookmarks" title="Documents &amp; Photos Bookmarks"></button>
       <button type="button" class="icon-btn" id="btn-sidebar" title="Toggle Sidebar (Ctrl+\)"></button>
       <button type="button" class="icon-btn" id="btn-zen" title="Focus / Zen Mode (F11)"></button>
       <button type="button" class="icon-btn" id="btn-theme" title="Toggle Light / Dark Mode"></button>
@@ -166,6 +167,7 @@
         <button type="button" class="sidebar-tab active" data-sb="tabs">Open</button>
         <button type="button" class="sidebar-tab" data-sb="outline">Outline</button>
         <button type="button" class="sidebar-tab" data-sb="recent">Recent</button>
+        <button type="button" class="sidebar-tab" data-sb="bookmarks">Bookmarks</button>
       </div>
       <div class="sidebar-search" id="sidebar-search-wrap">
         <input type="text" id="sidebar-search" placeholder="Filter open tabs…">
@@ -224,6 +226,7 @@
             <div id="csv-view" class="csv-surface hide"></div>
             <div id="excel-view" class="excel-surface hide"></div>
             <div id="draw-view" class="draw-surface hide"></div>
+            <div id="pdf-view" class="pdf-surface hide"></div>
           </div>
         </div>
 
@@ -304,6 +307,8 @@
   <!-- Scripts (deterministic order, works cleanly over file:// in Electron & browsers) -->
   <script src="vendor/marked.min.js"></script>
   <script src="vendor/qrcode.js"></script>
+  <script src="vendor/jsqr.js"></script>
+  <script src="vendor/pdf.min.js"></script>
   <script src="renderer/icons.js"></script>
   <script src="renderer/syntax.js"></script>
   <script src="renderer/markdown.js"></script>
@@ -323,9 +328,11 @@
   <script src="renderer/security.js"></script>
   <script src="renderer/excel.js"></script>
   <script src="renderer/draw.js"></script>
+  <script src="renderer/pdf.js"></script>
   <script src="renderer/rich_shortcuts.js"></script>
   <script src="renderer/beta_template.js"></script>
   <script src="renderer/schedule.js"></script>
+  <script src="renderer/clipboard_tools.js"></script>
   <script src="renderer/app.js"></script>
 </body>
 </html>

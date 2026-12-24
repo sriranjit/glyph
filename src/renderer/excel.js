@@ -487,7 +487,7 @@
       if (disabled.has(c) || cachedStatusCols.has(c)) continue;
       const raw = row0[c];
       const txt = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
-      if (/\bdate\b/i.test(txt)) out.add(c);
+      if (/(?:^|[\s_-])(date|dob)(?:$|[\s_-])/i.test(txt)) out.add(c);
     }
     disabled.forEach((c) => out.delete(c));
     cachedStatusCols.forEach((c) => out.delete(c));
@@ -552,7 +552,7 @@
       const row0 = sh.rows[0] || [];
       const raw = row0[c];
       const txt = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
-      if (/\bdate\b/i.test(txt)) return false;
+      if (/(?:^|[\s_-])(date|dob)(?:$|[\s_-])/i.test(txt)) return false;
     }
     if (cell.fmt === 'date') return true;
     if (cachedDateCols.has(c)) return true;
@@ -818,14 +818,104 @@
     return frozenList.concat(bodyList);
   }
 
+  function parseHexRgb(hex) {
+    const s = String(hex || '').trim();
+    let m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s);
+    if (m) return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+    m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s);
+    if (m) return [parseInt(m[1] + m[1], 16), parseInt(m[2] + m[2], 16), parseInt(m[3] + m[3], 16)];
+    return null;
+  }
+
+  function relLuminance(rgb) {
+    const ch = rgb.map((v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  }
+
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0, s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return [h, s, l];
+  }
+
+  function contrastRatioRgb(rgb1, rgb2) {
+    const l1 = relLuminance(rgb1);
+    const l2 = relLuminance(rgb2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
   function autoContrastFg(bgHex) {
-    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(bgHex || '').trim());
-    if (!m) return '';
-    const r = parseInt(m[1], 16);
-    const g = parseInt(m[2], 16);
-    const b = parseInt(m[3], 16);
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const rgb = parseHexRgb(bgHex);
+    if (!rgb) return '';
+    const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
     return lum > 0.58 ? '#111827' : '#ffffff';
+  }
+
+  function adaptFgForDarkSurface(fgHex) {
+    const rgb = parseHexRgb(fgHex);
+    if (!rgb) return fgHex || '';
+    const lum = relLuminance(rgb);
+    if (lum >= 0.24) return fgHex;
+    const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+    // Neutral dark grays / blacks (like #1f2937 or #000000 in Excel workbooks) inherit dark theme primary text
+    if (s < 0.24) return '';
+    // Keep chromatic hue (e.g. dark blue/red/green) bright & legible on dark canvas
+    return `hsl(${Math.round(h)}, ${Math.min(92, Math.round(s * 100))}%, 74%)`;
+  }
+
+  function adaptFgForLightSurface(fgHex) {
+    const rgb = parseHexRgb(fgHex);
+    if (!rgb) return fgHex || '';
+    const lum = relLuminance(rgb);
+    if (lum <= 0.72) return fgHex;
+    const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+    if (s < 0.24) return '';
+    return `hsl(${Math.round(h)}, ${Math.min(90, Math.round(s * 100))}%, 34%)`;
+  }
+
+  function resolveThemeCellColors(rawBg, rawFg, isDark) {
+    const bgRgb = parseHexRgb(rawBg);
+    let bg = rawBg || '';
+    let fg = rawFg || '';
+
+    if (bgRgb) {
+      const bgLum = relLuminance(bgRgb);
+      const chroma = (Math.max(bgRgb[0], bgRgb[1], bgRgb[2]) - Math.min(bgRgb[0], bgRgb[1], bgRgb[2])) / 255;
+
+      // In Dark Mode, adapt near-white neutral paper/zebra fills (e.g. #ffffff, #f4f7fa, #f1f5f9)
+      // into refined dark-mode surfaces while preserving all intentional colored fills!
+      if (isDark && bgLum > 0.85 && chroma < 0.09) {
+        bg = bgLum > 0.985 ? '' : 'rgba(148, 163, 184, 0.085)';
+        fg = fg ? adaptFgForDarkSurface(fg) : '';
+        return { bg, fg };
+      }
+
+      // Colored or intentional fill: guarantee strong text readability against bg
+      const fgRgb = parseHexRgb(fg);
+      if (!fgRgb || contrastRatioRgb(bgRgb, fgRgb) < 4.0) {
+        fg = autoContrastFg(bg);
+      }
+      return { bg, fg };
+    }
+
+    // No explicit background (or CSS variable/rgba theme stripe): adapt foreground for canvas polarity
+    if (fg) {
+      fg = isDark ? adaptFgForDarkSurface(fg) : adaptFgForLightSurface(fg);
+    }
+    return { bg, fg };
   }
 
   /* ---------- Status Column Detection & Google Sheets Status Dropdown ---------- */
@@ -1430,6 +1520,7 @@
     } else if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(tsv).catch(() => {});
     }
+    if (typeof opts.onClipboardWrite === 'function') opts.onClipboardWrite(tsv);
     if (cut) clearSelectionValues();
     if (opts.onToast) {
       opts.onToast(`${cut ? 'Cut' : 'Copied'} ${cellCount} cell${cellCount === 1 ? '' : 's'}`, 'info');
@@ -2257,6 +2348,8 @@
     const { leftMap, lastFrozenCol } = frozenColInfo;
     const cellsHtml = new Array(visCols.length);
 
+    const isDark = document.documentElement.dataset.theme !== 'light';
+
     for (let ci = 0; ci < visCols.length; ci++) {
       const c = visCols[ci];
       const cell = getCellObj(sh, r, c);
@@ -2269,12 +2362,9 @@
       if (!effectiveBg && !isFrozenHeader && themeDef.stripe && vi % 2 === 1) {
         effectiveBg = themeDef.stripe;
       }
-      if (effectiveBg) {
-        styleBits.push(`background:${effectiveBg}`);
-        styleBits.push(`color:${cell.fg || autoContrastFg(effectiveBg)}`);
-      } else if (cell.fg) {
-        styleBits.push(`color:${cell.fg}`);
-      }
+      const adapted = resolveThemeCellColors(effectiveBg, cell.fg, isDark);
+      if (adapted.bg) styleBits.push(`background:${adapted.bg}`);
+      if (adapted.fg) styleBits.push(`color:${adapted.fg}`);
       if (cell.b) styleBits.push('font-weight:700');
       if (cell.i) styleBits.push('font-style:italic');
       if (cell.u && cell.s) styleBits.push('text-decoration:underline line-through');
@@ -3371,13 +3461,13 @@
         paintSelectionClasses();
         return;
       }
-      if (ctrl && lk === 'c') { e.preventDefault(); e.stopPropagation(); copySelectionTsv(false); return; }
-      if (ctrl && lk === 'x') { e.preventDefault(); e.stopPropagation(); copySelectionTsv(true); return; }
-      if (ctrl && lk === 'v') { e.preventDefault(); e.stopPropagation(); pasteFromClipboard(); return; }
-      if (ctrl && lk === 'd') { e.preventDefault(); e.stopPropagation(); fillDownSelection(); return; }
-      if (ctrl && lk === 'b') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).b; applyStyleToSelection((cell) => { cell.b = !cur; }); return; }
-      if (ctrl && lk === 'i') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).i; applyStyleToSelection((cell) => { cell.i = !cur; }); return; }
-      if (ctrl && lk === 'u') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).u; applyStyleToSelection((cell) => { cell.u = !cur; }); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'c') { e.preventDefault(); e.stopPropagation(); copySelectionTsv(false); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'x') { e.preventDefault(); e.stopPropagation(); copySelectionTsv(true); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'v') { e.preventDefault(); e.stopPropagation(); pasteFromClipboard(); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'd') { e.preventDefault(); e.stopPropagation(); fillDownSelection(); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'b') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).b; applyStyleToSelection((cell) => { cell.b = !cur; }); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'i') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).i; applyStyleToSelection((cell) => { cell.i = !cur; }); return; }
+      if (ctrl && !e.shiftKey && !e.altKey && lk === 'u') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).u; applyStyleToSelection((cell) => { cell.u = !cur; }); return; }
       if (ctrl && lk === 'z' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); undo(); return; }
       if (ctrl && (lk === 'y' || (lk === 'z' && e.shiftKey))) { e.preventDefault(); e.stopPropagation(); redo(); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); clearSelectionValues(); return; }
@@ -3410,8 +3500,8 @@
       };
       if (e.key === 'ArrowDown') return move(1, 0);
       if (e.key === 'ArrowUp') return move(-1, 0);
-      if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) return move(0, 1);
-      if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) return move(0, -1);
+      if (e.key === 'ArrowRight' || (!ctrl && !e.altKey && e.key === 'Tab' && !e.shiftKey)) return move(0, 1);
+      if (e.key === 'ArrowLeft' || (!ctrl && !e.altKey && e.key === 'Tab' && e.shiftKey)) return move(0, -1);
 
       if (!ctrl && !e.altKey && e.key.length === 1) {
         e.preventDefault();
@@ -3563,6 +3653,7 @@
     copy: () => copySelectionTsv(false),
     cut: () => copySelectionTsv(true),
     paste: (txt) => pasteFromClipboard(txt || null),
+    isEditing: () => Boolean(editingCell),
     fillDown: fillDownSelection,
     addRows: addRow,
     openDatePickerForSelection,

@@ -8,7 +8,9 @@ contextBridge.exposeInMainWorld('api', {
 
   // File operations
   open: () => ipcRenderer.invoke('dialog:open'),
+  pickBookmarks: (kind) => ipcRenderer.invoke('dialog:pickBookmarks', kind),
   readFile: (filePath) => ipcRenderer.invoke('file:read', filePath),
+  readBinaryBase64: (filePath) => ipcRenderer.invoke('file:readBinaryBase64', filePath),
   statFile: (filePath) => ipcRenderer.invoke('file:stat', filePath),
   save: (filePath, content) => ipcRenderer.invoke('file:save', filePath, content),
   saveAs: (opts) => ipcRenderer.invoke('file:saveAs', opts),
@@ -33,6 +35,41 @@ contextBridge.exposeInMainWorld('api', {
   // Window helpers
   setTitle: (title) => ipcRenderer.invoke('window:setTitle', title),
   setThemeColor: (theme) => ipcRenderer.invoke('window:setThemeColor', theme),
+  toggleFullScreen: () => ipcRenderer.invoke('window:toggleFullScreen'),
+  setFullScreen: (enabled) => ipcRenderer.invoke('window:setFullScreen', Boolean(enabled)),
+  isFullScreen: () => ipcRenderer.invoke('window:isFullScreen'),
+  onFullScreenChanged: (cb) => {
+    const listener = (_e, isFs) => cb(Boolean(isFs));
+    ipcRenderer.on('window:fullscreen-changed', listener);
+    return () => ipcRenderer.removeListener('window:fullscreen-changed', listener);
+  },
+  showNotification: (opts) => ipcRenderer.invoke('notify:show', opts),
+  onFocusTab: (cb) => {
+    const listener = (_e, tabId) => cb(tabId);
+    ipcRenderer.on('app:focus-tab', listener);
+    return () => ipcRenderer.removeListener('app:focus-tab', listener);
+  },
+  onTabCycle: (cb) => {
+    const listener = (_e, dir) => cb(dir);
+    ipcRenderer.on('app:tab-cycle', listener);
+    return () => ipcRenderer.removeListener('app:tab-cycle', listener);
+  },
+  setRecordingShortcut: (flag) => ipcRenderer.send('shortcuts:recording', Boolean(flag)),
+  openQuickCapture: () => ipcRenderer.invoke('quickCapture:open'),
+  hideQuickCapture: () => ipcRenderer.invoke('quickCapture:hide'),
+  submitQuickCapture: (payload) => ipcRenderer.invoke('quickCapture:submit', payload),
+  getQuickCaptureMeta: () => ipcRenderer.invoke('quickCapture:getMeta'),
+  takePendingQuickCaptures: () => ipcRenderer.invoke('quickCapture:takePending'),
+  onQuickCapture: (cb) => {
+    const listener = (_e, item) => cb(item);
+    ipcRenderer.on('app:quick-capture', listener);
+    return () => ipcRenderer.removeListener('app:quick-capture', listener);
+  },
+  onQuickCaptureShown: (cb) => {
+    const listener = (_e, meta) => cb(meta);
+    ipcRenderer.on('quickCapture:shown', listener);
+    return () => ipcRenderer.removeListener('quickCapture:shown', listener);
+  },
 
   // Spell checker, clipboard & native edit actions
   setSpellCheckEnabled: (enabled) => ipcRenderer.invoke('spell:setEnabled', enabled),
