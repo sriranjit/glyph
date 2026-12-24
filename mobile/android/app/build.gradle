@@ -21,7 +21,7 @@ android {
         applicationId "com.sriranjit.glyphbook"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10023
+        versionCode 10024
         versionName "1.3.7"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
