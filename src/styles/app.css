@@ -9661,6 +9661,97 @@ body.zen-mode .statusbar {
 .xls-status-opt {
   padding: 5px 8px !important;
 }
+.xls-td.xls-td-date {
+  padding-right: 4px;
+}
+.xls-date-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.xls-date-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xls-date-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.xls-date-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.xls-td-date:hover .xls-date-btn,
+.xls-td-date.xls-active .xls-date-btn,
+.xls-date-btn:focus-visible {
+  opacity: 1;
+}
+.xls-date-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.xls-add-rows-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 14px 54px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.xls-add-rows-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+.xls-add-rows-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.xls-add-rows-inp {
+  width: 64px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-editor);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: center;
+  outline: none;
+}
+.xls-add-rows-inp:focus {
+  border-color: var(--accent);
+}
+.xls-add-rows-lbl {
+  color: var(--fg-secondary);
+}
 .xls-meta-count {
   font-size: 11px;
   color: var(--fg-muted);

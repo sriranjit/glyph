@@ -52,7 +52,8 @@
     palette: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="14" height="13" rx="1.5"/><path d="M3 7.5h14" fill="currentColor"/><rect x="3" y="3.5" width="14" height="4" fill="currentColor" opacity="0.32" stroke="none"/><rect x="3" y="11.5" width="14" height="2.6" fill="currentColor" opacity="0.14" stroke="none"/></svg>',
     filter: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h13L11.8 10v5.2l-3.6 1.3V10L3.5 4.5z"/></svg>',
     sortAsc: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h6M5 9.5h4.5M5 14h3"/><path d="M14 5v10M11.5 12.5 14 15l2.5-2.5"/></svg>',
-    reset: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 1 1 1.6 3.9"/><path d="M4.5 6.5V10H8"/></svg>'
+    reset: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 1 1 1.6 3.9"/><path d="M4.5 6.5V10H8"/></svg>',
+    calendar: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M6.5 2.8v3M13.5 2.8v3"/></svg>'
   };
 
   const FILL_SWATCHES = [
@@ -143,7 +144,10 @@
   let cachedBodyRows = [];
   let cachedVisCols = [];
   let cachedStatusCols = new Set();
+  let cachedDateCols = new Set();
   let cachedBetaDates = null;
+  let internalClipboard = null; // { tsv: string, rows: CellObj[][] }
+  let lastPasteTs = 0;
   let virtStart = 0;
   let virtEnd = 0;
   let scrollRaf = 0;
@@ -246,6 +250,8 @@
         hiddenCols,
         statusCols: Array.isArray(s.statusCols) ? [...new Set(s.statusCols.map(Number).filter((n) => Number.isInteger(n) && n >= 0))] : [],
         disabledStatusCols: Array.isArray(s.disabledStatusCols) ? [...new Set(s.disabledStatusCols.map(Number).filter((n) => Number.isInteger(n) && n >= 0))] : [],
+        dateCols: Array.isArray(s.dateCols) ? [...new Set(s.dateCols.map(Number).filter((n) => Number.isInteger(n) && n >= 0))] : [],
+        disabledDateCols: Array.isArray(s.disabledDateCols) ? [...new Set(s.disabledDateCols.map(Number).filter((n) => Number.isInteger(n) && n >= 0))] : [],
         tableTheme: String(s.tableTheme || 'default'),
         rows
       };
@@ -315,6 +321,8 @@
       hiddenCols: (sh.hiddenCols || []).slice(),
       statusCols: (sh.statusCols || []).slice(),
       disabledStatusCols: (sh.disabledStatusCols || []).slice(),
+      dateCols: (sh.dateCols || []).slice(),
+      disabledDateCols: (sh.disabledDateCols || []).slice(),
       tableTheme: sh.tableTheme || 'default',
       rows: sh.rows.map((r) => (Array.isArray(r) ? r.map((c) => (c && typeof c === 'object' ? { ...c } : c)) : []))
     };
@@ -407,14 +415,185 @@
       return `${pct.toFixed(1)}%`;
     }
     if (fmt === 'date') {
-      const dt = new Date(s);
-      if (!isNaN(dt.getTime())) {
-        const mm = String(dt.getMonth() + 1).padStart(2, '0');
-        const dd = String(dt.getDate()).padStart(2, '0');
-        return `${mm}/${dd}/${dt.getFullYear()}`;
+      const ymd = parseExcelDateToYmd(s);
+      if (ymd) {
+        const [yy, mm, dd] = ymd.split('-');
+        return `${mm}/${dd}/${yy}`;
       }
     }
     return s;
+  }
+
+  /* ---------- Date Parsing, Detection & Modern Date Picker ---------- */
+  const MONTH_MAP = {
+    jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+    may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12
+  };
+
+  function isValidYmdParts(y, m, d) {
+    if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
+
+  function toYmdStr(y, m, d) {
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  function parseExcelDateToYmd(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s || s.length < 6 || s.length > 36) return '';
+    // 1. YYYY-MM-DD or YYYY/MM/DD
+    let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (m) {
+      const y = +m[1], mo = +m[2], d = +m[3];
+      if (isValidYmdParts(y, mo, d)) return toYmdStr(y, mo, d);
+    }
+    // 2. MM/DD/YYYY or DD/MM/YYYY (or 2-digit year)
+    m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+    if (m) {
+      let a = +m[1], b = +m[2], y = +m[3];
+      if (y < 100) y += 2000;
+      if (a <= 12 && b <= 31 && isValidYmdParts(y, a, b)) return toYmdStr(y, a, b);
+      if (b <= 12 && a <= 31 && isValidYmdParts(y, b, a)) return toYmdStr(y, b, a);
+    }
+    // 3. Mon DD, YYYY (e.g. Nov 18, 2026 / Dec 24 2026)
+    m = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/);
+    if (m) {
+      const mo = MONTH_MAP[m[1].toLowerCase()];
+      const d = +m[2], y = +m[3];
+      if (mo && isValidYmdParts(y, mo, d)) return toYmdStr(y, mo, d);
+    }
+    // 4. DD Mon YYYY or DD-Mon-YYYY (e.g. 24-Dec-2026 / 24 Dec 2026)
+    m = s.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s-,]+(\d{2,4})$/);
+    if (m) {
+      const d = +m[1], mo = MONTH_MAP[m[2].toLowerCase()];
+      let y = +m[3];
+      if (y < 100) y += 2000;
+      if (mo && isValidYmdParts(y, mo, d)) return toYmdStr(y, mo, d);
+    }
+    return '';
+  }
+
+  function detectDateColumns(sh) {
+    const out = new Set();
+    if (!sh) return out;
+    if (Array.isArray(sh.dateCols)) sh.dateCols.forEach((c) => out.add(Number(c)));
+    const disabled = new Set(Array.isArray(sh.disabledDateCols) ? sh.disabledDateCols : []);
+    const row0 = (sh.rows && sh.rows[0]) || [];
+    for (let c = 0; c < sh.colWidths.length; c++) {
+      if (disabled.has(c) || cachedStatusCols.has(c)) continue;
+      const raw = row0[c];
+      const txt = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+      if (/\bdate\b/i.test(txt)) out.add(c);
+    }
+    disabled.forEach((c) => out.delete(c));
+    cachedStatusCols.forEach((c) => out.delete(c));
+    return out;
+  }
+
+  function toggleDateColumn(colIdx) {
+    if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
+    const sh = currentSheet();
+    pushUndo();
+    const isCurrently = cachedDateCols.has(colIdx);
+    sh.dateCols = Array.isArray(sh.dateCols) ? sh.dateCols.filter((c) => c !== colIdx) : [];
+    sh.disabledDateCols = Array.isArray(sh.disabledDateCols) ? sh.disabledDateCols.filter((c) => c !== colIdx) : [];
+    if (isCurrently) sh.disabledDateCols.push(colIdx);
+    else sh.dateCols.push(colIdx);
+    emitChange();
+    renderGrid(true);
+    if (opts.onToast) {
+      opts.onToast(isCurrently ? `Disabled Date picker on column ${colLabel(colIdx)}` : `Enabled Date picker on column ${colLabel(colIdx)}`, 'info');
+    }
+  }
+
+  const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function detectColumnDateStyle(sh, colIdx, curVal) {
+    const check = (s) => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'ymd';
+      if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) return 'mdy';
+      if (/^[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}$/.test(s)) return 'mon';
+      return '';
+    };
+    const curHit = check(String(curVal || '').trim());
+    if (curHit) return curHit;
+    const lim = Math.min(sh.rows.length, 60);
+    for (let r = 1; r < lim; r++) {
+      const raw = sh.rows[r] && sh.rows[r][colIdx];
+      const v = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+      if (!v) continue;
+      const hit = check(v);
+      if (hit) return hit;
+    }
+    return 'ymd';
+  }
+
+  function formatPickedDateForSheet(sh, colIdx, ymd, existingVal) {
+    if (!ymd) return '';
+    const style = detectColumnDateStyle(sh, colIdx, existingVal);
+    const [yy, mm, dd] = ymd.split('-');
+    if (style === 'mdy') {
+      return `${mm}/${dd}/${yy}`;
+    }
+    if (style === 'mon') {
+      const monName = MONTH_SHORT_NAMES[Math.max(0, Math.min(11, Number(mm) - 1))] || mm;
+      return `${monName} ${Number(dd)}, ${yy}`;
+    }
+    return ymd;
+  }
+
+  function isDateCell(sh, r, c, cell, isFrozenHeader) {
+    if (isFrozenHeader) return false;
+    if (r === 0 && cachedDateCols.has(c)) {
+      const row0 = sh.rows[0] || [];
+      const raw = row0[c];
+      const txt = String(typeof raw === 'object' && raw ? (raw.v ?? '') : (raw ?? '')).trim();
+      if (/\bdate\b/i.test(txt)) return false;
+    }
+    if (cell.fmt === 'date') return true;
+    if (cachedDateCols.has(c)) return true;
+    return Boolean(parseExcelDateToYmd(cell.v));
+  }
+
+  function openCellDatePicker(anchorEl, r, c) {
+    if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
+    if (!Glyph.Schedule || typeof Glyph.Schedule.openDatePickerPopover !== 'function') {
+      startEditCell(r, c);
+      return;
+    }
+    const sh = currentSheet();
+    const cell = getCellObj(sh, r, c);
+    const curYmd = parseExcelDateToYmd(cell.v);
+    const anchor = anchorEl || (dom.tbody && dom.tbody.querySelector(`td[data-r="${r}"][data-c="${c}"]`)) || dom.gridWrap;
+    Glyph.Schedule.openDatePickerPopover(anchor, curYmd, {
+      allowClear: true,
+      onPick(pickedYmd) {
+        pushUndo();
+        const fresh = getCellObj(sh, r, c);
+        fresh.f = '';
+        if (!pickedYmd) {
+          fresh.v = '';
+        } else {
+          fresh.v = formatPickedDateForSheet(sh, c, pickedYmd, fresh.v);
+        }
+        writeCellObj(sh, r, c, fresh);
+        selAnchor = { r, c };
+        selFocus = { r, c };
+        selMode = 'cell';
+        emitChange();
+        renderBodyRowsOnly(true);
+        syncToolbarState();
+        dom.gridWrap?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function openDatePickerForSelection() {
+    openCellDatePicker(null, selAnchor.r, selAnchor.c);
   }
 
   /* ---------- Formula Evaluator ---------- */
@@ -1165,61 +1344,266 @@
     renderGrid(true);
   }
 
-  /* ---------- Copy / Cut / Paste TSV ---------- */
+  /* ---------- Copy / Cut / Paste Multi-Cell TSV + Rich Styles & Ctrl+D Fill Down ---------- */
+  function escapeTsvCell(val) {
+    const s = String(val ?? '');
+    if (/["\t\r\n]/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  function shiftFormulaRef(formula, dRow, dCol) {
+    if (!formula || !formula.startsWith('=') || (!dRow && !dCol)) return formula;
+    return formula.replace(/(\$?)([A-Z]+)(\$?)(\d+)\b(?!\s*\()/gi, (_m, cAbs, colL, rAbs, rowN) => {
+      const nc = cAbs ? colToIndex(colL) : Math.max(0, colToIndex(colL) + dCol);
+      const nr = rAbs ? Number(rowN) : Math.max(1, Number(rowN) + dRow);
+      return `${cAbs}${colLabel(nc)}${rAbs}${nr}`;
+    });
+  }
+
+  function parseTsvGrid(rawText) {
+    const text = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const trimmed = text.endsWith('\n') ? text.slice(0, -1) : text;
+    if (!trimmed) return [];
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (trimmed[i + 1] === '"') { cell += '"'; i++; }
+          else inQuotes = false;
+        } else {
+          cell += ch;
+        }
+      } else if (ch === '"' && cell.length === 0) {
+        inQuotes = true;
+      } else if (ch === '\t') {
+        row.push(cell);
+        cell = '';
+      } else if (ch === '\n') {
+        row.push(cell);
+        rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+    row.push(cell);
+    rows.push(row);
+    return rows;
+  }
+
   function copySelectionTsv(cut = false) {
     const sh = currentSheet();
     const { r1, r2, c1, c2 } = getSelectionRect();
     const hiddenR = sh.hiddenRows && sh.hiddenRows.length ? new Set(sh.hiddenRows) : null;
     const hiddenC = sh.hiddenCols && sh.hiddenCols.length ? new Set(sh.hiddenCols) : null;
     const lines = [];
+    const richRows = [];
+    let cellCount = 0;
     for (let r = r1; r <= r2; r++) {
       if (hiddenR && hiddenR.has(r)) continue;
       const vals = [];
+      const richRow = [];
       for (let c = c1; c <= c2; c++) {
         if (hiddenC && hiddenC.has(c)) continue;
-        vals.push(getCellObj(sh, r, c).v.replace(/\t/g, ' ').replace(/\r?\n/g, ' '));
+        const cell = getCellObj(sh, r, c);
+        vals.push(escapeTsvCell(cell.f || cell.v));
+        richRow.push({ ...cell });
+        cellCount++;
       }
-      lines.push(vals.join('\t'));
+      if (vals.length) {
+        lines.push(vals.join('\t'));
+        richRows.push(richRow);
+      }
     }
+    if (!lines.length) return;
     const tsv = lines.join('\n');
-    if (global.api && global.api.clipboardWrite) global.api.clipboardWrite(tsv);
-    else navigator.clipboard?.writeText(tsv).catch(() => {});
+    internalClipboard = { tsv, rows: richRows };
+    if (global.api && global.api.clipboardWrite) {
+      Promise.resolve(global.api.clipboardWrite(tsv)).catch(() => {});
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(tsv).catch(() => {});
+    }
     if (cut) clearSelectionValues();
     if (opts.onToast) {
-      const cells = (r2 - r1 + 1) * (c2 - c1 + 1);
-      opts.onToast(`${cut ? 'Cut' : 'Copied'} ${cells} cell${cells === 1 ? '' : 's'}`, 'info');
+      opts.onToast(`${cut ? 'Cut' : 'Copied'} ${cellCount} cell${cellCount === 1 ? '' : 's'}`, 'info');
     }
   }
 
   function pasteTsvText(rawText) {
     if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
-    const clean = String(rawText || '').replace(/\r\n?/g, '\n');
-    if (!clean) return;
-    const pasteRows = clean.replace(/\n$/, '').split('\n').map((line) => line.split('\t'));
+    const normalizedRaw = String(rawText ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const trimmedNorm = normalizedRaw.endsWith('\n') ? normalizedRaw.slice(0, -1) : normalizedRaw;
+
+    const useRich = Boolean(
+      internalClipboard &&
+      (internalClipboard.tsv === normalizedRaw || internalClipboard.tsv === trimmedNorm) &&
+      Array.isArray(internalClipboard.rows) &&
+      internalClipboard.rows.length
+    );
+    if (!trimmedNorm && !useRich) return;
+    const pasteRows = useRich ? internalClipboard.rows : parseTsvGrid(trimmedNorm);
+    if (!pasteRows.length) return;
+
     const sh = currentSheet();
-    const { r1, c1 } = getSelectionRect();
-    pushUndo();
-    for (let dr = 0; dr < pasteRows.length; dr++) {
-      for (let dc = 0; dc < pasteRows[dr].length; dc++) {
-        const cell = getCellObj(sh, r1 + dr, c1 + dc);
-        const raw = pasteRows[dr][dc];
-        if (raw.startsWith('=')) {
-          cell.f = raw;
-          cell.v = evalCellFormula(sh, raw, 0);
-        } else {
-          cell.f = '';
-          cell.v = raw;
-        }
-        writeCellObj(sh, r1 + dr, c1 + dc, cell);
+    const { r1, r2, c1, c2 } = getSelectionRect();
+    const hiddenR = sh.hiddenRows && sh.hiddenRows.length ? new Set(sh.hiddenRows) : null;
+    const hiddenC = sh.hiddenCols && sh.hiddenCols.length ? new Set(sh.hiddenCols) : null;
+
+    const srcH = pasteRows.length;
+    const srcW = Math.max(1, ...pasteRows.map((pr) => pr.length));
+
+    // Visible rows/cols inside current selection (for 1x1 -> multi-cell fill!)
+    const selVisRows = [];
+    for (let r = r1; r <= r2; r++) { if (!hiddenR || !hiddenR.has(r)) selVisRows.push(r); }
+    const selVisCols = [];
+    for (let c = c1; c <= c2; c++) { if (!hiddenC || !hiddenC.has(c)) selVisCols.push(c); }
+
+    const fillSelectionFromSingle = srcH === 1 && srcW === 1 && (selVisRows.length > 1 || selVisCols.length > 1);
+
+    let targetRows;
+    let targetCols;
+    if (fillSelectionFromSingle) {
+      targetRows = selVisRows;
+      targetCols = selVisCols;
+    } else {
+      // Map across visible rows starting at r1, auto-expanding at bottom if needed
+      targetRows = [];
+      let curR = r1;
+      while (targetRows.length < srcH) {
+        if (!hiddenR || !hiddenR.has(curR)) targetRows.push(curR);
+        curR++;
+      }
+      // Map across visible cols starting at c1, auto-expanding right if needed
+      targetCols = [];
+      let curC = c1;
+      while (targetCols.length < srcW) {
+        if (!hiddenC || !hiddenC.has(curC)) targetCols.push(curC);
+        curC++;
       }
     }
-    selFocus = {
-      r: r1 + pasteRows.length - 1,
-      c: c1 + Math.max(0, (pasteRows[0] ? pasteRows[0].length : 1) - 1)
-    };
+
+    pushUndo();
+    let pastedCount = 0;
+    for (let dr = 0; dr < targetRows.length; dr++) {
+      const tr = targetRows[dr];
+      const srcRow = pasteRows[fillSelectionFromSingle ? 0 : dr] || [];
+      for (let dc = 0; dc < targetCols.length; dc++) {
+        const tc = targetCols[dc];
+        const srcEntry = srcRow[fillSelectionFromSingle ? 0 : dc];
+        if (srcEntry === undefined && !fillSelectionFromSingle) continue;
+        if (useRich && srcEntry && typeof srcEntry === 'object') {
+          const cloned = { ...srcEntry };
+          if (cloned.f && cloned.f.startsWith('=')) {
+            cloned.v = evalCellFormula(sh, cloned.f, 0);
+          }
+          writeCellObj(sh, tr, tc, cloned);
+        } else {
+          const cell = getCellObj(sh, tr, tc);
+          const raw = String(srcEntry ?? '');
+          if (raw.startsWith('=')) {
+            cell.f = raw;
+            cell.v = evalCellFormula(sh, raw, 0);
+          } else {
+            cell.f = '';
+            cell.v = raw;
+          }
+          writeCellObj(sh, tr, tc, cell);
+        }
+        pastedCount++;
+      }
+    }
+
+    selAnchor = { r: targetRows[0], c: targetCols[0] };
+    selFocus = { r: targetRows[targetRows.length - 1], c: targetCols[targetCols.length - 1] };
     selMode = 'cell';
     emitChange();
     renderGrid(true);
+    if (opts.onToast && pastedCount > 0) {
+      opts.onToast(`Pasted ${pastedCount} cell${pastedCount === 1 ? '' : 's'}`, 'info');
+    }
+  }
+
+  async function pasteFromClipboard(overrideText = null) {
+    if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
+    const now = Date.now();
+    if (now - lastPasteTs < 120) return;
+    lastPasteTs = now;
+
+    let txt = typeof overrideText === 'string' && overrideText ? overrideText : '';
+    if (!txt && global.api && typeof global.api.clipboardRead === 'function') {
+      try {
+        const c = await global.api.clipboardRead();
+        txt = typeof c === 'string' ? c : (c && c.text) || '';
+      } catch {}
+    }
+    if (!txt && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      try {
+        txt = await navigator.clipboard.readText();
+      } catch {}
+    }
+    if (!txt && internalClipboard && internalClipboard.tsv) {
+      txt = internalClipboard.tsv;
+    }
+    if (txt || (internalClipboard && internalClipboard.rows && internalClipboard.rows.length)) {
+      pasteTsvText(txt);
+    }
+  }
+
+  /* ---------- Google Sheets Ctrl+D (Fill Down) ---------- */
+  function fillDownSelection() {
+    if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return false; }
+    const sh = currentSheet();
+    const { r1, r2, c1, c2 } = getSelectionRect();
+    const hiddenR = sh.hiddenRows && sh.hiddenRows.length ? new Set(sh.hiddenRows) : null;
+    const hiddenC = sh.hiddenCols && sh.hiddenCols.length ? new Set(sh.hiddenCols) : null;
+
+    const selVisRows = [];
+    for (let r = r1; r <= r2; r++) { if (!hiddenR || !hiddenR.has(r)) selVisRows.push(r); }
+    const selVisCols = [];
+    for (let c = c1; c <= c2; c++) { if (!hiddenC || !hiddenC.has(c)) selVisCols.push(c); }
+    if (!selVisRows.length || !selVisCols.length) return false;
+
+    let srcRowIdx = -1;
+    let targetRows = [];
+    if (selVisRows.length >= 2) {
+      // Multi-row selection: copy top row down through remaining selected rows
+      srcRowIdx = selVisRows[0];
+      targetRows = selVisRows.slice(1);
+    } else {
+      // Single-row selection: copy immediately preceding visible row down into this row
+      const allVisRows = cachedFrozenRows.concat(cachedBodyRows);
+      const pos = allVisRows.indexOf(selVisRows[0]);
+      if (pos <= 0) return false;
+      srcRowIdx = allVisRows[pos - 1];
+      targetRows = [selVisRows[0]];
+    }
+
+    pushUndo();
+    for (const c of selVisCols) {
+      const srcCell = getCellObj(sh, srcRowIdx, c);
+      for (const tr of targetRows) {
+        const cloned = { ...srcCell };
+        if (cloned.f && cloned.f.startsWith('=')) {
+          cloned.f = shiftFormulaRef(cloned.f, tr - srcRowIdx, 0);
+          cloned.v = evalCellFormula(sh, cloned.f, 0);
+        }
+        writeCellObj(sh, tr, c, cloned);
+      }
+    }
+    emitChange();
+    renderBodyRowsOnly(true);
+    syncToolbarState();
+    if (opts.onToast) {
+      opts.onToast(`Filled down ${targetRows.length} row${targetRows.length === 1 ? '' : 's'}`, 'info');
+    }
+    return true;
   }
 
   function clearSelectionValues() {
@@ -1241,21 +1625,32 @@
   }
 
   /* ---------- Row & Column Operations ---------- */
-  function addRow(atIdx = null) {
+  function addRow(atIdx = null, count = 1) {
     if (isReadOnly) { if (opts.onReadOnlyBlocked) opts.onReadOnlyBlocked(); return; }
+    const n = Math.max(1, Math.min(5000, Math.round(Number(count) || 1)));
     const sh = currentSheet();
     pushUndo();
     const cols = sh.colWidths.length;
-    const emptyRow = Array.from({ length: cols }, () => null);
     const target = atIdx === null ? sh.rows.length : Math.max(0, Math.min(atIdx, sh.rows.length));
-    sh.rows.splice(target, 0, emptyRow);
-    sh.hiddenRows = (sh.hiddenRows || []).map((hr) => (hr >= target ? hr + 1 : hr));
+    const newRows = Array.from({ length: n }, () => Array.from({ length: cols }, () => null));
+    if (target >= sh.rows.length) {
+      for (let i = 0; i < newRows.length; i++) sh.rows.push(newRows[i]);
+    } else {
+      // Splice in chunks to avoid call-stack limits on large inserts
+      for (let off = 0; off < newRows.length; off += 500) {
+        sh.rows.splice(target + off, 0, ...newRows.slice(off, off + 500));
+      }
+    }
+    sh.hiddenRows = (sh.hiddenRows || []).map((hr) => (hr >= target ? hr + n : hr));
     selAnchor = { r: target, c: selAnchor.c };
     selFocus = { r: target, c: selAnchor.c };
     selMode = 'cell';
     emitChange();
     renderGrid(true);
     scrollToRow(workbook.activeSheet, target, false);
+    if (opts.onToast && n > 1) {
+      opts.onToast(`Inserted ${n} rows`, 'info');
+    }
   }
 
   function deleteSelectedRows() {
@@ -1287,6 +1682,11 @@
     const target = atIdx === null ? sh.colWidths.length : Math.max(0, Math.min(atIdx, sh.colWidths.length));
     sh.colWidths.splice(target, 0, 145);
     sh.hiddenCols = (sh.hiddenCols || []).map((hc) => (hc >= target ? hc + 1 : hc));
+    const shiftColAdd = (arr) => (arr || []).map((idx) => (idx >= target ? idx + 1 : idx));
+    sh.statusCols = shiftColAdd(sh.statusCols);
+    sh.disabledStatusCols = shiftColAdd(sh.disabledStatusCols);
+    sh.dateCols = shiftColAdd(sh.dateCols);
+    sh.disabledDateCols = shiftColAdd(sh.disabledDateCols);
     for (const row of sh.rows) {
       while (row.length < target) row.push(null);
       row.splice(target, 0, null);
@@ -1307,6 +1707,13 @@
     sh.hiddenCols = (sh.hiddenCols || [])
       .filter((hc) => hc < c1 || hc >= c1 + count)
       .map((hc) => (hc >= c1 + count ? hc - count : hc));
+    const shiftColDel = (arr) => (arr || [])
+      .filter((idx) => idx < c1 || idx >= c1 + count)
+      .map((idx) => (idx >= c1 + count ? idx - count : idx));
+    sh.statusCols = shiftColDel(sh.statusCols);
+    sh.disabledStatusCols = shiftColDel(sh.disabledStatusCols);
+    sh.dateCols = shiftColDel(sh.dateCols);
+    sh.disabledDateCols = shiftColDel(sh.disabledDateCols);
     for (const row of sh.rows) {
       if (c1 < row.length) row.splice(c1, count);
     }
@@ -1536,6 +1943,7 @@
       ${hiddenCCount ? `<button type="button" class="popover-menu-item" data-xcm="unhideCols"><span>Unhide all columns (${hiddenCCount})</span></button>` : ''}
       <div class="popover-divider"></div>
       <button type="button" class="popover-menu-item" data-xcm="toggleStatus"><span>${cachedStatusCols.has(colIdx) ? 'Disable' : 'Enable'} Status dropdown</span></button>
+      <button type="button" class="popover-menu-item" data-xcm="toggleDate"><span>${cachedDateCols.has(colIdx) ? 'Disable' : 'Enable'} Date picker</span></button>
       <button type="button" class="popover-menu-item" data-xcm="freezeCol"><span>Freeze up to column ${colName}</span></button>
       ${sh.frozenCols > 0 ? '<button type="button" class="popover-menu-item" data-xcm="unfreezeCols"><span>Unfreeze columns</span></button>' : ''}
       <button type="button" class="popover-menu-item" data-xcm="autofit"><span>Auto-fit column width</span></button>
@@ -1555,6 +1963,7 @@
         else if (act === 'hideCol') { selAnchor = { r: 0, c: colIdx }; selFocus = { r: sh.rows.length - 1, c: colIdx }; hideSelectedCols(); }
         else if (act === 'unhideCols') unhideCols();
         else if (act === 'toggleStatus') toggleStatusColumn(colIdx);
+        else if (act === 'toggleDate') toggleDateColumn(colIdx);
         else if (act === 'freezeCol') setFreezeCols(colIdx + 1);
         else if (act === 'unfreezeCols') setFreezeCols(0);
         else if (act === 'autofit') autoFitColumn(colIdx);
@@ -1580,9 +1989,12 @@
       <button type="button" class="popover-menu-item" data-xctx="copy"><span>Copy</span><span class="shortcut">Ctrl+C</span></button>
       <button type="button" class="popover-menu-item" data-xctx="cut"><span>Cut</span><span class="shortcut">Ctrl+X</span></button>
       <button type="button" class="popover-menu-item" data-xctx="paste"><span>Paste</span><span class="shortcut">Ctrl+V</span></button>
+      <button type="button" class="popover-menu-item" data-xctx="fillDown"><span>Fill down</span><span class="shortcut">Ctrl+D</span></button>
+      ${targetKind !== 'row' ? '<button type="button" class="popover-menu-item" data-xctx="pickDate"><span>Pick date…</span></button>' : ''}
       <div class="popover-divider"></div>
       <button type="button" class="popover-menu-item" data-xctx="insRowAbove"><span>Insert row above</span></button>
       <button type="button" class="popover-menu-item" data-xctx="insRowBelow"><span>Insert row below</span></button>
+      <button type="button" class="popover-menu-item" data-xctx="ins100RowsBelow"><span>Insert 100 rows below</span></button>
       <button type="button" class="popover-menu-item" data-xctx="delRow"><span>Delete ${rowCount > 1 ? `${rowCount} rows` : `row ${r1 + 1}`}</span></button>
       <button type="button" class="popover-menu-item" data-xctx="hideRow"><span>Hide ${rowCount > 1 ? `${rowCount} rows` : `row ${r1 + 1}`}</span></button>
       ${hiddenRCount ? `<button type="button" class="popover-menu-item" data-xctx="unhideRows"><span>Unhide all rows (${hiddenRCount})</span></button>` : ''}
@@ -1614,14 +2026,12 @@
         close();
         if (act === 'copy') copySelectionTsv(false);
         else if (act === 'cut') copySelectionTsv(true);
-        else if (act === 'paste') {
-          try {
-            const c = global.api && global.api.clipboardRead ? await global.api.clipboardRead() : '';
-            const txt = typeof c === 'string' ? c : (c && c.text) || '';
-            if (txt) pasteTsvText(txt);
-          } catch {}
-        } else if (act === 'insRowAbove') addRow(r1);
-        else if (act === 'insRowBelow') addRow(r2 + 1);
+        else if (act === 'paste') await pasteFromClipboard();
+        else if (act === 'fillDown') fillDownSelection();
+        else if (act === 'pickDate') openCellDatePicker(null, r1, c1);
+        else if (act === 'insRowAbove') addRow(r1, 1);
+        else if (act === 'insRowBelow') addRow(r2 + 1, 1);
+        else if (act === 'ins100RowsBelow') addRow(r2 + 1, 100);
         else if (act === 'delRow') deleteSelectedRows();
         else if (act === 'hideRow') hideSelectedRows();
         else if (act === 'unhideRows') unhideRows();
@@ -1732,6 +2142,11 @@
           <thead id="xls-thead"></thead>
           <tbody id="xls-tbody"></tbody>
         </table>
+        <div class="xls-add-rows-bar" id="xls-add-rows-bar">
+          <button type="button" class="xls-add-rows-btn" id="xls-add-rows-btn">+ Add</button>
+          <input type="number" class="xls-add-rows-inp" id="xls-add-rows-count" min="1" max="5000" value="100" aria-label="Number of rows to add">
+          <span class="xls-add-rows-lbl">more rows at bottom</span>
+        </div>
       </div>
 
       <div class="xls-sheet-bar">
@@ -1785,6 +2200,9 @@
       colgroup: rootEl.querySelector('#xls-colgroup'),
       thead: rootEl.querySelector('#xls-thead'),
       tbody: rootEl.querySelector('#xls-tbody'),
+      addRowsBar: rootEl.querySelector('#xls-add-rows-bar'),
+      addRowsBtn: rootEl.querySelector('#xls-add-rows-btn'),
+      addRowsCount: rootEl.querySelector('#xls-add-rows-count'),
       sheetAdd: rootEl.querySelector('#xls-sheet-add'),
       sheetTabs: rootEl.querySelector('#xls-sheet-tabs')
     };
@@ -1883,6 +2301,7 @@
       const stAttr = styleBits.length ? ` style="${styleBits.join(';')}"` : '';
       const isStatusCell = !isFrozenHeader && cachedStatusCols.has(c) && isStatusEligibleRow(sh, r);
       const displayVal = formatDisplayValue(cell.v, cell.fmt);
+      const isDtCell = !isStatusCell && isDateCell(sh, r, c, cell, isFrozenHeader);
 
       let innerHtml;
       let extraStatusCls = '';
@@ -1894,6 +2313,9 @@
         } else {
           innerHtml = `<div class="xls-status-cell is-empty" data-status-r="${r}" data-status-c="${c}" title="Select status">${!isReadOnly ? '<span class="xls-status-ph">Status ▾</span>' : ''}</div>`;
         }
+      } else if (isDtCell) {
+        extraStatusCls = ' xls-td-date';
+        innerHtml = `<div class="xls-date-cell"><span class="xls-date-val">${esc(displayVal)}</span>${!isReadOnly ? `<button type="button" class="xls-date-btn" data-date-r="${r}" data-date-c="${c}" title="Pick date">${XIC.calendar}</button>` : ''}</div>`;
       } else {
         innerHtml = esc(displayVal);
       }
@@ -1986,7 +2408,9 @@
 
     cachedVisCols = getVisibleColIndices(sh);
     cachedStatusCols = detectStatusColumns(sh);
+    cachedDateCols = detectDateColumns(sh);
     cachedBetaDates = computeBetaDateToggleState(sh);
+    if (dom.addRowsBar) dom.addRowsBar.classList.toggle('hide', isReadOnly);
     const split = computeVisibleRowsSplit(sh);
     cachedFrozenRows = split.frozenList;
     cachedBodyRows = split.bodyList;
@@ -2509,7 +2933,9 @@
         <div class="popover-title">Rows</div>
         <button type="button" class="popover-menu-item" data-go="insRowAbove"><span>Insert row above (${r1 + 1})</span></button>
         <button type="button" class="popover-menu-item" data-go="insRowBelow"><span>Insert row below (${r2 + 1})</span></button>
+        <button type="button" class="popover-menu-item" data-go="ins100RowsBelow"><span>Insert 100 rows below (${r2 + 1})</span></button>
         <button type="button" class="popover-menu-item" data-go="addRowEnd"><span>Add row at bottom</span></button>
+        <button type="button" class="popover-menu-item" data-go="add100RowsEnd"><span>Add 100 rows at bottom</span></button>
         <button type="button" class="popover-menu-item" data-go="delRow"><span>Delete selected row(s)</span></button>
         <div class="popover-divider"></div>
         <div class="popover-title">Columns</div>
@@ -2524,9 +2950,11 @@
           if (!b) return;
           const act = b.dataset.go;
           close();
-          if (act === 'insRowAbove') addRow(r1);
-          else if (act === 'insRowBelow') addRow(r2 + 1);
-          else if (act === 'addRowEnd') addRow(null);
+          if (act === 'insRowAbove') addRow(r1, 1);
+          else if (act === 'insRowBelow') addRow(r2 + 1, 1);
+          else if (act === 'ins100RowsBelow') addRow(r2 + 1, 100);
+          else if (act === 'addRowEnd') addRow(null, 1);
+          else if (act === 'add100RowsEnd') addRow(null, 100);
           else if (act === 'delRow') deleteSelectedRows();
           else if (act === 'insColLeft') addColumn(c1);
           else if (act === 'insColRight') addColumn(c2 + 1);
@@ -2763,6 +3191,7 @@
 
       // Top-left corner: Select All
       if (e.target.closest('[data-xls-selall]')) {
+        e.preventDefault();
         selAnchor = { r: 0, c: 0 };
         selFocus = { r: Math.max(0, sh.rows.length - 1), c: Math.max(0, sh.colWidths.length - 1) };
         selMode = 'all';
@@ -2774,6 +3203,7 @@
       // Column Header (A, B, C...): SELECT WHOLE COLUMN (Google Sheets behavior — NO auto-sort!)
       const colHdr = e.target.closest('[data-sel-col]');
       if (colHdr) {
+        e.preventDefault();
         const ci = Number(colHdr.dataset.selCol);
         const lastRow = Math.max(0, sh.rows.length - 1);
         if (e.shiftKey && selMode === 'col') {
@@ -2792,6 +3222,7 @@
       // Row Header (1, 2, 3...): SELECT WHOLE ROW (Google Sheets behavior!)
       const rowHdr = e.target.closest('[data-sel-row]');
       if (rowHdr) {
+        e.preventDefault();
         const ri = Number(rowHdr.dataset.selRow);
         const lastCol = Math.max(0, sh.colWidths.length - 1);
         if (e.shiftKey && selMode === 'row') {
@@ -2804,6 +3235,21 @@
         selMode = 'row';
         paintSelectionClasses();
         dom.gridWrap.focus({ preventScroll: true });
+        return;
+      }
+
+      // Date cell calendar icon button click -> open modern Date Picker popover
+      const dateBtn = e.target.closest('[data-date-r]');
+      if (dateBtn && !isReadOnly && !e.shiftKey) {
+        const dr = Number(dateBtn.dataset.dateR);
+        const dc = Number(dateBtn.dataset.dateC);
+        selAnchor = { r: dr, c: dc };
+        selFocus = { r: dr, c: dc };
+        selMode = 'cell';
+        paintSelectionClasses();
+        e.preventDefault();
+        e.stopPropagation();
+        openCellDatePicker(dateBtn, dr, dc);
         return;
       }
 
@@ -2822,9 +3268,13 @@
         return;
       }
 
-      // Cell selection
+      // Cell selection (preventDefault stops native text-drag so multi-cell drag-selection & copy/paste ALWAYS work cleanly!)
       const td = e.target.closest('td.xls-td');
       if (!td || td.classList.contains('editing')) return;
+      e.preventDefault();
+      if (window.getSelection) {
+        try { window.getSelection().removeAllRanges(); } catch {}
+      }
       const r = Number(td.dataset.r);
       const c = Number(td.dataset.c);
       if (e.shiftKey) {
@@ -2884,12 +3334,32 @@
       }
       const td = e.target.closest('td.xls-td');
       if (!td) return;
-      startEditCell(Number(td.dataset.r), Number(td.dataset.c));
+      const r = Number(td.dataset.r);
+      const c = Number(td.dataset.c);
+      if (!isReadOnly && td.classList.contains('xls-td-date') && Glyph.Schedule && typeof Glyph.Schedule.openDatePickerPopover === 'function') {
+        openCellDatePicker(td, r, c);
+        return;
+      }
+      startEditCell(r, c);
+    });
+
+    // Bottom Google-Sheets-style "Add 100 more rows" bar
+    dom.addRowsBtn?.addEventListener('click', () => {
+      const n = Math.max(1, Math.min(5000, parseInt(dom.addRowsCount?.value, 10) || 100));
+      addRow(null, n);
+    });
+    dom.addRowsCount?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const n = Math.max(1, Math.min(5000, parseInt(dom.addRowsCount.value, 10) || 100));
+        addRow(null, n);
+      }
     });
 
     // Keyboard navigation & shortcuts
     dom.gridWrap.addEventListener('keydown', (e) => {
       if (editingCell) return;
+      if (e.target && e.target.closest && e.target.closest('.xls-add-rows-bar')) return;
       const sh = currentSheet();
       const ctrl = e.ctrlKey || e.metaKey;
       const lk = e.key.toLowerCase();
@@ -2901,13 +3371,15 @@
         paintSelectionClasses();
         return;
       }
-      if (ctrl && lk === 'c') { e.preventDefault(); copySelectionTsv(false); return; }
-      if (ctrl && lk === 'x') { e.preventDefault(); copySelectionTsv(true); return; }
+      if (ctrl && lk === 'c') { e.preventDefault(); e.stopPropagation(); copySelectionTsv(false); return; }
+      if (ctrl && lk === 'x') { e.preventDefault(); e.stopPropagation(); copySelectionTsv(true); return; }
+      if (ctrl && lk === 'v') { e.preventDefault(); e.stopPropagation(); pasteFromClipboard(); return; }
+      if (ctrl && lk === 'd') { e.preventDefault(); e.stopPropagation(); fillDownSelection(); return; }
       if (ctrl && lk === 'b') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).b; applyStyleToSelection((cell) => { cell.b = !cur; }); return; }
       if (ctrl && lk === 'i') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).i; applyStyleToSelection((cell) => { cell.i = !cur; }); return; }
       if (ctrl && lk === 'u') { e.preventDefault(); const cur = getCellObj(sh, selAnchor.r, selAnchor.c).u; applyStyleToSelection((cell) => { cell.u = !cur; }); return; }
-      if (ctrl && lk === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
-      if (ctrl && (lk === 'y' || (lk === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
+      if (ctrl && lk === 'z' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); undo(); return; }
+      if (ctrl && (lk === 'y' || (lk === 'z' && e.shiftKey))) { e.preventDefault(); e.stopPropagation(); redo(); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); clearSelectionValues(); return; }
       if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startEditCell(selAnchor.r, selAnchor.c); return; }
 
@@ -2949,10 +3421,11 @@
 
     dom.gridWrap.addEventListener('paste', (e) => {
       if (editingCell) return;
+      if (e.target && e.target.closest && e.target.closest('.xls-add-rows-bar')) return;
       const txt = e.clipboardData && e.clipboardData.getData('text/plain');
       if (txt) {
         e.preventDefault();
-        pasteTsvText(txt);
+        pasteFromClipboard(txt);
       }
     });
 
@@ -3087,6 +3560,12 @@
     setReadOnly,
     undo,
     redo,
+    copy: () => copySelectionTsv(false),
+    cut: () => copySelectionTsv(true),
+    paste: (txt) => pasteFromClipboard(txt || null),
+    fillDown: fillDownSelection,
+    addRows: addRow,
+    openDatePickerForSelection,
     scrollToRow,
     setFreezeRows,
     setFreezeCols,
@@ -3097,6 +3576,9 @@
     toggleBetaPrevDateAlone,
     toggleBetaAllPrevDates,
     toggleStatusColumn,
+    toggleDateColumn,
+    parseExcelDateToYmd,
+    parseTsvGrid,
     parseOrCreate,
     createDefaultWorkbook,
     serialize,

@@ -6444,6 +6444,23 @@
         }
       }
 
+      // Excel Sheet global shortcuts (Copy, Cut, Paste, Ctrl+D Fill Down, Undo/Redo)
+      // Ensures Ctrl+D isn't hijacked by text-editor deleteLine and Ctrl+C/V work reliably!
+      if (!e.defaultPrevented && isExcel() && Glyph.ExcelView && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        const inModalOrInput = Boolean(
+          e.target && e.target.closest && e.target.closest('.modal-backdrop, .find-widget, .sidebar, .popover, input, textarea, select')
+        );
+        if (!inModalOrInput) {
+          const lk = e.key.toLowerCase();
+          if (lk === 'c' && !e.shiftKey) { e.preventDefault(); Glyph.ExcelView.copy(); return; }
+          if (lk === 'x' && !e.shiftKey) { e.preventDefault(); Glyph.ExcelView.cut(); return; }
+          if (lk === 'v' && !e.shiftKey) { e.preventDefault(); Glyph.ExcelView.paste(); return; }
+          if (lk === 'd' && !e.shiftKey) { e.preventDefault(); Glyph.ExcelView.fillDown(); return; }
+          if (lk === 'z' && !e.shiftKey) { e.preventDefault(); Glyph.ExcelView.undo(); return; }
+          if (lk === 'y' || (lk === 'z' && e.shiftKey)) { e.preventDefault(); Glyph.ExcelView.redo(); return; }
+        }
+      }
+
       // Draw Studio Undo / Redo
       if (!e.defaultPrevented && isDraw()) {
         const inModalOrInput = Boolean(e.target && e.target.closest && e.target.closest('.modal-backdrop, .find-widget, .sidebar, .popover, input, textarea, select'));
