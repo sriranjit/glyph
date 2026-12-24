@@ -1,6 +1,6 @@
 {
   "name": "glyphbook-mobile",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "private": true,
   "description": "GlyphBook Mobile — Portable Notes, Markdown, Todo, Tracker, Draw, Sticky Notes & Live Sync Android App",
   "scripts": {
