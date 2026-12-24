@@ -691,6 +691,10 @@
         sb.setBackgroundColor({ color: th === 'light' ? '#ffffff' : '#171a23' }).catch(() => {});
       } catch {}
     }
+    const sys = getSystemPlugin();
+    if (sys && typeof sys.setSystemBarsTheme === 'function') {
+      sys.setSystemBarsTheme({ theme: th }).catch(() => {});
+    }
     pushStickiesToOverlay();
   }
 

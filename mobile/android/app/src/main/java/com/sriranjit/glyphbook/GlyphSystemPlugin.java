@@ -28,6 +28,25 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class GlyphSystemPlugin extends Plugin {
 
     @PluginMethod
+    public void setSystemBarsTheme(PluginCall call) {
+        String theme = call.getString("theme", "dark");
+        boolean isLight = "light".equalsIgnoreCase(theme);
+        Activity act = getActivity();
+        if (act == null) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+        }
+        act.runOnUiThread(() -> {
+            try {
+                MainActivity.applySystemBarTheme(act, isLight);
+                call.resolve(new JSObject().put("ok", true).put("theme", isLight ? "light" : "dark"));
+            } catch (Exception e) {
+                call.resolve(new JSObject().put("ok", false).put("error", e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
     public void setFullScreen(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         Activity act = getActivity();
