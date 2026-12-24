@@ -1720,7 +1720,7 @@ body.mob-pdf-fs .main-surface {
 .fs-exit-pill {
   position: fixed;
   top: auto;
-  bottom: max(18px, env(safe-area-inset-bottom, 18px));
+  bottom: max(18px, calc(12px + var(--safe-bottom)));
   right: 14px;
   z-index: 9000;
   border: 1px solid var(--border);
@@ -1734,7 +1734,11 @@ body.mob-pdf-fs .main-surface {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
 }
 body.mob-pdf-fs .mpdf-scroll {
-  padding-bottom: 68px;
+  padding-bottom: calc(68px + var(--safe-bottom));
+}
+body.mob-pdf-fs .mpdf-bar,
+body.mob-draw-fs .mdraw-tools-row {
+  padding-top: calc(6px + var(--safe-top));
 }
 
 /* Mobile Lock Screen for Encrypted Notes */
@@ -1851,7 +1855,7 @@ body.mob-pdf-fs .mpdf-scroll {
 .mpdf-bar { display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); overflow-x: auto; }
 .mpdf-tone-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-card); }
 .mpdf-page-lbl { font-size: 12px; font-weight: 700; color: var(--fg); white-space: nowrap; }
-.mpdf-scroll { flex: 1; overflow: auto; padding: 10px 8px 24px; -webkit-overflow-scrolling: touch; }
+.mpdf-scroll { flex: 1; overflow: auto; padding: 10px 8px calc(24px + var(--safe-bottom)); -webkit-overflow-scrolling: touch; }
 .mpdf-wrap.mpdf-read-mode .mpdf-scroll { padding: 16px 12px 36px; }
 .mpdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .mpdf-pages.mpdf-invert .mpdf-card canvas { filter: invert(0.92) hue-rotate(180deg) contrast(0.95); }

@@ -27,6 +27,49 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "GlyphSystem")
 public class GlyphSystemPlugin extends Plugin {
 
+    public static void notifyInsetsChanged(float topDp, float bottomDp, float leftDp, float rightDp) {
+        if (liveInstance != null) {
+            try {
+                JSObject payload = new JSObject();
+                payload.put("top", Math.round(topDp * 10f) / 10f);
+                payload.put("bottom", Math.round(bottomDp * 10f) / 10f);
+                payload.put("left", Math.round(leftDp * 10f) / 10f);
+                payload.put("right", Math.round(rightDp * 10f) / 10f);
+                liveInstance.notifyListeners("systemInsetsChanged", payload);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @PluginMethod
+    public void getSystemInsets(PluginCall call) {
+        float top = MainActivity.lastSafeTopDp;
+        float bottom = MainActivity.lastSafeBottomDp;
+        float left = MainActivity.lastSafeLeftDp;
+        float right = MainActivity.lastSafeRightDp;
+        Activity act = getActivity();
+        if (act != null && top == 0f && bottom == 0f) {
+            try {
+                WindowInsetsCompat root = androidx.core.view.ViewCompat.getRootWindowInsets(act.getWindow().getDecorView());
+                if (root != null) {
+                    androidx.core.graphics.Insets sb = root.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                    );
+                    float density = Math.max(1f, act.getResources().getDisplayMetrics().density);
+                    top = sb.top / density;
+                    bottom = sb.bottom / density;
+                    left = sb.left / density;
+                    right = sb.right / density;
+                }
+            } catch (Exception ignored) {}
+        }
+        JSObject res = new JSObject();
+        res.put("top", Math.round(top * 10f) / 10f);
+        res.put("bottom", Math.round(bottom * 10f) / 10f);
+        res.put("left", Math.round(left * 10f) / 10f);
+        res.put("right", Math.round(right * 10f) / 10f);
+        call.resolve(res);
+    }
+
     @PluginMethod
     public void setSystemBarsTheme(PluginCall call) {
         String theme = call.getString("theme", "dark");

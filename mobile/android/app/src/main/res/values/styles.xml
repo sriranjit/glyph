@@ -12,8 +12,8 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:windowBackground">#171a23</item>
-        <item name="android:statusBarColor">#171a23</item>
-        <item name="android:navigationBarColor">#171a23</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:background">@null</item>
     </style>
 

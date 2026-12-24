@@ -1,0 +1,3 @@
+GlyphBook v1.3.6 (Android):
+• True edge-to-edge Android 15/16 system bars — WebView paints exact Dark (#171a23) and Light (#ffffff) header & navigation bar colors seamlessly behind transparent status and gesture bars (zero gray strips)
+• Live safe-area inset sync for keyboard, display cutouts, and Full Screen Draw/PDF

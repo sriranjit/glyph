@@ -687,8 +687,8 @@
     if (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.StatusBar) {
       const sb = global.Capacitor.Plugins.StatusBar;
       try {
+        sb.setOverlaysWebView({ overlay: true }).catch(() => {});
         sb.setStyle({ style: th === 'light' ? 'LIGHT' : 'DARK' }).catch(() => {});
-        sb.setBackgroundColor({ color: th === 'light' ? '#ffffff' : '#171a23' }).catch(() => {});
       } catch {}
     }
     const sys = getSystemPlugin();
@@ -4028,13 +4028,27 @@
         });
       } catch {}
     }
+    const applyNativeSafeInsets = (ins) => {
+      if (!ins || typeof ins !== 'object') return;
+      const r = document.documentElement.style;
+      if (typeof ins.top === 'number') r.setProperty('--safe-top', `${Math.max(0, ins.top)}px`);
+      if (typeof ins.bottom === 'number') r.setProperty('--safe-bottom', `${Math.max(0, ins.bottom)}px`);
+      if (typeof ins.left === 'number') r.setProperty('--safe-left', `${Math.max(0, ins.left)}px`);
+      if (typeof ins.right === 'number') r.setProperty('--safe-right', `${Math.max(0, ins.right)}px`);
+    };
     const sysPlug = getSystemPlugin();
-    if (sysPlug && typeof sysPlug.addListener === 'function') {
-      try {
-        sysPlug.addListener('quickCaptureRequested', () => {
-          openMobileQuickCaptureSheet('todo');
-        });
-      } catch {}
+    if (sysPlug) {
+      if (typeof sysPlug.addListener === 'function') {
+        try {
+          sysPlug.addListener('quickCaptureRequested', () => {
+            openMobileQuickCaptureSheet('todo');
+          });
+          sysPlug.addListener('systemInsetsChanged', applyNativeSafeInsets);
+        } catch {}
+      }
+      if (typeof sysPlug.getSystemInsets === 'function') {
+        sysPlug.getSystemInsets().then(applyNativeSafeInsets).catch(() => {});
+      }
     }
     refreshOverlayStatus(true);
     checkDueMobileSchedules();
