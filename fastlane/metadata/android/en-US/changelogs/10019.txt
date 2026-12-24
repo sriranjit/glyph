@@ -1,0 +1,4 @@
+GlyphBook v1.3.3 (Android):
+• Targets Android 16 (API 36) with clean edge-to-edge safe insets & minSdk 24
+• R8 optimization with embedded Google Play deobfuscation mapping (smaller download)
+• Includes Offline PDF Viewer, Draw Studio Pro, Encrypted Live Sync, Bookmarks Vault, Schedule Alarms, Peer Notifications, Clipboard Ring & Quick Capture Tile
