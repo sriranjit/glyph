@@ -448,6 +448,15 @@
       bq.replaceWith(alertDiv);
     });
 
+    // Wrap Markdown tables in a horizontally scrollable container so wide tables never crush word wrapping
+    container.querySelectorAll('table').forEach((tbl) => {
+      if (tbl.parentElement && tbl.parentElement.classList.contains('md-table-wrap')) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'md-table-wrap';
+      tbl.parentNode.insertBefore(wrap, tbl);
+      wrap.appendChild(tbl);
+    });
+
     // Make task-list checkboxes interactive & indexed
     let taskIdx = 0;
     container.querySelectorAll('li > input[type="checkbox"]').forEach((cb) => {
@@ -463,6 +472,9 @@
     if (!pvEl) return;
     if (!mdSource || !mdSource.trim()) {
       pvEl.innerHTML = '<div class="pv-inner"><div class="pv-empty">Markdown preview will appear here as you write.</div></div>';
+      if (Glyph.Find && typeof Glyph.Find.refreshPreviewHighlights === 'function') {
+        Glyph.Find.refreshPreviewHighlights();
+      }
       return;
     }
     try {
@@ -476,6 +488,9 @@
       pvEl.innerHTML = '';
       pvEl.appendChild(wrap);
       renderMermaidBlocks(wrap);
+      if (Glyph.Find && typeof Glyph.Find.refreshPreviewHighlights === 'function') {
+        Glyph.Find.refreshPreviewHighlights();
+      }
     } catch (err) {
       pvEl.innerHTML = `<div class="pv-inner"><div class="md-alert caution"><div class="md-alert-title">Preview Error</div><p>${Glyph.Syntax.escHtml(err.message)}</p></div></div>`;
     }
@@ -630,8 +645,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${Glyph.Syntax.escHtml(title || 'Glyph Document')}</title>
 <style>
-  body{margin:0;padding:40px 24px;background:${bg};color:${fg};font:15px/1.72 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,sans-serif}
-  main{max-width:820px;margin:0 auto}
+  body{margin:0;padding:32px 36px;background:${bg};color:${fg};font:15px/1.72 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,sans-serif}
+  main{max-width:1280px;margin:0 auto}
   h1,h2,h3,h4{line-height:1.28;letter-spacing:-0.02em}
   h1{font-size:2em;border-bottom:1px solid ${border};padding-bottom:.3em}
   h2{font-size:1.5em;border-bottom:1px solid ${border};padding-bottom:.25em}
@@ -643,8 +658,9 @@
   .md-copy-btn{display:none}
   .md-code-block pre{border-radius:0 0 10px 10px;margin-top:0}
   blockquote{margin:1em 0;padding:8px 16px;border-left:3.5px solid ${accent};background:${codeBg};border-radius:0 8px 8px 0;color:${mute}}
-  table{border-collapse:collapse;width:100%;margin:1em 0}
-  th,td{border:1px solid ${border};padding:8px 12px;text-align:left}
+  .md-table-wrap{width:100%;overflow-x:auto;margin:1em 0;border:1px solid ${border};border-radius:8px}
+  table{border-collapse:collapse;width:max-content;min-width:100%;margin:0}
+  th,td{border:1px solid ${border};padding:9px 14px;text-align:left;vertical-align:top;word-break:normal;overflow-wrap:break-word;max-width:440px}
   th{background:${codeBg}}
   hr{border:0;border-top:1px solid ${border};margin:1.5em 0}
   .tok-kw{color:#c678dd;font-weight:600}.tok-str{color:#2f9e63}.tok-com{color:${mute};font-style:italic}

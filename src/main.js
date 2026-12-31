@@ -370,7 +370,12 @@ function loadFullSession() {
       try {
         const stat = fs.statSync(tab.path);
         const diskMtime = stat.mtimeMs;
-        if (tab.saved && (!tab.mtime || diskMtime > tab.mtime + 500 || draftContent === null)) {
+        const staleXlsxDraft = Boolean(
+          /\.xlsx$/i.test(tab.path) &&
+          typeof draftContent === 'string' &&
+          (!draftContent.includes('"merges":') || !draftContent.includes('"rowHeights":'))
+        );
+        if (tab.saved && (!tab.mtime || diskMtime > tab.mtime + 500 || draftContent === null || staleXlsxDraft)) {
           // Tab was clean and disk file is available — load fresh disk version (UTF-16 / size / encrypted / xlsx safe)
           const diskFile = readDiskFile(tab.path);
           if (diskFile.isEncrypted) {

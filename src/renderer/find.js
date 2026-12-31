@@ -5,12 +5,13 @@
 
   const opts = { matchCase: false, wholeWord: false, regex: false, inSelection: false };
   const MAX_VISUAL_MATCHES = 20000;
-  let matches = []; // For code: [{start, end}]. For rich: [Range]. For tracker: [Element]
+  let matches = []; // For code: [{start, end}]. For rich/preview-only: [Range]. For tracker: [Element]
+  let previewMatches = []; // Mirror DOM Ranges inside Markdown #pv during Split mode
   let matchesTruncated = false;
   let activeIdx = -1;
   let isOpen = false;
   let codeScope = null; // { start, end } when opts.inSelection is active in code/plain/md
-  let richScope = null; // Range when opts.inSelection is active in Rich Text
+  let richScope = null; // Range when opts.inSelection is active in Rich Text or MD Preview
   let lastOpenCodeSelection = null; // saved before Find input steals focus
   let lastOpenRichSelection = null; // saved before Find input steals focus
   let els = {};
@@ -45,7 +46,7 @@
   }
 
   function getActiveCodeScope() {
-    if (!opts.inSelection || !codeScope || isRichMode() || isTrackerMode()) return null;
+    if (!opts.inSelection || !codeScope || isRichMode() || isTrackerMode() || isMdPreviewOnlyMode()) return null;
     const ed = hooks.getCodeEl && hooks.getCodeEl();
     if (!ed) return null;
     const maxLen = ed.value.length;
@@ -72,21 +73,21 @@
       if (hooks.onToast) hooks.onToast('In Selection works in Text, Markdown, Rich Text & Code modes', 'info');
       return false;
     }
-    if (isRichMode()) {
-      const rt = hooks.getRichEl && hooks.getRichEl();
-      if (!rt) return false;
+    if (isRichMode() || isMdPreviewOnlyMode()) {
+      const container = isMdPreviewOnlyMode() ? getMdPreviewEl() : (hooks.getRichEl && hooks.getRichEl());
+      if (!container) return false;
       let r = null;
       const sel = global.getSelection();
-      if (sel && sel.rangeCount && !sel.isCollapsed && rt.contains(sel.anchorNode)) {
+      if (sel && sel.rangeCount && !sel.isCollapsed && container.contains(sel.anchorNode)) {
         r = sel.getRangeAt(0).cloneRange();
-      } else if (lastOpenRichSelection && !lastOpenRichSelection.collapsed && rt.contains(lastOpenRichSelection.commonAncestorContainer)) {
+      } else if (lastOpenRichSelection && !lastOpenRichSelection.collapsed && container.contains(lastOpenRichSelection.commonAncestorContainer)) {
         r = lastOpenRichSelection.cloneRange();
-      } else if (Glyph.RichEditor && typeof Glyph.RichEditor.getLastRange === 'function') {
+      } else if (!isMdPreviewOnlyMode() && Glyph.RichEditor && typeof Glyph.RichEditor.getLastRange === 'function') {
         const lr = Glyph.RichEditor.getLastRange();
         if (lr && !lr.collapsed) r = lr;
       }
       if (!r || r.collapsed) {
-        if (hooks.onToast) hooks.onToast('Select text in the editor first to scope Find & Replace', 'info');
+        if (hooks.onToast) hooks.onToast('Select text first to scope Find', 'info');
         return false;
       }
       richScope = r;
@@ -184,6 +185,7 @@
     }
 
     els.btnToggleReplace.addEventListener('click', () => {
+      if (isTrackerMode() || isMdPreviewOnlyMode()) return;
       els.replaceRow.classList.toggle('hide');
       els.btnToggleReplace.classList.toggle('active', !els.replaceRow.classList.contains('hide'));
     });
@@ -237,6 +239,149 @@
 
   function isTrackerMode() {
     return typeof hooks.isTracker === 'function' && hooks.isTracker();
+  }
+
+  function isMdPreviewOnlyMode() {
+    return typeof hooks.isMdPreviewOnly === 'function' && hooks.isMdPreviewOnly();
+  }
+
+  function getMdPreviewEl() {
+    return typeof hooks.getMdPreviewEl === 'function' ? hooks.getMdPreviewEl() : null;
+  }
+
+  function isMdPreviewVisible() {
+    const pv = getMdPreviewEl();
+    return Boolean(pv && !pv.classList.contains('hide'));
+  }
+
+  function isIgnoredPreviewNode(node) {
+    let el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    while (el && el.id !== 'pv') {
+      const tag = el.tagName ? el.tagName.toLowerCase() : '';
+      if (tag === 'svg' || tag === 'style' || tag === 'script') return true;
+      if (el.classList && (el.classList.contains('md-mermaid-toolbar') || el.classList.contains('md-copy-btn') || el.classList.contains('md-mermaid-loading'))) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function collectPreviewTextMap(pv, useScope) {
+    const nodes = [];
+    const root = pv.querySelector('.pv-inner') || pv;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const activeScope = useScope && opts.inSelection && richScope && pv.contains(richScope.commonAncestorContainer) ? richScope : null;
+    let text = '';
+    let n;
+    while ((n = walker.nextNode())) {
+      if (!n.data || !n.data.length) continue;
+      if (isIgnoredPreviewNode(n)) continue;
+      let clipStart = 0;
+      let clipEnd = n.data.length;
+      if (activeScope) {
+        try {
+          if (!activeScope.intersectsNode(n)) continue;
+          const nr = document.createRange();
+          nr.selectNodeContents(n);
+          if (nr.compareBoundaryPoints(Range.START_TO_START, activeScope) < 0) {
+            if (activeScope.startContainer === n) clipStart = activeScope.startOffset;
+            else continue;
+          }
+          if (nr.compareBoundaryPoints(Range.END_TO_END, activeScope) > 0) {
+            if (activeScope.endContainer === n) clipEnd = activeScope.endOffset;
+            else continue;
+          }
+        } catch {
+          continue;
+        }
+        if (clipEnd <= clipStart) continue;
+      }
+      const slice = (clipStart === 0 && clipEnd === n.data.length) ? n.data : n.data.slice(clipStart, clipEnd);
+      nodes.push({ node: n, nodeStart: clipStart, offset: text.length, len: slice.length });
+      text += slice;
+    }
+    return { nodes, text };
+  }
+
+  function collectPreviewRanges(re, useScope = true) {
+    const pv = getMdPreviewEl();
+    if (!pv || !re || pv.classList.contains('hide')) return [];
+    const { nodes, text } = collectPreviewTextMap(pv, useScope);
+    if (!nodes.length) return [];
+
+    const locate = (pos) => {
+      let lo = 0, hi = nodes.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const item = nodes[mid];
+        if (pos < item.offset) hi = mid - 1;
+        else if (pos >= item.offset + item.len) lo = mid + 1;
+        else return [item.node, item.nodeStart + (pos - item.offset)];
+      }
+      const last = nodes[nodes.length - 1];
+      return [last.node, last.nodeStart + last.len];
+    };
+
+    const ranges = [];
+    const r = new RegExp(re.source, re.flags);
+    let m;
+    let safety = 0;
+    while ((m = r.exec(text)) !== null && safety++ < 10000) {
+      if (m[0].length === 0) { r.lastIndex++; continue; }
+      const startLoc = locate(m.index);
+      const endLoc = locate(m.index + m[0].length - 1);
+      const range = document.createRange();
+      range.setStart(startLoc[0], startLoc[1]);
+      range.setEnd(endLoc[0], endLoc[1] + 1);
+      ranges.push(range);
+    }
+    return ranges;
+  }
+
+  function applyDomCssHighlights(container, ranges, curIdx) {
+    clearCssHighlights();
+    try {
+      if (!global.CSS || !global.CSS.highlights || typeof global.Highlight !== 'function') return;
+      if (opts.inSelection && richScope && container && container.contains(richScope.commonAncestorContainer)) {
+        global.CSS.highlights.set('glyph-find-scope', new global.Highlight(richScope));
+      }
+      if (!ranges.length) return;
+      const other = [];
+      for (let i = 0; i < ranges.length; i++) {
+        if (i !== curIdx) other.push(ranges[i]);
+      }
+      if (other.length) {
+        global.CSS.highlights.set('glyph-find', new global.Highlight(...other));
+      }
+      if (curIdx >= 0 && ranges[curIdx]) {
+        global.CSS.highlights.set('glyph-find-current', new global.Highlight(ranges[curIdx]));
+      }
+    } catch {}
+  }
+
+  function scrollContainerMatchIntoView(container, range) {
+    if (!range) return;
+    try {
+      const rect = range.getBoundingClientRect();
+      if (container && (rect.height > 0 || rect.width > 0)) {
+        const cRect = container.getBoundingClientRect();
+        const targetTop = container.scrollTop + (rect.top - cRect.top) - (container.clientHeight - rect.height) / 2;
+        container.scrollTop = Math.max(0, targetTop);
+        // Also bring match into horizontal view if inside a wide scrollable table or code block
+        const el = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        const hScroll = el && el.closest && el.closest('.md-table-wrap, pre');
+        if (hScroll && hScroll.scrollWidth > hScroll.clientWidth) {
+          const hRect = hScroll.getBoundingClientRect();
+          if (rect.left < hRect.left || rect.right > hRect.right) {
+            hScroll.scrollLeft = Math.max(0, hScroll.scrollLeft + (rect.left - hRect.left) - (hScroll.clientWidth - rect.width) / 2);
+          }
+        }
+        return;
+      }
+      const el = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+      if (el) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    } catch {}
   }
 
   function clearTrackerHighlights() {
@@ -495,6 +640,7 @@
     const scope = getActiveCodeScope();
     if (!isOpen) {
       matches = [];
+      previewMatches = [];
       matchesTruncated = false;
       activeIdx = -1;
       clearCssHighlights();
@@ -502,13 +648,21 @@
       if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
       return;
     }
+    const pvOnly = isMdPreviewOnlyMode();
+    const pvVisible = isMdPreviewVisible();
+    if (pvOnly && els.replaceRow) {
+      els.replaceRow.classList.add('hide');
+      els.btnToggleReplace?.classList.remove('active');
+    }
     const re = buildRegex(true);
     if (!re) {
       matches = [];
+      previewMatches = [];
       matchesTruncated = false;
       activeIdx = -1;
       clearTrackerHighlights();
       if (isRichMode()) applyRichCssHighlights([], -1);
+      else if (pvOnly) applyDomCssHighlights(getMdPreviewEl(), [], -1);
       else clearCssHighlights();
       updateCountUi();
       if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, scope);
@@ -517,6 +671,7 @@
 
     if (isTrackerMode()) {
       clearCssHighlights();
+      previewMatches = [];
       matches = collectTrackerMatches(re);
       matchesTruncated = false;
       if (activeIdx >= matches.length) activeIdx = matches.length ? 0 : -1;
@@ -528,6 +683,7 @@
       if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
     } else if (isRichMode()) {
       clearTrackerHighlights();
+      previewMatches = [];
       matches = collectRichRanges(re);
       matchesTruncated = false;
       if (activeIdx >= matches.length) activeIdx = matches.length ? 0 : -1;
@@ -535,8 +691,20 @@
       applyRichCssHighlights(matches, activeIdx);
       if (jumpToFirst && activeIdx >= 0) scrollRichMatchIntoView(matches[activeIdx]);
       if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
+    } else if (pvOnly) {
+      clearTrackerHighlights();
+      previewMatches = [];
+      const pv = getMdPreviewEl();
+      matches = collectPreviewRanges(re, true);
+      matchesTruncated = false;
+      if (activeIdx >= matches.length) activeIdx = matches.length ? 0 : -1;
+      if (jumpToFirst && matches.length && activeIdx < 0) activeIdx = 0;
+      applyDomCssHighlights(pv, matches, activeIdx);
+      if (jumpToFirst && activeIdx >= 0 && matches[activeIdx]) {
+        scrollContainerMatchIntoView(pv, matches[activeIdx]);
+      }
+      if (hooks.onVisualUpdate) hooks.onVisualUpdate([], -1, null);
     } else {
-      clearCssHighlights();
       clearTrackerHighlights();
       matches = collectCodeMatches(re);
       if (activeIdx >= matches.length) activeIdx = matches.length ? 0 : -1;
@@ -551,8 +719,41 @@
       if (jumpToFirst && activeIdx >= 0 && matches[activeIdx]) {
         scrollCodeMatchIntoView(matches[activeIdx], false);
       }
+      // In Markdown Split mode, mirror highlights directly inside #pv as well!
+      if (pvVisible) {
+        const pv = getMdPreviewEl();
+        previewMatches = collectPreviewRanges(re, false);
+        const pvCur = previewMatches.length && activeIdx >= 0 ? Math.min(activeIdx, previewMatches.length - 1) : -1;
+        applyDomCssHighlights(pv, previewMatches, pvCur);
+        if (jumpToFirst && pvCur >= 0 && previewMatches[pvCur]) {
+          scrollContainerMatchIntoView(pv, previewMatches[pvCur]);
+        }
+      } else {
+        previewMatches = [];
+        clearCssHighlights();
+      }
     }
     updateCountUi();
+  }
+
+  function refreshPreviewHighlights() {
+    if (!isOpen) return;
+    if (isMdPreviewOnlyMode()) {
+      recompute(false);
+      return;
+    }
+    if (isMdPreviewVisible()) {
+      const re = buildRegex(true);
+      const pv = getMdPreviewEl();
+      if (!re) {
+        previewMatches = [];
+        clearCssHighlights();
+        return;
+      }
+      previewMatches = collectPreviewRanges(re, false);
+      const pvCur = previewMatches.length && activeIdx >= 0 ? Math.min(activeIdx, previewMatches.length - 1) : -1;
+      applyDomCssHighlights(pv, previewMatches, pvCur);
+    }
   }
 
   function scrollRichMatchIntoView(range) {
@@ -602,10 +803,21 @@
       sel.removeAllRanges();
       sel.addRange(range);
       scrollRichMatchIntoView(range);
+    } else if (isMdPreviewOnlyMode()) {
+      const pv = getMdPreviewEl();
+      applyDomCssHighlights(pv, matches, activeIdx);
+      const range = matches[activeIdx];
+      if (range) scrollContainerMatchIntoView(pv, range);
     } else {
       // Paint overlay FIRST so .fm-cur is on the NEW match, then center accurately!
       if (hooks.onVisualUpdate) hooks.onVisualUpdate(matches, activeIdx, getActiveCodeScope());
       scrollCodeMatchIntoView(matches[activeIdx], true);
+      if (isMdPreviewVisible() && previewMatches.length) {
+        const pv = getMdPreviewEl();
+        const pvCur = Math.min(activeIdx, previewMatches.length - 1);
+        applyDomCssHighlights(pv, previewMatches, pvCur);
+        if (previewMatches[pvCur]) scrollContainerMatchIntoView(pv, previewMatches[pvCur]);
+      }
     }
     updateCountUi();
   }
@@ -626,7 +838,7 @@
   }
 
   function replaceOne() {
-    if (isTrackerMode()) return;
+    if (isTrackerMode() || isMdPreviewOnlyMode()) return;
     const reSingle = buildRegex(false);
     if (!reSingle) return;
     const rep = getResolvedReplacement();
@@ -681,7 +893,7 @@
   }
 
   function replaceAll() {
-    if (isTrackerMode()) return;
+    if (isTrackerMode() || isMdPreviewOnlyMode()) return;
     const reGlobal = buildRegex(true);
     const reSingle = buildRegex(false);
     if (!reGlobal || !reSingle) return;
@@ -784,9 +996,10 @@
 
   function open(showReplace = false) {
     isOpen = true;
+    const hideRep = !showReplace || isTrackerMode() || isMdPreviewOnlyMode();
     els.widget.classList.remove('hide');
-    els.replaceRow.classList.toggle('hide', !showReplace || isTrackerMode());
-    els.btnToggleReplace.classList.toggle('active', showReplace && !isTrackerMode());
+    els.replaceRow.classList.toggle('hide', hideRep);
+    els.btnToggleReplace.classList.toggle('active', !hideRep);
 
     // Eclipse-style selection detection:
     // - Multi-line or long selection (>= 160 chars) -> auto-enable "In Selection" scope!
@@ -794,10 +1007,10 @@
     let sel = '';
     lastOpenCodeSelection = null;
     lastOpenRichSelection = null;
-    if (isRichMode()) {
-      const rt = hooks.getRichEl && hooks.getRichEl();
+    if (isRichMode() || isMdPreviewOnlyMode()) {
+      const container = isMdPreviewOnlyMode() ? getMdPreviewEl() : (hooks.getRichEl && hooks.getRichEl());
       const sObj = global.getSelection();
-      if (sObj && sObj.rangeCount && !sObj.isCollapsed && rt && rt.contains(sObj.anchorNode)) {
+      if (sObj && sObj.rangeCount && !sObj.isCollapsed && container && container.contains(sObj.anchorNode)) {
         lastOpenRichSelection = sObj.getRangeAt(0).cloneRange();
         sel = sObj.toString();
         if (sel.includes('\n') || sel.length >= 160) {
@@ -881,6 +1094,7 @@
     clearTimeout(queryDebounceTimer);
     isOpen = false;
     matches = [];
+    previewMatches = [];
     matchesTruncated = false;
     activeIdx = -1;
     clearSelectionScope();
@@ -900,6 +1114,7 @@
     close,
     clearSelectionScope,
     recompute,
+    refreshPreviewHighlights,
     navigate,
     unescapeEscapes,
     escapeForQuery,
@@ -908,7 +1123,8 @@
         isOpen,
         inSelection: opts.inSelection,
         scope: getActiveCodeScope(),
-        matches: (isRichMode() || isTrackerMode()) ? [] : matches,
+        matches: (isRichMode() || isTrackerMode() || isMdPreviewOnlyMode()) ? [] : matches,
+        previewMatchCount: isMdPreviewOnlyMode() ? matches.length : previewMatches.length,
         activeIdx
       };
     }

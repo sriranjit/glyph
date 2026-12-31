@@ -1613,6 +1613,7 @@
     els.editorPane.classList.toggle('hide', hideEditor);
     els.splitHandle.classList.toggle('hide', !(showPreviewSplit || showSideSplit));
     els.pv.classList.toggle('hide', !showMdPreview);
+    els.pv.classList.toggle('pv-full-width', Boolean(showMdPreview && view === 'preview'));
     if (els.htmlPv) els.htmlPv.classList.toggle('hide', !showHtmlPreview);
     if (els.splitPane) {
       els.splitPane.classList.toggle('hide', !showSideSplit);
@@ -4661,9 +4662,17 @@
         setZoom(100);
         return true;
       case 'edit.find':
+        if (isExcel() && Glyph.ExcelView && Glyph.ExcelView.openFind) {
+          Glyph.ExcelView.openFind();
+          return true;
+        }
         Glyph.Find.open(false);
         return true;
       case 'edit.replace':
+        if (isExcel() && Glyph.ExcelView && Glyph.ExcelView.openFind) {
+          Glyph.ExcelView.openFind();
+          return true;
+        }
         Glyph.Find.open(true);
         return true;
       case 'edit.searchAll':
@@ -5302,8 +5311,8 @@
       { category: 'File', label: 'Export as Standalone HTML…', run: exportCurrentAsHtml },
       { category: 'File', label: 'Export / Print as PDF…', run: exportCurrentAsPdf },
 
-      { category: 'Edit', label: 'Find', shortcut: scLabel('edit.find'), run: () => Glyph.Find.open(false) },
-      { category: 'Edit', label: 'Find and Replace', shortcut: scLabel('edit.replace'), run: () => Glyph.Find.open(true) },
+      { category: 'Edit', label: 'Find', shortcut: scLabel('edit.find'), run: () => runActionById('edit.find') },
+      { category: 'Edit', label: 'Find and Replace', shortcut: scLabel('edit.replace'), run: () => runActionById('edit.replace') },
       { category: 'Edit', label: 'Search & Replace Across All Open Tabs…', shortcut: scLabel('edit.searchAll'), keywords: 'global search all tabs grep find files', run: openSearchAllTabs },
       { category: 'Edit', label: 'Filter / Extract Matching Lines to New Tab…', keywords: 'grep log extract lines filter', run: openFilterLinesAction },
       { category: 'Edit', label: 'Go to Line…', shortcut: scLabel('edit.goToLine'), run: openGoToLine },
@@ -5730,6 +5739,9 @@
     else S.view = v;
     t.view = v;
     applyViewLayout();
+    if (Glyph.Find && Glyph.Find.getState().isOpen) {
+      Glyph.Find.recompute(false);
+    }
     Glyph.Storage.scheduleMeta(S);
   }
 
@@ -6474,7 +6486,7 @@
     els.btnDiff.addEventListener('click', () => openDiffChecker());
     els.btnWrap.addEventListener('click', () => setWordWrap(!S.wordWrap));
     els.btnLineNum.addEventListener('click', () => setLineNumbers(!S.lineNumbers));
-    els.btnFind.addEventListener('click', () => Glyph.Find.open(false));
+    els.btnFind.addEventListener('click', () => runActionById('edit.find'));
 
     // More Tools & Export Menu (4 submenus for Workspace, Bookmarks, Micro-Utilities & Export; format/line actions directly at top level!)
     els.btnMore.addEventListener('click', () => {
@@ -7545,6 +7557,8 @@
       {
         isRich,
         isTracker,
+        isMdPreviewOnly: () => isMd() && currentMdView() === 'preview',
+        getMdPreviewEl: () => els.pv,
         getRichEl: () => els.rt,
         getTrackerEl: () => els.trk,
         getCodeEl: () => els.ed,

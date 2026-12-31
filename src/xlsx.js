@@ -245,6 +245,144 @@ function argbToHex(rawRgb) {
   return '';
 }
 
+const DEFAULT_OFFICE_THEME = [
+  '#ffffff', '#000000', '#e7e6e6', '#44546a', '#4472c4', '#ed7d31',
+  '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47', '#0563c1', '#954f72'
+];
+
+const OOXML_INDEXED_COLORS = [
+  '#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff',
+  '#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff',
+  '#800000', '#008000', '#000080', '#808000', '#800080', '#008080', '#c0c0c0', '#808080',
+  '#9999ff', '#993366', '#ffffcc', '#ccffff', '#660066', '#ff8080', '#0066cc', '#ccccff',
+  '#000080', '#ff00ff', '#ffff00', '#00ffff', '#800080', '#800000', '#008080', '#0000ff',
+  '#00ccff', '#ccffff', '#ccffcc', '#ffff99', '#99ccff', '#ff99cc', '#cc99ff', '#ffcc99',
+  '#3366ff', '#33cccc', '#99cc00', '#ffcc00', '#ff9900', '#ff6600', '#666699', '#969696',
+  '#003366', '#339966', '#003300', '#333300', '#993300', '#993366', '#333399', '#333333'
+];
+
+function applyColorTint(hex, tint) {
+  if (!hex || !Number.isFinite(tint) || Math.abs(tint) < 0.001) return hex;
+  const s = hex.replace(/^#/, '');
+  if (s.length !== 6) return hex;
+  let r = parseInt(s.slice(0, 2), 16) / 255;
+  let g = parseInt(s.slice(2, 4), 16) / 255;
+  let b = parseInt(s.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, sat = 0, l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  l = tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint;
+  l = Math.max(0, Math.min(1, l));
+  const hue2rgb = (p, q, t) => {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  if (sat === 0) {
+    r = g = b = l;
+  } else {
+    const q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat;
+    const p = 2 * l - q;
+    r = hue2rgb(p, q, h + 1 / 3);
+    g = hue2rgb(p, q, h);
+    b = hue2rgb(p, q, h - 1 / 3);
+  }
+  const toHex = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function parseThemeColors(themeXml) {
+  const palette = DEFAULT_OFFICE_THEME.slice();
+  if (!themeXml) return palette;
+  const order = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
+  order.forEach((tag, idx) => {
+    const m = themeXml.match(new RegExp(`<a:${tag}[^>]*>([\\s\\S]*?)<\\/a:${tag}>`, 'i'));
+    if (!m) return;
+    const srgb = m[1].match(/<a:srgbClr\b[^>]*val=["']([0-9a-f]{6})["']/i);
+    if (srgb) { palette[idx] = '#' + srgb[1].toLowerCase(); return; }
+    const sys = m[1].match(/<a:sysClr\b[^>]*lastClr=["']([0-9a-f]{6})["']/i);
+    if (sys) palette[idx] = '#' + sys[1].toLowerCase();
+  });
+  return palette;
+}
+
+function resolveXmlColor(colorAttrStr, themeColors) {
+  if (!colorAttrStr) return '';
+  const rgb = argbToHex(getAttr(colorAttrStr, 'rgb'));
+  if (rgb) return rgb;
+  const themeAttr = getAttr(colorAttrStr, 'theme');
+  if (themeAttr !== '') {
+    const tIdx = Number(themeAttr);
+    const base = (themeColors && themeColors[tIdx]) || DEFAULT_OFFICE_THEME[tIdx] || '';
+    if (base) {
+      const tintAttr = getAttr(colorAttrStr, 'tint');
+      return tintAttr !== '' ? applyColorTint(base, Number(tintAttr)) : base;
+    }
+  }
+  const idxAttr = getAttr(colorAttrStr, 'indexed');
+  if (idxAttr !== '') {
+    const ii = Number(idxAttr);
+    if (ii >= 0 && ii < OOXML_INDEXED_COLORS.length) return OOXML_INDEXED_COLORS[ii];
+  }
+  return '';
+}
+
+function classifyExcelNumFmt(numFmtId, customFmtMap) {
+  const id = Number(numFmtId) || 0;
+  if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47)) return 'date';
+  if (id === 9 || id === 10) return 'percent';
+  if (id >= 5 && id <= 8) return 'currency';
+  if (id === 1 || id === 3 || id === 37 || id === 38) return 'integer';
+  if (id === 2 || id === 4 || id === 39 || id === 40) return 'number';
+  const code = customFmtMap.get(id);
+  if (!code) return '';
+  const firstSec = code.split(';')[0] || code;
+  const cleaned = firstSec.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').toLowerCase();
+  if (/(?:yy|mm|dd)/.test(cleaned) && !/#|0\.0/.test(cleaned)) return 'date';
+  if (cleaned.includes('%')) return 'percent';
+  if (/[$€£₹¥]/.test(firstSec)) return 'currency';
+  if (/#,##0(?:\.0+)?/.test(cleaned)) return cleaned.includes('.') ? 'number' : 'integer';
+  if (/0\.0+/.test(cleaned)) return 'number';
+  return '';
+}
+
+function cleanExcelNumericString(rawStr) {
+  const trimmed = String(rawStr ?? '').trim();
+  if (!trimmed) return '';
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return trimmed;
+  if (Object.is(n, -0)) return '0';
+  if (Number.isInteger(n)) return String(n);
+  // Strip floating-point representation dust like 0.30000000000000004 or 1.0000000000000002
+  const cleaned = Number(n.toPrecision(12));
+  return Number.isInteger(cleaned) ? String(cleaned) : String(cleaned);
+}
+
+function parseA1RangeRef(refStr) {
+  const m = String(refStr || '').trim().match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/i);
+  if (!m) return null;
+  const c1 = colLettersToIndex(m[1]);
+  const r1 = Math.max(0, Number(m[2]) - 1);
+  const c2 = m[3] ? colLettersToIndex(m[3]) : c1;
+  const r2 = m[4] ? Math.max(0, Number(m[4]) - 1) : r1;
+  return {
+    r1: Math.min(r1, r2),
+    c1: Math.min(c1, c2),
+    r2: Math.max(r1, r2),
+    c2: Math.max(c1, c2)
+  };
+}
+
 function hexToArgb(hex) {
   const s = String(hex || '').trim().replace(/^#/, '');
   if (/^[0-9a-f]{6}$/i.test(s)) return 'FF' + s.toUpperCase();
@@ -337,7 +475,7 @@ function parseSharedStrings(xml) {
   return list;
 }
 
-function parseStyles(xml) {
+function parseStyles(xml, themeColors = DEFAULT_OFFICE_THEME) {
   const customNumFmts = new Map();
   const fonts = [];
   const fills = [];
@@ -366,7 +504,7 @@ function parseStyles(xml) {
       const szM = fBody.match(/<sz\b([^>]*?)\/?>/i);
       const sz = szM ? Number(getAttr(szM[1], 'val')) : 0;
       const colM = fBody.match(/<color\b([^>]*?)\/?>/i);
-      let fg = colM ? argbToHex(getAttr(colM[1], 'rgb')) : '';
+      let fg = colM ? resolveXmlColor(colM[1], themeColors) : '';
       if (fg === '#000000') fg = '';
       fonts.push({ bold, italic, underline, strike, fs: Number.isFinite(sz) && sz >= 8 && sz <= 36 ? Math.round(sz) : 0, fg });
     }
@@ -385,7 +523,7 @@ function parseStyles(xml) {
         if (patType === 'solid') {
           const fgM = patM[2].match(/<fgColor\b([^>]*?)\/?>/i);
           if (fgM) {
-            const hex = argbToHex(getAttr(fgM[1], 'rgb'));
+            const hex = resolveXmlColor(fgM[1], themeColors);
             if (hex && hex !== '#ffffff') bg = hex;
           }
         }
@@ -410,6 +548,7 @@ function parseStyles(xml) {
       const wrapText = alignM ? getAttr(alignM[1], 'wrapText') === '1' || getAttr(alignM[1], 'wrapText').toLowerCase() === 'true' : false;
       const f = fonts[fontId] || {};
       const fl = fills[fillId] || {};
+      const numFmtKind = classifyExcelNumFmt(numFmtId, customNumFmts);
       xfs.push({
         bg: fl.bg || '',
         fg: f.fg || '',
@@ -421,7 +560,8 @@ function parseStyles(xml) {
         align: ['left', 'center', 'right'].includes(align) ? align : '',
         valign: ['top', 'center', 'bottom'].includes(valign) ? valign : '',
         wrap: wrapText ? 'wrap' : '',
-        isDate: isExcelDateFormat(numFmtId, customNumFmts)
+        fmt: numFmtKind && numFmtKind !== 'date' ? numFmtKind : '',
+        isDate: numFmtKind === 'date' || isExcelDateFormat(numFmtId, customNumFmts)
       });
     }
   }
@@ -432,8 +572,11 @@ function parseStyles(xml) {
 function parseWorksheetXml(xml, sharedStrings, styles) {
   const rows = [];
   const colWidths = [];
+  const rowHeights = {};
+  const merges = [];
   const hiddenColsSet = new Set();
   const hiddenRowsSet = new Set();
+  let autoFilter = null;
   let maxCol = 0;
 
   // Column widths & hidden columns
@@ -447,13 +590,33 @@ function parseWorksheetXml(xml, sharedStrings, styles) {
       const widthChars = Number(getAttr(cm[1], 'width'));
       const isHiddenCol = getAttr(cm[1], 'hidden') === '1' || getAttr(cm[1], 'hidden').toLowerCase() === 'true';
       if (Number.isFinite(widthChars) && widthChars > 0) {
-        const px = Math.max(70, Math.min(460, Math.round(widthChars * 8.2 + 16)));
+        const px = Math.max(52, Math.min(540, Math.round(widthChars * 7.8 + 14)));
         for (let ci = min - 1; ci < max; ci++) colWidths[ci] = px;
       }
       if (isHiddenCol) {
         for (let ci = min - 1; ci < max; ci++) hiddenColsSet.add(ci);
       }
     }
+  }
+
+  // Merged cells (<mergeCells><mergeCell ref="A1:H1"/></mergeCells>)
+  const mcBlock = xml.match(/<mergeCells\b[^>]*>([\s\S]*?)<\/mergeCells>/i);
+  if (mcBlock) {
+    const mcRe = /<mergeCell\b([^>]*?)\/?>/gi;
+    let mm;
+    while ((mm = mcRe.exec(mcBlock[1])) !== null) {
+      const range = parseA1RangeRef(getAttr(mm[1], 'ref'));
+      if (range && (range.r2 > range.r1 || range.c2 > range.c1)) {
+        merges.push(range);
+      }
+    }
+  }
+
+  // AutoFilter (<autoFilter ref="A7:H111"/>)
+  const afM = xml.match(/<autoFilter\b([^>]*?)(?:\/>|>)/i);
+  if (afM) {
+    const afRange = parseA1RangeRef(getAttr(afM[1], 'ref'));
+    if (afRange) autoFilter = afRange;
   }
 
   // Frozen rows & columns from <pane xSplit="..." ySplit="..."/>
@@ -501,6 +664,13 @@ function parseWorksheetXml(xml, sharedStrings, styles) {
     const rAttr = rAttrStr ? Number(rAttrStr) : NaN;
     const rowIdx = Number.isFinite(rAttr) && rAttr >= 1 ? rAttr - 1 : autoRowIdx;
     autoRowIdx = rowIdx + 1;
+
+    if (rowAttrStr.indexOf('ht=') >= 0) {
+      const htPt = Number(fastAttr(rowAttrStr, 'ht'));
+      if (Number.isFinite(htPt) && htPt > 0) {
+        rowHeights[rowIdx] = Math.max(20, Math.min(420, Math.round(htPt * 1.333)));
+      }
+    }
 
     if (rowAttrStr.indexOf('hidden') >= 0) {
       const hid = fastAttr(rowAttrStr, 'hidden');
@@ -619,7 +789,7 @@ function parseWorksheetXml(xml, sharedStrings, styles) {
                   if (xf && xf.isDate && trimmed && !isNaN(Number(trimmed))) {
                     val = excelSerialToDateString(Number(trimmed));
                   } else {
-                    val = trimmed;
+                    val = cleanExcelNumericString(trimmed);
                   }
                 }
               }
@@ -628,7 +798,7 @@ function parseWorksheetXml(xml, sharedStrings, styles) {
         }
       }
 
-      const hasStyle = Boolean(xf && (xf.bg || xf.fg || xf.b || xf.i || xf.u || xf.s || xf.fs || xf.align || xf.valign || xf.wrap));
+      const hasStyle = Boolean(xf && (xf.bg || xf.fg || xf.b || xf.i || xf.u || xf.s || xf.fs || xf.align || xf.valign || xf.wrap || xf.fmt));
       if (!val && !formula && !hasStyle) continue;
 
       while (rowArr.length <= colIdx) rowArr.push(null);
@@ -645,6 +815,7 @@ function parseWorksheetXml(xml, sharedStrings, styles) {
         if (xf && xf.align) cellObj.align = xf.align;
         if (xf && xf.valign) cellObj.valign = xf.valign;
         if (xf && xf.wrap) cellObj.wrap = xf.wrap;
+        if (xf && xf.fmt) cellObj.fmt = xf.fmt;
         rowArr[colIdx] = cellObj;
       } else {
         rowArr[colIdx] = val;
@@ -667,15 +838,19 @@ function parseWorksheetXml(xml, sharedStrings, styles) {
     widths.push(colWidths[c] || 140);
   }
 
-  return {
+  const out = {
     colWidths: widths,
     frozenRows,
     frozenCols,
     hiddenRows: [...hiddenRowsSet].filter((r) => r < rows.length).sort((a, b) => a - b),
     hiddenCols: [...hiddenColsSet].filter((c) => c < finalColCount).sort((a, b) => a - b),
+    merges,
+    rowHeights,
     tableTheme: 'default',
     rows
   };
+  if (autoFilter) out.autoFilter = autoFilter;
+  return out;
 }
 
 function parseXlsxBuffer(buf) {
@@ -684,9 +859,11 @@ function parseXlsxBuffer(buf) {
   const relsXml = entries.get('xl/_rels/workbook.xml.rels')?.toString('utf8') || '';
   const sharedStringsXml = entries.get('xl/sharedStrings.xml')?.toString('utf8') || '';
   const stylesXml = entries.get('xl/styles.xml')?.toString('utf8') || '';
+  const themeXml = entries.get('xl/theme/theme1.xml')?.toString('utf8') || '';
 
+  const themeColors = parseThemeColors(themeXml);
   const sharedStrings = parseSharedStrings(sharedStringsXml);
-  const styles = parseStyles(stylesXml);
+  const styles = parseStyles(stylesXml, themeColors);
 
   // Build rId -> Target path map
   const relMap = new Map();
@@ -810,18 +987,27 @@ function buildXlsxBuffer(workbookInput) {
   };
 
   // CellXfs: index 0 is default
-  const xfList = [{ fontId: 0, fillId: 0, align: '', valign: 'center', wrap: false }];
-  const xfMap = new Map([['0|0||center|0', 0]]);
+  const fmtToNumFmtId = (fmt) => {
+    if (fmt === 'percent') return 164;
+    if (fmt === 'currency') return 165;
+    if (fmt === 'number') return 4;
+    if (fmt === 'integer') return 3;
+    if (fmt === 'date') return 14;
+    return 0;
+  };
+  const xfList = [{ fontId: 0, fillId: 0, numFmtId: 0, align: '', valign: 'center', wrap: false }];
+  const xfMap = new Map([['0|0|0||center|0', 0]]);
   const internXf = (cell) => {
     const fontId = internFont(cell.b, cell.i, cell.u, cell.s, cell.fs, cell.fg);
     const fillId = internFill(cell.bg);
+    const numFmtId = fmtToNumFmtId(cell.fmt);
     const align = cell.align || '';
     const valign = cell.valign || 'center';
     const wrap = cell.wrap === 'wrap';
-    const key = `${fontId}|${fillId}|${align}|${valign}|${wrap ? 1 : 0}`;
+    const key = `${fontId}|${fillId}|${numFmtId}|${align}|${valign}|${wrap ? 1 : 0}`;
     if (xfMap.has(key)) return xfMap.get(key);
     const idx = xfList.length;
-    xfList.push({ fontId, fillId, align, valign, wrap });
+    xfList.push({ fontId, fillId, numFmtId, align, valign, wrap });
     xfMap.set(key, idx);
     return idx;
   };
@@ -845,10 +1031,11 @@ function buildXlsxBuffer(workbookInput) {
     const colWidths = Array.isArray(sheet.colWidths) ? sheet.colWidths : [];
     const hiddenColsSet = new Set(Array.isArray(sheet.hiddenCols) ? sheet.hiddenCols.map(Number) : []);
     const hiddenRowsSet = new Set(Array.isArray(sheet.hiddenRows) ? sheet.hiddenRows.map(Number) : []);
+    const rowHeightsObj = sheet.rowHeights && typeof sheet.rowHeights === 'object' ? sheet.rowHeights : {};
     const colsXml = colWidths.length
       ? `<cols>${colWidths
           .map((px, ci) => {
-            const w = Math.max(8, Math.min(80, ((Number(px) || 140) - 16) / 8.2)).toFixed(2);
+            const w = Math.max(5, Math.min(80, ((Number(px) || 140) - 14) / 7.8)).toFixed(2);
             const hidAttr = hiddenColsSet.has(ci) ? ' hidden="1"' : '';
             return `<col min="${ci + 1}" max="${ci + 1}" width="${w}" customWidth="1"${hidAttr}/>`;
           })
@@ -872,6 +1059,8 @@ function buildXlsxBuffer(workbookInput) {
     for (let r = 0; r < rows.length; r++) {
       const row = Array.isArray(rows[r]) ? rows[r] : [];
       const isHiddenRow = hiddenRowsSet.has(r);
+      const customPx = Number(rowHeightsObj[r]);
+      const htAttr = Number.isFinite(customPx) && customPx >= 20 ? ` ht="${(customPx / 1.333).toFixed(1)}" customHeight="1"` : '';
       const cellXmlParts = [];
       for (let c = 0; c < row.length; c++) {
         const nc = normalizeCell(row[c]);
@@ -897,10 +1086,25 @@ function buildXlsxBuffer(workbookInput) {
           cellXmlParts.push(`<c r="${ref}" t="s"${sAttr}><v>${ssIdx}</v></c>`);
         }
       }
-      if (cellXmlParts.length || isHiddenRow) {
-        rowXmlParts.push(`<row r="${r + 1}"${isHiddenRow ? ' hidden="1"' : ''}>${cellXmlParts.join('')}</row>`);
+      if (cellXmlParts.length || isHiddenRow || htAttr) {
+        rowXmlParts.push(`<row r="${r + 1}"${htAttr}${isHiddenRow ? ' hidden="1"' : ''}>${cellXmlParts.join('')}</row>`);
       }
     }
+
+    const validMerges = Array.isArray(sheet.merges)
+      ? sheet.merges.filter((mg) => mg && Number.isInteger(mg.r1) && Number.isInteger(mg.c1) && Number.isInteger(mg.r2) && Number.isInteger(mg.c2) && (mg.r2 > mg.r1 || mg.c2 > mg.c1))
+      : [];
+    const mergeXml = validMerges.length
+      ? `<mergeCells count="${validMerges.length}">${validMerges
+          .map((mg) => `<mergeCell ref="${indexToColLetters(mg.c1)}${mg.r1 + 1}:${indexToColLetters(mg.c2)}${mg.r2 + 1}"/>`)
+          .join('')}</mergeCells>`
+      : '';
+
+    const af = sheet.autoFilter;
+    const autoFilterXml =
+      af && Number.isInteger(af.r1) && Number.isInteger(af.c1) && Number.isInteger(af.r2) && Number.isInteger(af.c2)
+        ? `<autoFilter ref="${indexToColLetters(af.c1)}${af.r1 + 1}:${indexToColLetters(af.c2)}${af.r2 + 1}"/>`
+        : '';
 
     const wsXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -908,6 +1112,8 @@ function buildXlsxBuffer(workbookInput) {
       sheetViewXml +
       colsXml +
       `<sheetData>${rowXmlParts.join('')}</sheetData>` +
+      autoFilterXml +
+      mergeXml +
       '</worksheet>';
 
     zipFiles.push({ name: `xl/worksheets/sheet${sheetNum}.xml`, data: wsXml });
@@ -936,13 +1142,17 @@ function buildXlsxBuffer(workbookInput) {
       alignAttrs.push(`vertical="${xf.valign || 'center'}"`);
       if (xf.wrap) alignAttrs.push('wrapText="1"');
       const alignXml = `<alignment ${alignAttrs.join(' ')}/>`;
-      return `<xf numFmtId="0" fontId="${xf.fontId}" fillId="${xf.fillId}" borderId="1" xfId="0"${xf.fontId ? ' applyFont="1"' : ''}${xf.fillId ? ' applyFill="1"' : ''} applyBorder="1" applyAlignment="1">${alignXml}</xf>`;
+      return `<xf numFmtId="${xf.numFmtId || 0}" fontId="${xf.fontId}" fillId="${xf.fillId}" borderId="1" xfId="0"${xf.numFmtId ? ' applyNumberFormat="1"' : ''}${xf.fontId ? ' applyFont="1"' : ''}${xf.fillId ? ' applyFill="1"' : ''} applyBorder="1" applyAlignment="1">${alignXml}</xf>`;
     })
     .join('');
 
   const stylesXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="2">' +
+    '<numFmt numFmtId="164" formatCode="0.0%"/>' +
+    '<numFmt numFmtId="165" formatCode="$#,##0.00"/>' +
+    '</numFmts>' +
     `<fonts count="${fontList.length}">${fontsXml}</fonts>` +
     `<fills count="${fillList.length}">${fillsXml}</fills>` +
     '<borders count="2">' +
